@@ -1,13 +1,12 @@
 /**
  * Ядро рабочего пространства Flow Workplace (workspace.js)
- * Постоянное сохранение раскладки блоков (с авто-миграцией и резервной копией),
- * история изменений Undo ("Шаг назад" / Ctrl+Z) и подсветка перемещённого блока.
+ * Обмен местами широких блоков (swapWidgets), отключение перехвата мыши
+ * внутри карточек при перетаскивании, постоянное сохранение и Undo ("Шаг назад").
  */
 
 (function () {
   'use strict';
 
-  // Единый постоянный ключ — больше не сбрасывается при обновлениях скриптов
   const STORAGE_KEY = 'flow_workplace_layout_permanent';
   const BACKUP_KEY = 'flow_workplace_layout_backup';
   const LEGACY_KEYS = [
@@ -253,7 +252,7 @@
     expandedId = null;
   }
 
-  // --- 5. Управление сеткой и перемещениями ---
+  // --- 5. Управление сеткой, обмен местами и перемещения ---
   function findWidgetLocation(id) {
     for (let c = 0; c < config.columns.length; c++) {
       const idx = config.columns[c].indexOf(id);
@@ -319,6 +318,51 @@
       + Math.max(0, nextItems.length - 1) * gap;
 
     return totalMinH <= availableH;
+  }
+
+  // Обмен местами двух блоков (включая блоки шириной 2+ столбца)
+  function swapWidgets(idA, idB) {
+    if (!idA || !idB || idA === idB) return false;
+    const locA = findWidgetLocation(idA);
+    const locB = findWidgetLocation(idB);
+    if (!locA || !locB) return false;
+
+    collapseExpandedWidget();
+    pushHistory();
+
+    // Меняем местами в массивах колонок
+    if (locA.colIdx === locB.colIdx) {
+      const col = config.columns[locA.colIdx];
+      col[locA.itemIdx] = idB;
+      col[locB.itemIdx] = idA;
+    } else {
+      config.columns[locA.colIdx][locA.itemIdx] = idB;
+      config.columns[locB.colIdx][locB.itemIdx] = idA;
+    }
+
+    // Меняем местами их стартовые позиции (spanStarts), сохраняя их собственную ширину (spans)
+    const spanA = Math.max(1, Number(config.spans[idA]) || 1);
+    const spanB = Math.max(1, Number(config.spans[idB]) || 1);
+    const startA = Number(config.spanStarts[idA]) || (locA.colIdx + 1);
+    const startB = Number(config.spanStarts[idB]) || (locB.colIdx + 1);
+    const maxCols = [2, 3, 4].includes(config.colMode) ? config.colMode : 4;
+
+    if (spanA > 1) {
+      config.spanStarts[idA] = Math.max(1, Math.min(maxCols - spanA + 1, startB));
+    } else {
+      delete config.spanStarts[idA];
+    }
+
+    if (spanB > 1) {
+      config.spanStarts[idB] = Math.max(1, Math.min(maxCols - spanB + 1, startA));
+    } else {
+      delete config.spanStarts[idB];
+    }
+
+    lastMovedId = idA;
+    saveConfig();
+    renderWorkspace();
+    return true;
   }
 
   function moveWidgetTo(widgetId, targetColIdx, targetItemIdx = null, forceWideStart = null) {
@@ -564,7 +608,17 @@
       const targetLoc = findWidgetLocation(id);
       if (!targetLoc) return;
       const sourceLoc = findWidgetLocation(draggedId);
-      const wasWide = (Number(config.spans[draggedId]) || 1) > 1;
+      const targetSpan = Math.max(1, Number(config.spans[id]) || 1);
+      const draggedSpan = Math.max(1, Number(config.spans[draggedId]) || 1);
+
+      // Если оба блока широкие (2+ клетки) — они всегда могут поменяться местами
+      if (targetSpan > 1 && draggedSpan > 1) {
+        card.classList.add('is-drag-over');
+        card.classList.remove('is-full-reject');
+        return;
+      }
+
+      const wasWide = draggedSpan > 1;
       const sameCol = !wasWide && sourceLoc && sourceLoc.colIdx === targetLoc.colIdx;
       if (sameCol || canFitInColumn(draggedId, targetLoc.colIdx)) {
         card.classList.add('is-drag-over');
@@ -575,7 +629,8 @@
       }
     });
 
-    card.addEventListener('dragleave', () => {
+    card.addEventListener('dragleave', (e) => {
+      if (card.contains(e.relatedTarget)) return;
       card.classList.remove('is-drag-over', 'is-full-reject');
     });
 
@@ -583,7 +638,7 @@
       if (config.locked || !draggedId || draggedId === id) return;
       e.preventDefault();
       e.stopPropagation();
-      card.classList.remove('is-drag-over', 'is-full-reject');
+      clearDragFeedback();
       const targetLoc = findWidgetLocation(id);
       if (!targetLoc) return;
 
@@ -592,21 +647,13 @@
       const rect = card.getBoundingClientRect();
       const relX = (e.clientX - rect.left) / Math.max(1, rect.width);
 
+      // 1. Два широких блока (2+ клетки) при броске друг на друга — меняются местами
       if (targetSpan > 1 && draggedSpan > 1) {
-        const targetStart = Number(config.spanStarts[id]) || (targetLoc.colIdx + 1);
-        if (relX >= 0.5) {
-          const rightStart = targetStart + targetSpan;
-          ensureColumnCapacity(rightStart);
-          moveWidgetTo(draggedId, rightStart - 1, null, rightStart);
-          return;
-        } else {
-          pushHistory();
-          config.spanStarts[id] = targetStart + draggedSpan;
-          moveWidgetTo(draggedId, 0, null, 1);
-          return;
-        }
+        swapWidgets(draggedId, id);
+        return;
       }
 
+      // 2. Обычный блок (1 клетка) брошен в левую треть широкого блока — ставим ПЕРЕД ним
       if (targetSpan > 1 && draggedSpan === 1 && relX <= 0.35) {
         const targetStart = Number(config.spanStarts[id]) || (targetLoc.colIdx + 1);
         if (targetStart > 1) {
@@ -620,6 +667,7 @@
         }
       }
 
+      // 3. Обычный блок (1 клетка) брошен на другой обычный блок — вставляем на его позицию
       moveWidgetTo(draggedId, targetLoc.colIdx, targetLoc.itemIdx);
     });
 
@@ -1001,7 +1049,7 @@
   function exportJson() {
     const payload = {
       app: 'Flow Workplace',
-      version: 18,
+      version: 19,
       exportedAt: new Date().toISOString(),
       workspaceConfig: config,
       storage: {}
