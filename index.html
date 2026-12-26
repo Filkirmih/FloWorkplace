@@ -43,7 +43,6 @@
       -webkit-tap-highlight-color: transparent;
     }
 
-    /* Жёсткий запрет прокрутки экрана — всё всегда на одном экране */
     html, body {
       width: 100%;
       height: 100vh;
@@ -121,13 +120,12 @@
       100% { transform: translate3d(-50%, 0, 0); }
     }
 
-    /* Оболочка без обрезки теней по прямоугольным углам */
     .fw-shell {
       position: relative;
       z-index: 1;
       width: 100%;
       height: 100%;
-      max-width: 1880px;
+      max-width: 1920px;
       margin: 0 auto;
       display: flex;
       flex-direction: column;
@@ -213,32 +211,106 @@
       color: #eaf8f0;
     }
 
-    /* Адаптивная CSS Grid сетка на 1..4 колонки с автозаполнением */
-    .fw-grid {
+    /* Рабочая область: верхняя полоса (для широких блоков span > 1) + колонки снизу */
+    .fw-workspace-area {
+      flex: 1 1 0;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      width: 100%;
+    }
+
+    .fw-workspace-area[data-cols="1"] {
+      max-width: 620px;
+      margin: 0 auto;
+    }
+
+    .fw-workspace-area[data-cols="2"] {
+      max-width: 1260px;
+      margin: 0 auto;
+    }
+
+    /* Зона широких блоков (занимают 2, 3 или 4 колонки в ширину) */
+    .fw-wide-row {
       display: grid;
       grid-template-columns: repeat(var(--cols, 3), minmax(0, 1fr));
-      grid-auto-rows: minmax(0, 1fr);
-      grid-auto-flow: dense;
+      gap: 12px;
+      flex: 0 0 auto;
+      min-height: 0;
+    }
+
+    .fw-wide-row:empty {
+      display: none;
+    }
+
+    /* Независимые вертикальные колонки БЕЗ overflow:hidden (никаких острых углов!) */
+    .fw-cols {
+      display: flex;
+      align-items: stretch;
       gap: 12px;
       flex: 1 1 0;
       min-height: 0;
       width: 100%;
     }
 
-    .fw-grid[data-cols="1"] {
-      max-width: 620px;
-      margin: 0 auto;
+    .fw-col {
+      flex: 1 1 0;
+      min-width: 0;
+      height: 100%;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      overflow: visible;
     }
 
-    .fw-grid[data-cols="2"] {
-      max-width: 1260px;
-      margin: 0 auto;
+    /* Свободная зона сброса в каждой колонке (позволяет перенести блок в любую колонку) */
+    .fw-drop-zone {
+      flex: 0 0 0px;
+      min-height: 0px;
+      opacity: 0;
+      border-radius: 20px;
+      border: 1px dashed rgba(91, 155, 213, .45);
+      background: rgba(91, 155, 213, .06);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 11.5px;
+      color: var(--text);
+      pointer-events: none;
+      transition: all .18s ease;
     }
 
-    /* Карточка виджета: чистое скругление без посторонних острых углов */
+    /* Если в колонке нет ни одного блока со списком — пустая зона заполняет оставшееся место */
+    .fw-col:not(.has-flex-widget) .fw-drop-zone {
+      flex: 1 1 36px;
+      min-height: 36px;
+      opacity: 0.35;
+      border-color: rgba(255, 255, 255, .08);
+      background: transparent;
+      color: transparent;
+    }
+
+    body.is-dragging-widget .fw-cols:not(.is-locked) .fw-drop-zone {
+      flex: 0 0 52px !important;
+      min-height: 52px !important;
+      opacity: 1 !important;
+      pointer-events: auto;
+      border-color: rgba(91, 155, 213, .55);
+      background: rgba(91, 155, 213, .1);
+      color: var(--text);
+    }
+
+    .fw-drop-zone.is-over {
+      border-color: var(--rest) !important;
+      background: rgba(104, 184, 142, .22) !important;
+      color: #eaf8f0 !important;
+    }
+
+    /* Карточка виджета */
     .fw-widget {
       grid-column: span var(--span, 1);
-      grid-row: span var(--row-span, 1);
       background: var(--card);
       backdrop-filter: blur(14px);
       -webkit-backdrop-filter: blur(14px);
@@ -255,6 +327,18 @@
       position: relative;
     }
 
+    /* Узкие блоки без растущего списка (Медиацентр, Избранное) — строго минимальная высота */
+    .fw-widget.is-compact-bar {
+      flex: 0 0 auto !important;
+      height: auto !important;
+    }
+
+    /* Блоки со списками (Таймер, Радио, Музыка) — тянутся до низа экрана или уступают место соседу */
+    .fw-widget.is-flex-panel {
+      flex: 1 1 150px;
+      min-height: 140px;
+    }
+
     .fw-widget.is-dragging {
       opacity: .45;
     }
@@ -262,36 +346,6 @@
     .fw-widget.is-drag-over {
       border-color: var(--work);
       box-shadow: 0 0 0 2px rgba(91, 155, 213, .45), 0 10px 26px rgba(0, 0, 0, .4);
-    }
-
-    /* Пустой слот для перетаскивания на свободное место */
-    .fw-empty-slot {
-      border-radius: 20px;
-      border: 1px dashed rgba(91, 155, 213, .22);
-      background: rgba(255, 255, 255, .015);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 11.5px;
-      color: rgba(154, 161, 176, .45);
-      transition: all .2s ease;
-    }
-
-    body.is-dragging-widget .fw-empty-slot {
-      border-color: rgba(91, 155, 213, .55);
-      background: rgba(91, 155, 213, .08);
-      color: var(--text);
-    }
-
-    .fw-empty-slot.is-over {
-      border-color: var(--rest) !important;
-      background: rgba(104, 184, 142, .22) !important;
-      color: #eaf8f0 !important;
-    }
-
-    .fw-grid.is-locked .fw-empty-slot {
-      opacity: 0;
-      pointer-events: none;
     }
 
     /* Состояния переработки таймера */
@@ -340,8 +394,8 @@
       background: rgba(255, 255, 255, .08);
     }
 
-    .fw-grid.is-locked .fw-drag-handle,
-    .fw-grid.is-locked .fw-w-actions {
+    .fw-workspace-area.is-locked .fw-drag-handle,
+    .fw-workspace-area.is-locked .fw-w-actions {
       display: none;
     }
 
@@ -417,12 +471,12 @@
     }
 
     .pc-fav-top {
-      height: 100% !important;
-      min-height: 0 !important;
+      height: 112px !important;
+      min-height: 92px !important;
     }
 
     .pc-fcol {
-      max-height: none !important;
+      max-height: 112px !important;
       height: 100% !important;
     }
 
@@ -435,6 +489,20 @@
       flex: 1 1 70px !important;
       min-height: 68px !important;
       max-height: none !important;
+    }
+
+    /* Авто-уплотнение, если в одной колонке 3+ блоков */
+    .fw-col[data-items="3"] .fw-w-body,
+    .fw-col[data-items="4"] .fw-w-body {
+      padding: 6px 10px 7px;
+    }
+    .fw-col[data-items="3"] .pc-fav-top,
+    .fw-col[data-items="4"] .pc-fav-top {
+      height: 94px !important;
+    }
+    .fw-col[data-items="3"] .fw-t-svg,
+    .fw-col[data-items="4"] .fw-t-svg {
+      max-height: 76px !important;
     }
 
     /* Общие элементы управления */
@@ -580,13 +648,11 @@
       .fw-shell {
         height: auto;
       }
-      .fw-grid {
-        grid-template-columns: 1fr !important;
-        grid-auto-rows: auto;
+      .fw-cols {
+        flex-direction: column;
       }
-      .fw-widget {
-        grid-column: span 1 !important;
-        grid-row: span 1 !important;
+      .fw-col {
+        height: auto;
       }
       .fw-brand-sub {
         display: none;
@@ -623,7 +689,7 @@
       </div>
     </header>
 
-    <main id="fw-grid" class="fw-grid"></main>
+    <main id="fw-grid" class="fw-workspace-area"></main>
   </div>
 
   <div id="fw-settings-modal" class="fw-modal-bg">
