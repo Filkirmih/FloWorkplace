@@ -7,7 +7,7 @@
 (function () {
   'use strict';
 
-  const CONFIG_KEY = 'flow_workplace_config_v14';
+  const CONFIG_KEY = 'flow_workplace_config_v15';
 
   const COMPACT_BAR_WIDGETS = new Set(['media-header', 'favorites']);
 
@@ -107,7 +107,7 @@
     });
   }
 
-  // --- 2. Раскрытие блока поверх фона ---
+  // --- 2. Раскрытие блока поверх фона (с отменой уплотнения) ---
   function expandWidget(id) {
     if (expandedId === id) {
       collapseExpandedWidget();
@@ -123,7 +123,7 @@
     card.parentNode.insertBefore(expandedPlaceholder, card);
 
     card.draggable = false;
-    card.classList.remove('is-condensed');
+    card.classList.remove('is-condensed', 'is-wide-card');
     card.classList.add('is-expanded-overlay');
     document.body.appendChild(card);
     backdrop.classList.add('open');
@@ -142,6 +142,14 @@
     if (card) {
       card.classList.remove('is-expanded-overlay');
       card.draggable = !config.locked;
+
+      const visibleIds = [...widgets.keys()].filter((id) => config.visible[id]);
+      const colCount = getEffectiveColumnCount(visibleIds);
+      const effSpan = Math.min(colCount, Math.max(1, Number(config.spans[expandedId]) || 1));
+      if (effSpan > 1) {
+        card.classList.add('is-wide-card');
+      }
+
       if (expandedPlaceholder && expandedPlaceholder.parentNode) {
         expandedPlaceholder.parentNode.insertBefore(card, expandedPlaceholder);
         expandedPlaceholder.remove();
@@ -221,7 +229,6 @@
       }
     });
 
-    // Если два широких блока (например, 2 + 2) стоят рядом — автоматически включаем 4-й столбец
     if (wideCount >= 2) {
       cols = 4;
     }
@@ -518,32 +525,26 @@
       const rect = card.getBoundingClientRect();
       const relX = (e.clientX - rect.left) / Math.max(1, rect.width);
 
-      // 1. Перетаскиваем второй двойной блок рядом с первым в одну линию (правая половина широкого блока)
       if (targetSpan > 1 && draggedSpan > 1) {
         const targetStart = Number(config.spanStarts[id]) || (targetLoc.colIdx + 1);
         if (relX >= 0.5) {
-          // Ставим перетаскиваемый широкий блок СПРАВА в ту же линию (с авто-добавлением 4-го столбца)
           const rightStart = targetStart + targetSpan;
           ensureColumnCapacity(rightStart);
           moveWidgetTo(draggedId, rightStart - 1, null, rightStart);
           return;
         } else {
-          // Ставим перетаскиваемый широкий блок СЛЕВА, сдвигая текущий вправо
           config.spanStarts[id] = targetStart + draggedSpan;
           moveWidgetTo(draggedId, 0, null, 1);
           return;
         }
       }
 
-      // 2. Перетаскиваем обычный блок (span === 1) ПЕРЕД широким блоком (левая треть широкого блока)
       if (targetSpan > 1 && draggedSpan === 1 && relX <= 0.35) {
         const targetStart = Number(config.spanStarts[id]) || (targetLoc.colIdx + 1);
         if (targetStart > 1) {
-          // Слева уже есть свободный столбец — ставим туда
           moveWidgetTo(draggedId, targetStart - 2, null);
           return;
         } else if (targetSpan < 4) {
-          // Широкий блок стоит в 1-м столбце — сдвигаем его вправо на 1 столбец, освобождая 1-й столбец перед ним
           config.spanStarts[id] = 2;
           moveWidgetTo(draggedId, 0, null);
           return;
@@ -664,7 +665,6 @@
 
     board.innerHTML = '';
 
-    // 1. Распределяем расширенные блоки (span > 1) по строкам сетки (в одну линию или друг под другом)
     const wideEntries = [];
     const seenWide = new Set();
 
@@ -851,7 +851,7 @@
   function exportJson() {
     const payload = {
       app: 'Flow Workplace',
-      version: 14,
+      version: 15,
       exportedAt: new Date().toISOString(),
       workspaceConfig: config,
       storage: {}
