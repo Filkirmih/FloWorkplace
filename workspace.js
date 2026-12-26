@@ -1,42 +1,51 @@
 /**
  * Ядро рабочего пространства Flow Workplace (workspace.js)
- * Гибридная сетка: независимые колонки с авто-растяжением вниз,
- * минимальная высота для узких полосок, перенос из любой ячейки
- * и расширение блоков на 1..4 колонки кнопками − и +.
+ * Штатные места для каждого блока при первом старте, кнопка "Штатные места",
+ * регулировка ширины на 1..4 колонки и адаптивное сжатие до порога читаемости.
  */
 
 (function () {
   'use strict';
 
-  const CONFIG_KEY = 'flow_workplace_config_v5';
+  const CONFIG_KEY = 'flow_workplace_config_v6';
 
-  // Узкие блоки без растущего списка — всегда занимают минимальную высоту по контенту
   const COMPACT_BAR_WIDGETS = new Set(['media-header', 'favorites']);
 
-  const DEFAULT_CONFIG = {
-    locked: false,
-    colMode: 'auto', // 'auto' | 2 | 3 | 4
-    columns: [
-      ['timer'],
-      ['media-header', 'radio'],
-      ['favorites', 'player'],
-      []
-    ],
-    spans: {
-      'timer': 1,
-      'media-header': 1,
-      'favorites': 1,
-      'radio': 1,
-      'player': 1
-    },
-    visible: {
-      'timer': true,
-      'media-header': true,
-      'favorites': true,
-      'radio': true,
-      'player': true
-    }
+  // Штатные места по умолчанию (идеальный стартовый дизайн)
+  const HOME_SLOTS = {
+    'timer': { col: 0, order: 0 },
+    'media-header': { col: 1, order: 0 },
+    'radio': { col: 1, order: 1 },
+    'favorites': { col: 2, order: 0 },
+    'player': { col: 2, order: 1 }
   };
+
+  function buildHomeConfig() {
+    return {
+      locked: false,
+      colMode: 'auto', // 'auto' | 2 | 3 | 4
+      columns: [
+        ['timer'],
+        ['media-header', 'radio'],
+        ['favorites', 'player'],
+        []
+      ],
+      spans: {
+        'timer': 1,
+        'media-header': 1,
+        'favorites': 1,
+        'radio': 1,
+        'player': 1
+      },
+      visible: {
+        'timer': true,
+        'media-header': true,
+        'favorites': true,
+        'radio': true,
+        'player': true
+      }
+    };
+  }
 
   let config = loadConfig();
   const widgets = new Map();
@@ -66,23 +75,24 @@
     });
   }
 
-  // --- 2. Конфигурация колонок, ширины (1..4) и видимости ---
+  // --- 2. Загрузка и управление конфигурацией ---
   function loadConfig() {
     try {
       const raw = localStorage.getItem(CONFIG_KEY);
-      if (!raw) return structuredClone(DEFAULT_CONFIG);
+      if (!raw) return buildHomeConfig();
       const parsed = JSON.parse(raw);
+      const base = buildHomeConfig();
       return {
         locked: Boolean(parsed.locked),
         colMode: [2, 3, 4].includes(parsed.colMode) ? parsed.colMode : 'auto',
-        columns: Array.isArray(parsed.columns) && parsed.columns.length
+        columns: Array.isArray(parsed.columns) && parsed.columns.length >= 3
           ? parsed.columns.map((c) => (Array.isArray(c) ? [...c] : []))
-          : structuredClone(DEFAULT_CONFIG.columns),
-        spans: { ...DEFAULT_CONFIG.spans, ...(parsed.spans || {}) },
-        visible: { ...DEFAULT_CONFIG.visible, ...(parsed.visible || {}) }
+          : base.columns,
+        spans: { ...base.spans, ...(parsed.spans || {}) },
+        visible: { ...base.visible, ...(parsed.visible || {}) }
       };
     } catch (e) {
-      return structuredClone(DEFAULT_CONFIG);
+      return buildHomeConfig();
     }
   }
 
@@ -97,7 +107,7 @@
       return config.colMode;
     }
     if (visibleCount <= 1) return 1;
-    if (visibleCount <= 3) return 2;
+    if (visibleCount <= 2) return 2;
     return 3;
   }
 
@@ -109,21 +119,14 @@
     return null;
   }
 
-  function ensureColumnCount(targetCount) {
-    while (config.columns.length < targetCount) {
+  function ensureColumnCapacity(minCols) {
+    while (config.columns.length < minCols) {
       config.columns.push([]);
-    }
-    while (config.columns.length > targetCount) {
-      const extra = config.columns.pop();
-      const shortestCol = config.columns.reduce(
-        (bestIdx, col, idx, arr) => (col.length < arr[bestIdx].length ? idx : bestIdx),
-        0
-      );
-      config.columns[shortestCol].push(...extra);
     }
   }
 
   function moveWidgetTo(widgetId, targetColIdx, targetItemIdx = null) {
+    ensureColumnCapacity(targetColIdx + 1);
     const loc = findWidgetLocation(widgetId);
     if (loc) {
       config.columns[loc.colIdx].splice(loc.itemIdx, 1);
@@ -132,7 +135,6 @@
       }
     }
     const col = config.columns[targetColIdx];
-    if (!col) return;
     if (targetItemIdx === null || targetItemIdx >= col.length) {
       col.push(widgetId);
     } else {
@@ -153,6 +155,29 @@
     renderWorkspace();
   }
 
+  function restoreHomeLayout() {
+    const currentVisible = { ...config.visible };
+    const currentLocked = config.locked;
+    config = buildHomeConfig();
+    config.locked = currentLocked;
+
+    // Сохраняем выбор пользователя по включённым/выключенным блокам
+    widgets.forEach((_, id) => {
+      if (typeof currentVisible[id] === 'boolean') {
+        config.visible[id] = currentVisible[id];
+      }
+      if (!findWidgetLocation(id)) {
+        const home = HOME_SLOTS[id];
+        const targetCol = home ? home.col : 2;
+        ensureColumnCapacity(targetCol + 1);
+        config.columns[targetCol].push(id);
+      }
+    });
+
+    saveConfig();
+    renderWorkspace();
+  }
+
   // --- 3. Регистрация и создание карточек виджетов ---
   function registerWidget(def) {
     if (!def || !def.id || typeof def.mount !== 'function') return;
@@ -166,14 +191,14 @@
     });
 
     if (!findWidgetLocation(def.id)) {
-      const visibleCount = [...widgets.keys()].filter((id) => config.visible[id] !== false).length;
-      const activeCols = getEffectiveColumnCount(visibleCount);
-      ensureColumnCount(activeCols);
-      let bestCol = 0;
-      for (let c = 1; c < activeCols; c++) {
-        if (config.columns[c].length < config.columns[bestCol].length) bestCol = c;
+      const home = HOME_SLOTS[def.id];
+      const targetCol = home ? home.col : 0;
+      ensureColumnCapacity(targetCol + 1);
+      if (home && typeof home.order === 'number') {
+        config.columns[targetCol].splice(home.order, 0, def.id);
+      } else {
+        config.columns[targetCol].push(def.id);
       }
-      config.columns[bestCol].push(def.id);
     }
 
     if (!config.spans[def.id]) {
@@ -265,7 +290,6 @@
       card.classList.remove('is-drag-over');
       const targetLoc = findWidgetLocation(id);
       if (targetLoc) {
-        // Если перетаскиваемый блок был расширен, при вставке в колонку сбрасываем его до 1 колонки
         if ((config.spans[draggedId] || 1) > 1 && (config.spans[id] || 1) === 1) {
           config.spans[draggedId] = 1;
         }
@@ -336,7 +360,7 @@
 
     const visibleIds = [...widgets.keys()].filter((id) => config.visible[id]);
     const colCount = getEffectiveColumnCount(visibleIds.length);
-    ensureColumnCount(colCount);
+    ensureColumnCapacity(colCount);
 
     area.classList.toggle('is-locked', config.locked);
     area.dataset.cols = String(colCount);
@@ -358,7 +382,7 @@
     wideRow.style.setProperty('--cols', String(colCount));
 
     const wideIds = [];
-    for (let c = 0; c < colCount; c++) {
+    for (let c = 0; c < config.columns.length; c++) {
       (config.columns[c] || []).forEach((id) => {
         if (config.visible[id] && widgets.has(id)) {
           const eff = Math.min(colCount, Math.max(1, Number(config.spans[id]) || 1));
@@ -379,10 +403,20 @@
 
     area.appendChild(wideRow);
 
-    // 2. Независимые вертикальные колонки для блоков шириной 1 колонку
+    // 2. Вертикальные колонки — не схлопываем штатные колонки, распределяем только то, что выходит за colCount
     const colsWrap = document.createElement('div');
     colsWrap.className = 'fw-cols';
     if (config.locked) colsWrap.classList.add('is-locked');
+
+    const bucketItems = Array.from({ length: colCount }, () => []);
+    for (let c = 0; c < config.columns.length; c++) {
+      const targetBucket = Math.min(c, colCount - 1);
+      (config.columns[c] || []).forEach((id) => {
+        if (config.visible[id] && widgets.has(id) && !wideIds.includes(id)) {
+          bucketItems[targetBucket].push(id);
+        }
+      });
+    }
 
     for (let c = 0; c < colCount; c++) {
       const colEl = document.createElement('div');
@@ -404,13 +438,11 @@
         moveWidgetTo(draggedId, c, null);
       });
 
-      const colItems = (config.columns[c] || []).filter(
-        (id) => config.visible[id] && widgets.has(id) && !wideIds.includes(id)
-      );
-      colEl.dataset.items = String(colItems.length);
+      const items = bucketItems[c];
+      colEl.dataset.items = String(items.length);
 
       let hasFlex = false;
-      colItems.forEach((id) => {
+      items.forEach((id) => {
         const { card, isNew, def } = prepareCard(id, colCount);
         if (!def.isCompactBar) hasFlex = true;
         colEl.appendChild(card);
@@ -492,7 +524,7 @@
   function exportJson() {
     const payload = {
       app: 'Flow Workplace',
-      version: 5,
+      version: 6,
       exportedAt: new Date().toISOString(),
       workspaceConfig: config,
       storage: {}
@@ -549,6 +581,7 @@
   }
 
   function init() {
+    const homeBtn = document.getElementById('fw-home-btn');
     const colsBtn = document.getElementById('fw-cols-btn');
     const lockBtn = document.getElementById('fw-lock-btn');
     const settingsBtn = document.getElementById('fw-settings-btn');
@@ -559,6 +592,7 @@
     const importFile = document.getElementById('fw-import-file');
     const resetBtn = document.getElementById('fw-reset-layout');
 
+    if (homeBtn) homeBtn.addEventListener('click', restoreHomeLayout);
     if (colsBtn) colsBtn.addEventListener('click', cycleColumnMode);
     if (lockBtn) {
       lockBtn.addEventListener('click', () => {
@@ -584,7 +618,7 @@
     }
     if (resetBtn) {
       resetBtn.addEventListener('click', () => {
-        config = structuredClone(DEFAULT_CONFIG);
+        config = buildHomeConfig();
         saveConfig();
         for (const card of mountedCards.values()) card.remove();
         mountedCards.clear();
@@ -610,6 +644,7 @@
 
   window.FlowWorkspace = {
     registerWidget,
+    restoreHomeLayout,
     getCardElement: (id) => mountedCards.get(id) || null,
     on,
     off,
