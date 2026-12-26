@@ -1,32 +1,32 @@
 /**
  * Ядро рабочего пространства Flow Workplace (workspace.js)
- * Направленное расширение вправо, штатные места, режим максимального сжатия
- * до основных кнопок (is-condensed) и раскрытие полного интерфейса по клику.
+ * Режим пульта (is-condensed) включается только на пределе сжатия,
+ * а раскрытое окно переносится в document.body поверх размытого фона.
  */
 
 (function () {
   'use strict';
 
-  const CONFIG_KEY = 'flow_workplace_config_v10';
+  const CONFIG_KEY = 'flow_workplace_config_v11';
 
   const COMPACT_BAR_WIDGETS = new Set(['media-header', 'favorites']);
 
-  // Минимально допустимая высота (даже в сжатом состоянии пульта)
+  // Минимально допустимая высота (в режиме пульта)
   const MIN_WIDGET_HEIGHTS = {
-    'timer': 145,
-    'media-header': 68,
-    'favorites': 95,
-    'radio': 140,
-    'player': 140
+    'timer': 135,
+    'media-header': 64,
+    'favorites': 88,
+    'radio': 130,
+    'player': 130
   };
 
-  // Порог высоты, ниже которого блок переходит в режим пульта (остаются только основные кнопки)
+  // Порог, ниже которого блок переходит в режим пульта (только когда сжиматься уже некуда)
   const CONDENSE_HEIGHTS = {
-    'timer': 450,
-    'media-header': 74,
-    'favorites': 102,
-    'radio': 230,
-    'player': 230
+    'timer': 335,
+    'media-header': 68,
+    'favorites': 92,
+    'radio': 175,
+    'player': 175
   };
 
   const HOME_SLOTS = {
@@ -71,8 +71,8 @@
   const bus = new Map();
   let draggedId = null;
   let expandedId = null;
+  let expandedPlaceholder = null;
 
-  // Наблюдатель размеров: автоматически переводит сжатые блоки в режим пульта (.is-condensed)
   const resizeObserver = typeof ResizeObserver !== 'undefined'
     ? new ResizeObserver((entries) => {
         for (const entry of entries) {
@@ -80,7 +80,7 @@
           const id = card.dataset.widgetId;
           if (!id || card.classList.contains('is-expanded-overlay')) continue;
           const def = widgets.get(id);
-          const threshold = (def && def.condenseHeight) || CONDENSE_HEIGHTS[id] || 220;
+          const threshold = (def && def.condenseHeight) || CONDENSE_HEIGHTS[id] || 175;
           const h = entry.contentRect ? entry.contentRect.height : card.offsetHeight;
           card.classList.toggle('is-condensed', h > 0 && h < threshold);
         }
@@ -109,7 +109,7 @@
     });
   }
 
-  // --- 2. Раскрытие сжатого блока по клику ---
+  // --- 2. Раскрытие сжатого блока поверх фона (с возвратом на место при закрытии) ---
   function expandWidget(id) {
     if (expandedId === id) {
       collapseExpandedWidget();
@@ -118,11 +118,15 @@
     collapseExpandedWidget();
     const card = mountedCards.get(id);
     const backdrop = document.getElementById('fw-card-backdrop');
-    if (!card || !backdrop) return;
+    if (!card || !backdrop || !card.parentNode) return;
 
     expandedId = id;
+    expandedPlaceholder = document.createComment('fw-expanded-slot');
+    card.parentNode.insertBefore(expandedPlaceholder, card);
+
     card.classList.remove('is-condensed');
     card.classList.add('is-expanded-overlay');
+    document.body.appendChild(card);
     backdrop.classList.add('open');
 
     const expBtn = card.querySelector('[data-act="expand"]');
@@ -135,12 +139,17 @@
     const backdrop = document.getElementById('fw-card-backdrop');
     if (card) {
       card.classList.remove('is-expanded-overlay');
+      if (expandedPlaceholder && expandedPlaceholder.parentNode) {
+        expandedPlaceholder.parentNode.insertBefore(card, expandedPlaceholder);
+        expandedPlaceholder.remove();
+      }
       const expBtn = card.querySelector('[data-act="expand"]');
       if (expBtn) expBtn.textContent = '⤢';
       const def = widgets.get(expandedId);
-      const threshold = (def && def.condenseHeight) || CONDENSE_HEIGHTS[expandedId] || 220;
+      const threshold = (def && def.condenseHeight) || CONDENSE_HEIGHTS[expandedId] || 175;
       card.classList.toggle('is-condensed', card.offsetHeight > 0 && card.offsetHeight < threshold);
     }
+    expandedPlaceholder = null;
     if (backdrop) backdrop.classList.remove('open');
     expandedId = null;
   }
@@ -209,7 +218,7 @@
   function getMinHeightForWidget(id) {
     const def = widgets.get(id);
     if (def && typeof def.minHeight === 'number') return def.minHeight;
-    return MIN_WIDGET_HEIGHTS[id] || 140;
+    return MIN_WIDGET_HEIGHTS[id] || 130;
   }
 
   function canFitInColumn(widgetId, targetColIdx) {
@@ -229,6 +238,7 @@
   }
 
   function moveWidgetTo(widgetId, targetColIdx, targetItemIdx = null) {
+    collapseExpandedWidget();
     ensureColumnCapacity(targetColIdx + 1);
     const loc = findWidgetLocation(widgetId);
     const wasWide = (Number(config.spans[widgetId]) || 1) > 1;
@@ -257,6 +267,7 @@
   }
 
   function changeWidgetSpan(widgetId, delta) {
+    collapseExpandedWidget();
     const visibleIds = [...widgets.keys()].filter((id) => config.visible[id]);
     const loc = findWidgetLocation(widgetId);
     const homeCol1Based = loc ? loc.colIdx + 1 : 1;
@@ -384,7 +395,6 @@
       <div class="fw-w-body"></div>
     `;
 
-    // Клик по заголовку (кроме ручки перетаскивания) или по сжатому блоку раскрывает полный интерфейс
     card.querySelector('.fw-w-title-wrap').addEventListener('click', (e) => {
       if (e.target.closest('.fw-drag-handle')) return;
       expandWidget(id);
@@ -570,6 +580,8 @@
     const board = document.getElementById('fw-grid');
     if (!board) return;
 
+    collapseExpandedWidget();
+
     const visibleIds = [...widgets.keys()].filter((id) => config.visible[id]);
     const colCount = getEffectiveColumnCount(visibleIds);
     ensureColumnCapacity(colCount);
@@ -582,7 +594,6 @@
 
     for (const [id, cardEl] of mountedCards.entries()) {
       if (!config.visible[id] || !widgets.has(id)) {
-        if (expandedId === id) collapseExpandedWidget();
         if (resizeObserver) resizeObserver.unobserve(cardEl);
         cardEl.remove();
         mountedCards.delete(id);
@@ -747,7 +758,7 @@
   function exportJson() {
     const payload = {
       app: 'Flow Workplace',
-      version: 10,
+      version: 11,
       exportedAt: new Date().toISOString(),
       workspaceConfig: config,
       storage: {}
