@@ -284,6 +284,30 @@
       color: #eaf8f0 !important;
     }
 
+        /* Слот для вставки карточки в пустой промежуток между широкими блоками */
+    .fw-gap-slot {
+      display: none;
+      border-radius: 20px;
+      border: 1px dashed rgba(91, 155, 213, .55);
+      background: rgba(91, 155, 213, .1);
+      align-items: center;
+      justify-content: center;
+      font-size: 11.5px;
+      color: var(--text);
+      min-height: 64px;
+      transition: all .18s ease;
+    }
+
+    body.is-dragging-widget .fw-board:not(.is-locked) .fw-gap-slot {
+      display: flex;
+    }
+
+    .fw-gap-slot.is-over {
+      border-color: var(--rest) !important;
+      background: rgba(104, 184, 142, .22) !important;
+      color: #eaf8f0 !important;
+    }
+
     .fw-col.is-full-reject .fw-drop-zone,
     .fw-widget.is-full-reject {
       border-color: var(--w3) !important;
