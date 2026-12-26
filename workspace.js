@@ -1,26 +1,28 @@
 /**
  * Ядро рабочего пространства Flow Workplace (workspace.js)
- * Гибкая колоночная сетка без прокрутки страницы, стартовая раскладка в 3 колонки,
- * регулировка ширины колонок кнопкой ↔ и авто-растяжение блоков до низа экрана.
+ * Многоколоночная сетка (1..4 колонки), точное расширение каждого блока
+ * кнопками − и + на 1..4 колонки, пустые слоты для сброса и JSON-бэкап.
  */
 
 (function () {
   'use strict';
 
-  const CONFIG_KEY = 'flow_workplace_config_v3';
+  const CONFIG_KEY = 'flow_workplace_config_v4';
 
-  // Виджеты, которые занимают строго высоту своей компактной полоски (не растягиваются)
-  const FIXED_HEIGHT_WIDGETS = new Set(['media-header', 'favorites']);
+  // Виджеты, которые по умолчанию занимают 2 вертикальных ряда (высокие блоки)
+  const TALL_WIDGETS = new Set(['timer']);
 
   const DEFAULT_CONFIG = {
     locked: false,
-    colMode: 'auto', // 'auto' | 2 | 3
-    colWeights: [1, 1.15, 1],
-    columns: [
-      ['timer'],
-      ['media-header', 'radio'],
-      ['favorites', 'player']
-    ],
+    colMode: 'auto', // 'auto' | 2 | 3 | 4
+    order: ['timer', 'media-header', 'favorites', 'radio', 'player'],
+    spans: {
+      'timer': 1,
+      'media-header': 1,
+      'favorites': 1,
+      'radio': 1,
+      'player': 1
+    },
     visible: {
       'timer': true,
       'media-header': true,
@@ -58,7 +60,7 @@
     });
   }
 
-  // --- 2. Конфигурация колонок, ширины и видимости ---
+  // --- 2. Конфигурация сетки, ширины (1..4 колонки) и видимости ---
   function loadConfig() {
     try {
       const raw = localStorage.getItem(CONFIG_KEY);
@@ -66,13 +68,9 @@
       const parsed = JSON.parse(raw);
       return {
         locked: Boolean(parsed.locked),
-        colMode: [2, 3].includes(parsed.colMode) ? parsed.colMode : 'auto',
-        colWeights: Array.isArray(parsed.colWeights) && parsed.colWeights.length
-          ? parsed.colWeights.map((w) => Number(w) || 1)
-          : [...DEFAULT_CONFIG.colWeights],
-        columns: Array.isArray(parsed.columns) && parsed.columns.length
-          ? parsed.columns.map((c) => (Array.isArray(c) ? [...c] : []))
-          : structuredClone(DEFAULT_CONFIG.columns),
+        colMode: [2, 3, 4].includes(parsed.colMode) ? parsed.colMode : 'auto',
+        order: Array.isArray(parsed.order) ? [...parsed.order] : [...DEFAULT_CONFIG.order],
+        spans: { ...DEFAULT_CONFIG.spans, ...(parsed.spans || {}) },
         visible: { ...DEFAULT_CONFIG.visible, ...(parsed.visible || {}) }
       };
     } catch (e) {
@@ -86,64 +84,49 @@
     } catch (e) {}
   }
 
-  function findWidgetLocation(id) {
-    for (let c = 0; c < config.columns.length; c++) {
-      const idx = config.columns[c].indexOf(id);
-      if (idx !== -1) return { colIdx: c, itemIdx: idx };
+  function getEffectiveColumnCount(visibleCount) {
+    if ([2, 3, 4].includes(config.colMode)) {
+      return config.colMode;
     }
-    return null;
+    if (visibleCount <= 1) return 1;
+    if (visibleCount <= 3) return 2;
+    return 3;
   }
 
-  function ensureColumnCount(targetCount) {
-    while (config.columns.length < targetCount) {
-      config.columns.push([]);
-    }
-    while (config.colWeights.length < targetCount) {
-      config.colWeights.push(1);
-    }
-    while (config.columns.length > targetCount) {
-      const extra = config.columns.pop();
-      config.colWeights.pop();
-      const shortestCol = config.columns.reduce(
-        (bestIdx, col, idx, arr) => (col.length < arr[bestIdx].length ? idx : bestIdx),
-        0
-      );
-      config.columns[shortestCol].push(...extra);
-    }
-  }
-
-  function moveWidgetTo(widgetId, targetColIdx, targetItemIdx = null) {
-    const loc = findWidgetLocation(widgetId);
-    if (loc) {
-      config.columns[loc.colIdx].splice(loc.itemIdx, 1);
-      if (loc.colIdx === targetColIdx && targetItemIdx !== null && loc.itemIdx < targetItemIdx) {
-        targetItemIdx = Math.max(0, targetItemIdx - 1);
-      }
-    }
-    const col = config.columns[targetColIdx];
-    if (!col) return;
-    if (targetItemIdx === null || targetItemIdx >= col.length) {
-      col.push(widgetId);
-    } else {
-      col.splice(Math.max(0, targetItemIdx), 0, widgetId);
-    }
+  function changeWidgetSpan(widgetId, delta) {
+    const visibleCount = [...widgets.keys()].filter((id) => config.visible[id]).length;
+    const maxCols = getEffectiveColumnCount(visibleCount);
+    const current = Math.min(maxCols, Math.max(1, Number(config.spans[widgetId]) || 1));
+    const next = Math.min(4, Math.min(maxCols, Math.max(1, current + delta)));
+    if (next === current) return;
+    config.spans[widgetId] = next;
     saveConfig();
     renderWorkspace();
   }
 
-  function cycleColumnWidth(widgetId) {
-    const loc = findWidgetLocation(widgetId);
-    if (!loc) return;
-    const steps = [1, 1.35, 1.75];
-    const cur = Number(config.colWeights[loc.colIdx]) || 1;
-    const closestIdx = steps.reduce(
-      (best, val, i) => (Math.abs(val - cur) < Math.abs(steps[best] - cur) ? i : best),
-      0
-    );
-    config.colWeights[loc.colIdx] = steps[(closestIdx + 1) % steps.length];
+  function moveWidgetOrder(fromId, toId) {
+    const order = [...config.order];
+    const fromIdx = order.indexOf(fromId);
+    const toIdx = order.indexOf(toId);
+    if (fromIdx === -1 || toIdx === -1 || fromIdx === toIdx) return;
+    order.splice(fromIdx, 1);
+    order.splice(toIdx, 0, fromId);
+    config.order = order;
     saveConfig();
     renderWorkspace();
   }
+
+  function moveWidgetToEnd(widgetId) {
+    const order = [...config.order];
+    const idx = order.indexOf(widgetId);
+    if (idx === -1) return;
+    order.splice(idx, 1);
+    order.push(widgetId);
+    config.order = order;
+    saveConfig();
+    renderWorkspace();
+  }
+
   // --- 3. Регистрация и создание карточек виджетов ---
   function registerWidget(def) {
     if (!def || !def.id || typeof def.mount !== 'function') return;
@@ -151,17 +134,17 @@
     widgets.set(def.id, {
       id: def.id,
       title: def.title || def.id,
-      fixedHeight: Boolean(def.fixedHeight) || FIXED_HEIGHT_WIDGETS.has(def.id),
+      isTall: Boolean(def.isTall) || TALL_WIDGETS.has(def.id),
+      defaultSpan: Math.min(4, Math.max(1, Number(def.defaultSpan) || 1)),
       defaultVisible: def.defaultVisible !== false,
       mount: def.mount
     });
 
-    if (!findWidgetLocation(def.id)) {
-      const shortestCol = config.columns.reduce(
-        (bestIdx, col, idx, arr) => (col.length < arr[bestIdx].length ? idx : bestIdx),
-        0
-      );
-      config.columns[shortestCol].push(def.id);
+    if (!config.order.includes(def.id)) {
+      config.order.push(def.id);
+    }
+    if (!config.spans[def.id]) {
+      config.spans[def.id] = Math.min(4, Math.max(1, Number(def.defaultSpan) || 1));
     }
     if (typeof config.visible[def.id] !== 'boolean') {
       config.visible[def.id] = def.defaultVisible !== false;
@@ -171,18 +154,9 @@
     renderWorkspace();
   }
 
-  function getEffectiveColumnCount(visibleCount) {
-    if (config.colMode === 2 || config.colMode === 3) {
-      return config.colMode;
-    }
-    if (visibleCount <= 1) return 1;
-    if (visibleCount <= 3) return 2;
-    return 3;
-  }
-
   function createCardElement(id, def) {
     const card = document.createElement('section');
-    card.className = 'fw-widget ' + (def.fixedHeight ? 'is-fixed-height' : 'is-flex-height');
+    card.className = 'fw-widget';
     card.dataset.widgetId = id;
     card.innerHTML = `
       <div class="fw-w-hdr">
@@ -191,15 +165,21 @@
           <span class="fw-w-title">${escapeHtml(def.title)}</span>
         </div>
         <div class="fw-w-actions">
-          <button type="button" class="fw-w-icon-btn" data-act="width" title="Изменить ширину колонки">↔</button>
+          <button type="button" class="fw-w-icon-btn" data-act="dec-w" title="Уменьшить ширину на 1 колонку">−</button>
+          <span class="fw-span-badge" data-role="span-badge">1/3</span>
+          <button type="button" class="fw-w-icon-btn" data-act="inc-w" title="Увеличить ширину на 1 колонку">+</button>
           <button type="button" class="fw-w-icon-btn" data-act="hide" title="Скрыть блок">✕</button>
         </div>
       </div>
       <div class="fw-w-body"></div>
     `;
 
-    card.querySelector('[data-act="width"]').addEventListener('click', () => {
-      cycleColumnWidth(id);
+    card.querySelector('[data-act="dec-w"]').addEventListener('click', () => {
+      changeWidgetSpan(id, -1);
+    });
+
+    card.querySelector('[data-act="inc-w"]').addEventListener('click', () => {
+      changeWidgetSpan(id, 1);
     });
 
     card.querySelector('[data-act="hide"]').addEventListener('click', () => {
@@ -250,51 +230,53 @@
       e.preventDefault();
       e.stopPropagation();
       card.classList.remove('is-drag-over');
-      const targetLoc = findWidgetLocation(id);
-      if (targetLoc) {
-        moveWidgetTo(draggedId, targetLoc.colIdx, targetLoc.itemIdx);
-      }
+      moveWidgetOrder(draggedId, id);
     });
 
     return card;
   }
+  function createEmptySlot() {
+    const slot = document.createElement('div');
+    slot.className = 'fw-empty-slot';
+    slot.textContent = 'Перетащите блок сюда';
 
-  function createDropZone(colIdx) {
-    const zone = document.createElement('div');
-    zone.className = 'fw-drop-zone';
-    zone.textContent = 'Перетащите блок сюда';
-
-    zone.addEventListener('dragover', (e) => {
+    slot.addEventListener('dragover', (e) => {
       if (config.locked || !draggedId) return;
       e.preventDefault();
-      zone.classList.add('is-over');
+      slot.classList.add('is-over');
     });
 
-    zone.addEventListener('dragleave', () => {
-      zone.classList.remove('is-over');
+    slot.addEventListener('dragleave', () => {
+      slot.classList.remove('is-over');
     });
 
-    zone.addEventListener('drop', (e) => {
+    slot.addEventListener('drop', (e) => {
       if (config.locked || !draggedId) return;
       e.preventDefault();
       e.stopPropagation();
-      zone.classList.remove('is-over');
-      moveWidgetTo(draggedId, colIdx, null);
+      slot.classList.remove('is-over');
+      moveWidgetToEnd(draggedId);
     });
 
-    return zone;
+    return slot;
   }
 
   function renderWorkspace() {
     const container = document.getElementById('fw-grid');
     if (!container) return;
 
-    const visibleIds = [...widgets.keys()].filter((id) => config.visible[id]);
+    const orderedIds = [
+      ...config.order.filter((id) => widgets.has(id)),
+      ...[...widgets.keys()].filter((id) => !config.order.includes(id))
+    ];
+    config.order = orderedIds;
+
+    const visibleIds = orderedIds.filter((id) => config.visible[id]);
     const colCount = getEffectiveColumnCount(visibleIds.length);
-    ensureColumnCount(colCount);
 
     container.classList.toggle('is-locked', config.locked);
     container.dataset.cols = String(colCount);
+    container.style.setProperty('--cols', String(colCount));
 
     updateToolbarUI();
 
@@ -307,53 +289,57 @@
 
     container.innerHTML = '';
 
-    for (let c = 0; c < colCount; c++) {
-      const colEl = document.createElement('div');
-      colEl.className = 'fw-col';
-      colEl.dataset.colIdx = String(c);
-      colEl.style.setProperty('--col-weight', String(config.colWeights[c] || 1));
+    // Разрешаем бросать блок в любое пустое пространство самой сетки
+    container.addEventListener('dragover', (e) => {
+      if (config.locked || !draggedId) return;
+      e.preventDefault();
+    });
 
-      colEl.addEventListener('dragover', (e) => {
-        if (config.locked || !draggedId) return;
-        e.preventDefault();
-      });
+    container.addEventListener('drop', (e) => {
+      if (config.locked || !draggedId) return;
+      if (e.target.closest('.fw-widget') || e.target.closest('.fw-empty-slot')) return;
+      e.preventDefault();
+      moveWidgetToEnd(draggedId);
+    });
 
-      colEl.addEventListener('drop', (e) => {
-        if (config.locked || !draggedId) return;
-        if (e.target.closest('.fw-widget') || e.target.closest('.fw-drop-zone')) return;
-        e.preventDefault();
-        moveWidgetTo(draggedId, c, null);
-      });
+    visibleIds.forEach((id) => {
+      const def = widgets.get(id);
+      const rawSpan = Math.max(1, Number(config.spans[id]) || 1);
+      const effectiveSpan = Math.min(colCount, rawSpan);
 
-      const colItems = (config.columns[c] || []).filter((id) => config.visible[id] && widgets.has(id));
-      colEl.dataset.items = String(colItems.length);
+      let card = mountedCards.get(id);
+      const isNew = !card;
+      if (isNew) {
+        card = createCardElement(id, def);
+        mountedCards.set(id, card);
+      }
 
-      let hasFlex = false;
-      colItems.forEach((id) => {
-        const def = widgets.get(id);
-        if (!def.fixedHeight) hasFlex = true;
+      card.draggable = !config.locked;
+      card.style.setProperty('--span', String(effectiveSpan));
+      card.style.setProperty('--row-span', def.isTall ? '2' : '1');
 
-        let card = mountedCards.get(id);
-        const isNew = !card;
-        if (isNew) {
-          card = createCardElement(id, def);
-          mountedCards.set(id, card);
-        }
+      const badge = card.querySelector('[data-role="span-badge"]');
+      if (badge) badge.textContent = `${effectiveSpan}/${colCount}`;
 
-        card.draggable = !config.locked;
-        colEl.appendChild(card);
+      const decBtn = card.querySelector('[data-act="dec-w"]');
+      const incBtn = card.querySelector('[data-act="inc-w"]');
+      if (decBtn) decBtn.disabled = effectiveSpan <= 1;
+      if (incBtn) incBtn.disabled = effectiveSpan >= colCount;
 
-        if (isNew) {
-          const body = card.querySelector('.fw-w-body');
-          def.mount(body, card);
-        }
-      });
+      container.appendChild(card);
 
-      colEl.classList.toggle('has-flex-widget', hasFlex);
-      colEl.appendChild(createDropZone(c));
-      container.appendChild(colEl);
+      if (isNew) {
+        const body = card.querySelector('.fw-w-body');
+        def.mount(body, card);
+      }
+    });
+
+    // Добавляем свободный слот в конец сетки для удобного сброса на пустое место
+    if (visibleIds.length > 0) {
+      container.appendChild(createEmptySlot());
     }
   }
+
   // --- 4. Верхняя панель, модальное окно и JSON-бэкап ---
   function updateToolbarUI() {
     const lockBtn = document.getElementById('fw-lock-btn');
@@ -370,7 +356,7 @@
   }
 
   function cycleColumnMode() {
-    const order = ['auto', 2, 3];
+    const order = ['auto', 2, 3, 4];
     const next = order[(order.indexOf(config.colMode) + 1) % order.length];
     config.colMode = next;
     saveConfig();
@@ -382,19 +368,21 @@
     const list = document.getElementById('fw-modal-list');
     if (!modal || !list) return;
 
+    const visibleCount = [...widgets.keys()].filter((id) => config.visible[id]).length;
+    const colCount = getEffectiveColumnCount(visibleCount);
+
     list.innerHTML = '';
     widgets.forEach((def) => {
       const row = document.createElement('label');
       row.className = 'fw-modal-item';
       const isVis = Boolean(config.visible[def.id]);
-      const loc = findWidgetLocation(def.id);
-      const colLabel = loc ? `Колонка ${loc.colIdx + 1}` : 'Не размещён';
+      const span = Math.min(colCount, Math.max(1, Number(config.spans[def.id]) || 1));
       row.innerHTML = `
         <span class="fw-modal-left">
           <input type="checkbox" ${isVis ? 'checked' : ''} />
           <span>${escapeHtml(def.title)}</span>
         </span>
-        <span class="fw-modal-col-badge">${colLabel}</span>
+        <span class="fw-modal-col-badge">Ширина: ${span}/${colCount} кол.</span>
       `;
       row.querySelector('input').addEventListener('change', (e) => {
         config.visible[def.id] = e.target.checked;
@@ -415,7 +403,7 @@
   function exportJson() {
     const payload = {
       app: 'Flow Workplace',
-      version: 3,
+      version: 4,
       exportedAt: new Date().toISOString(),
       workspaceConfig: config,
       storage: {}
