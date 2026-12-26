@@ -1,14 +1,14 @@
 /**
  * Ядро рабочего пространства Flow Workplace (workspace.js)
- * Развёрнутое окно всегда без редактирования сетки (безопасное закрытие),
- * поддержка нескольких расширенных блоков друг под другом без перекрытия,
- * режим пульта (is-condensed) и JSON-бэкап.
+ * Сохранение ширины (span) при перетаскивании широких блоков,
+ * точная вставка перед/рядом с широкими блоками, двойной клик по заголовку
+ * для развёрнутого окна и защита от переполнения столбцов.
  */
 
 (function () {
   'use strict';
 
-  const CONFIG_KEY = 'flow_workplace_config_v12';
+  const CONFIG_KEY = 'flow_workplace_config_v13';
 
   const COMPACT_BAR_WIDGETS = new Set(['media-header', 'favorites']);
 
@@ -108,7 +108,7 @@
     });
   }
 
-  // --- 2. Раскрытие блока поверх фона (всегда в режиме просмотра, без кнопок редактирования) ---
+  // --- 2. Раскрытие блока поверх фона (всегда в режиме просмотра) ---
   function expandWidget(id) {
     if (expandedId === id) {
       collapseExpandedWidget();
@@ -229,6 +229,9 @@
   }
 
   function canFitInColumn(widgetId, targetColIdx) {
+    const span = Math.max(1, Number(config.spans[widgetId]) || 1);
+    if (span > 1) return true; // Широкие блоки размещаются в отдельных строках сетки
+
     const board = document.querySelector('.fw-board');
     const availableH = board ? board.clientHeight : Math.max(540, window.innerHeight - 80);
     const gap = 12;
@@ -248,9 +251,9 @@
     collapseExpandedWidget();
     ensureColumnCapacity(targetColIdx + 1);
     const loc = findWidgetLocation(widgetId);
-    const wasWide = (Number(config.spans[widgetId]) || 1) > 1;
+    const span = Math.max(1, Number(config.spans[widgetId]) || 1);
 
-    if ((wasWide || (loc && loc.colIdx !== targetColIdx)) && !canFitInColumn(widgetId, targetColIdx)) {
+    if (span === 1 && (!loc || loc.colIdx !== targetColIdx) && !canFitInColumn(widgetId, targetColIdx)) {
       return false;
     }
 
@@ -266,8 +269,19 @@
     } else {
       col.splice(Math.max(0, targetItemIdx), 0, widgetId);
     }
-    config.spans[widgetId] = 1;
-    delete config.spanStarts[widgetId];
+
+    // Сохраняем ширину широкого блока (span > 1) и обновляем его стартовую колонку под новое место
+    if (span > 1) {
+      const visibleIds = [...widgets.keys()].filter((id) => config.visible[id]);
+      const colCount = getEffectiveColumnCount(visibleIds);
+      const clampedSpan = Math.min(colCount, span);
+      const newStart = Math.max(1, Math.min(colCount - clampedSpan + 1, targetColIdx + 1));
+      config.spans[widgetId] = clampedSpan;
+      config.spanStarts[widgetId] = newStart;
+    } else {
+      delete config.spanStarts[widgetId];
+    }
+
     saveConfig();
     renderWorkspace();
     return true;
@@ -386,7 +400,7 @@
 
     card.innerHTML = `
       <div class="fw-w-hdr">
-        <div class="fw-w-title-wrap" title="Нажмите, чтобы раскрыть полный интерфейс">
+        <div class="fw-w-title-wrap" title="Двойной клик — раскрыть полный интерфейс">
           <span class="fw-drag-handle" title="Перетащить блок">⋮⋮</span>
           <span class="fw-w-title">${escapeHtml(def.title)}</span>
           <span class="fw-condensed-pill">Пульт</span>
@@ -402,14 +416,16 @@
       <div class="fw-w-body"></div>
     `;
 
-    card.querySelector('.fw-w-title-wrap').addEventListener('click', (e) => {
-      if (e.target.closest('.fw-drag-handle')) return;
+    // Двойной клик по заголовку раскрывает / сворачивает полный интерфейс (не мешает перетаскиванию)
+    card.querySelector('.fw-w-hdr').addEventListener('dblclick', (e) => {
+      if (e.target.closest('button')) return;
       expandWidget(id);
     });
 
+    // Одиночный клик по сжатому «Пульту» также раскрывает полный интерфейс
     card.addEventListener('click', (e) => {
       if (!card.classList.contains('is-condensed') || card.classList.contains('is-expanded-overlay')) return;
-      if (e.target.closest('button, input, select, textarea, a, [data-act]')) return;
+      if (e.target.closest('button, input, select, textarea, a, [data-act], .fw-w-hdr')) return;
       expandWidget(id);
     });
 
@@ -490,9 +506,22 @@
       e.stopPropagation();
       card.classList.remove('is-drag-over', 'is-full-reject');
       const targetLoc = findWidgetLocation(id);
-      if (targetLoc) {
-        moveWidgetTo(draggedId, targetLoc.colIdx, targetLoc.itemIdx);
+      if (!targetLoc) return;
+
+      // Если перетаскиваем обычный блок к левому краю широкого блока (когда слева есть свободный столбец) — ставим ПЕРЕД ним
+      const targetSpan = Number(config.spans[id]) || 1;
+      const draggedSpan = Number(config.spans[draggedId]) || 1;
+      if (targetSpan > 1 && draggedSpan === 1) {
+        const rect = card.getBoundingClientRect();
+        const isLeftEdge = e.clientX - rect.left < Math.min(90, rect.width * 0.25);
+        const targetStart = (Number(config.spanStarts[id]) || (targetLoc.colIdx + 1)) - 1;
+        if (isLeftEdge && targetStart > 0) {
+          moveWidgetTo(draggedId, targetStart - 1, null);
+          return;
+        }
       }
+
+      moveWidgetTo(draggedId, targetLoc.colIdx, targetLoc.itemIdx);
     });
 
     if (resizeObserver) {
@@ -606,7 +635,7 @@
 
     board.innerHTML = '';
 
-    // 1. Распределяем расширенные блоки (span > 1) по строкам сетки без перекрытия друг друга
+    // 1. Распределяем расширенные блоки (span > 1) по строкам сетки друг под другом без перекрытия
     const wideEntries = [];
     const seenWide = new Set();
 
@@ -624,8 +653,7 @@
       });
     }
 
-    // Выделяем каждому расширенному блоку первую свободную строку, где его столбцы не заняты
-    const rowOccupiedCols = []; // [ Set(1..colCount), ... ]
+    const rowOccupiedCols = [];
     const maxRowPerCol = new Array(colCount + 1).fill(0);
 
     wideEntries.forEach((entry) => {
@@ -651,12 +679,24 @@
       }
     });
 
+    const bucketItems = Array.from({ length: colCount }, () => []);
+    for (let c = 0; c < config.columns.length; c++) {
+      const targetBucket = Math.min(c, colCount - 1);
+      (config.columns[c] || []).forEach((id) => {
+        if (config.visible[id] && widgets.has(id) && !seenWide.has(id)) {
+          bucketItems[targetBucket].push(id);
+        }
+      });
+    }
+
     const wideRowCount = rowOccupiedCols.length;
     const totalRows = wideRowCount + 1;
+    const anyNarrowWidgets = bucketItems.some((arr) => arr.length > 0);
 
-        if (wideRowCount > 0) {
-      const rowDefs = Array(wideRowCount).fill('minmax(min-content, auto)').join(' ') + ' minmax(0, 1fr)';
-      board.style.gridTemplateRows = rowDefs;
+    if (wideRowCount > 0 && !anyNarrowWidgets) {
+      board.style.gridTemplateRows = Array(wideRowCount).fill('minmax(0, 1fr)').join(' ');
+    } else if (wideRowCount > 0) {
+      board.style.gridTemplateRows = Array(wideRowCount).fill('minmax(min-content, auto)').join(' ') + ' minmax(0, 1fr)';
     } else {
       board.style.gridTemplateRows = 'minmax(0, 1fr)';
     }
@@ -668,26 +708,6 @@
         def.mount(card.querySelector('.fw-w-body'), card);
       }
     });
-
-    // 2. Вертикальные столбцы начинаются строго под последним широким блоком, накрывшим данный столбец
-    const bucketItems = Array.from({ length: colCount }, () => []);
-    for (let c = 0; c < config.columns.length; c++) {
-      const targetBucket = Math.min(c, colCount - 1);
-      (config.columns[c] || []).forEach((id) => {
-        if (config.visible[id] && widgets.has(id) && !seenWide.has(id)) {
-          bucketItems[targetBucket].push(id);
-        }
-      });
-    }
-
-    const anyNarrowWidgets = bucketItems.some((arr) => arr.length > 0);
-    if (wideRowCount > 0 && !anyNarrowWidgets) {
-      board.style.gridTemplateRows = Array(wideRowCount).fill('minmax(0, 1fr)').join(' ');
-    } else if (wideRowCount > 0) {
-      board.style.gridTemplateRows = Array(wideRowCount).fill('minmax(min-content, auto)').join(' ') + ' minmax(0, 1fr)';
-    } else {
-      board.style.gridTemplateRows = 'minmax(0, 1fr)';
-    }
 
     for (let c = 0; c < colCount; c++) {
       const col1Based = c + 1;
@@ -802,7 +822,7 @@
   function exportJson() {
     const payload = {
       app: 'Flow Workplace',
-      version: 12,
+      version: 13,
       exportedAt: new Date().toISOString(),
       workspaceConfig: config,
       storage: {}
