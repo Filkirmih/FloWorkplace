@@ -1,680 +1,763 @@
-(() => {
-const PREFS_KEY='flow_timer_prefs_v1',SESSION_KEY='flow_timer_session_v1',
-BG_BASE_GAIN={brown:.34,rain:.28,drone:.075},
-NOISE_LABELS={none:'Без шума',brown:'Водопад',rain:'Дождь',drone:'Эмбиент'},
-STOPKRAN_OPTIONS=[0,1800,2700,3600,5400],RATIO_OPTIONS=[4,5,6],
-NOISE_TYPES=['none','brown','rain','drone'],SIGNAL_TYPES=['gong','bowl','chime','pulse'];
+/**
+ * Модуль «Таймер потока» (timer.js)
+ * Исправлено: защита от дублирования таймеров (никаких звонков каждую минуту),
+ * единый лимитер DynamicsCompressorNode и полная очистка аудиоузлов (без хрипа).
+ */
 
-let state='idle',ratio=5,stopKranSec=2700,lastStopKranMilestone=0,
-currentNoise='none',currentSignal='gong',maxNoiseVolume=.5,signalVolume=.8,
-elapsedMs=0,targetRestMs=0,workStartAt=0,restEndAt=0,lastRenderedSec=-1,
-isWideDigits=false,sessions=[];
+(function () {
+  'use strict';
 
-let hitCount=0,nextTriggerSec=0,lastBaseSec=0,lastAnchorState='',lastTitle='';
-let audioCtx=null,bgBusNode=null,signalBusNode=null,signalLimiterNode=null,
-workletLoaded=false,workletLoadPromise=null,activeBg=null,
-closingSessions=new Set(),previewTimer=null,audioSleepTimer=null,
-wakeLock=null,manualSignalNodes=[],scheduledSignalNodes=[],
-scheduledDeadlineMs=0,tickInterval=null,
-restConfirmArmed=false,restConfirmTimer=null,logClearArmed=false,
-logClearTimer=null,armedRowIdx=-1,rowArmTimer=null,holdTimer=null,
-holdStartX=0,holdStartY=0,pendingResumeAudio=false;
+  const STATE_KEY = 'flow_timer_state_v4';
 
-let dom={},cardEl=null,toastEl=null;
+  const NOISES = [
+    { id: 'none', name: 'Без шума' },
+    { id: 'white', name: 'Белый' },
+    { id: 'pink', name: 'Розовый' },
+    { id: 'brown', name: 'Коричневый' },
+    { id: 'rain', name: 'Дождь' },
+    { id: 'waves', name: 'Волны' },
+    { id: 'wind', name: 'Ветер' },
+    { id: 'stream', name: 'Ручей' }
+  ];
 
-function injectStyles(){
-  if(document.getElementById('fw-timer-styles'))return;
-  const st=document.createElement('style');
-  st.id='fw-timer-styles';
-  st.textContent=[
-    '.fw-t-wrap{display:flex;flex-direction:column;height:100%;text-align:center;gap:8px}',
-    '.fw-t-top{display:flex;align-items:center;justify-content:center;min-height:18px}',
-    '.fw-t-mode{font-size:12.5px;letter-spacing:1px;text-transform:uppercase;color:var(--muted);font-weight:600;transition:color .4s}',
-    '.fw-t-mode.work{color:var(--work)}.fw-t-mode.rest{color:var(--rest)}',
-    '.fw-t-mode.warn-1{color:var(--w1)}.fw-t-mode.warn-2{color:var(--w2)}.fw-t-mode.warn-3{color:var(--w3)}',
-    '.fw-t-hint{font-size:11.5px;color:var(--w1);min-height:15px;opacity:0;transition:opacity .3s,color .4s}',
-    '.fw-t-hint.visible{opacity:1}.fw-t-hint.warn-1{color:var(--w1)}.fw-t-hint.warn-2{color:var(--w2)}.fw-t-hint.warn-3{color:var(--w3)}',
-    '.fw-t-disp-wrap{width:100%;margin:2px 0 6px;transition:filter .4s;filter:drop-shadow(0 4px 20px rgba(91,155,213,.28))}',
-    '.fw-t-disp-wrap.rest-glow{filter:drop-shadow(0 4px 20px rgba(104,184,142,.30))}',
-    '.fw-t-svg{width:100%;max-height:110px;height:auto;display:block;overflow:visible}',
-    '.fw-t-svg text{fill:#f4f7fb;font-size:112px;font-weight:200;font-variant-numeric:tabular-nums;letter-spacing:-3px}',
-    '.fw-t-ctrls{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-bottom:2px}',
-    '.fw-t-ctrls button{border-radius:16px;padding:11px 16px;font-size:14.5px;font-weight:500;letter-spacing:.3px}',
-    '.fw-btn-prim{background:linear-gradient(180deg,rgba(91,155,213,.30) 0%,rgba(91,155,213,.16) 100%);border:1px solid rgba(91,155,213,.58);color:#eef5fc;flex:1;min-width:120px;box-shadow:0 6px 20px rgba(91,155,213,.16),inset 0 1px 0 rgba(255,255,255,.14)}',
-    '.fw-btn-rest{background:linear-gradient(180deg,rgba(104,184,142,.30) 0%,rgba(104,184,142,.16) 100%);border:1px solid rgba(104,184,142,.58);color:#eaf8f0;flex:1;min-width:120px;box-shadow:0 6px 20px rgba(104,184,142,.15),inset 0 1px 0 rgba(255,255,255,.14)}',
-    '.fw-btn-warn{background:linear-gradient(180deg,rgba(224,159,90,.34) 0%,rgba(224,159,90,.18) 100%);border:1px solid rgba(224,159,90,.75);color:#fff4e8;flex:1;min-width:120px;box-shadow:0 6px 20px rgba(224,159,90,.20),inset 0 1px 0 rgba(255,255,255,.16)}',
-    '.fw-btn-sec{background:rgba(255,255,255,.06);color:var(--text);border:1px solid rgba(255,255,255,.14)}',
-    '.fw-t-box{background:rgba(10,14,22,.42);border:1px solid var(--brd);border-radius:15px;padding:8px 10px;text-align:left}',
-    '.fw-t-bhdr{display:flex;justify-content:space-between;align-items:center;font-size:11.5px;color:var(--muted);margin-bottom:6px}',
-    '.fw-t-chips{display:flex;gap:5px}',
-    '.fw-t-chip{padding:6px;font-size:11.5px;border-radius:9px;color:var(--muted);background:rgba(255,255,255,.04);border:1px solid var(--brd);flex:1;min-width:0;text-align:center;white-space:nowrap}',
-    '.fw-t-chip.active{border-color:var(--work);color:var(--text);background:rgba(91,155,213,.24)}',
-    '.fw-t-chip.rest-active{border-color:var(--rest);color:var(--text);background:rgba(104,184,142,.24)}',
-    '.fw-t-mini{padding:3px 9px;font-size:11px;border-radius:7px;flex-shrink:0;background:rgba(255,255,255,.10);border:1px solid rgba(255,255,255,.12);color:var(--text)}',
-    '.fw-t-mini.warn{background:rgba(224,159,90,.22);color:#fff4e8;border-color:rgba(224,159,90,.65)}',
-    '.fw-t-mini.del{background:rgba(224,90,90,.28);color:#ffecec;border-color:rgba(224,90,90,.75);padding:2px 8px}',
-    '.fw-t-vol{background:rgba(10,14,22,.42);border:1px solid var(--brd);border-radius:14px;padding:7px 10px;display:flex;align-items:center;gap:9px;font-size:11.5px;color:var(--muted)}',
-    '.fw-t-vval{min-width:34px;text-align:right;font-variant-numeric:tabular-nums;color:var(--text)}',
-    '.fw-t-sets{display:flex;flex-direction:column;gap:8px}',
-    '.fw-t-srow{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12px;color:var(--muted);padding:0 2px}',
-    '.fw-t-srow>span{white-space:nowrap;flex-shrink:0}',
-    '.fw-t-sgrp{display:flex;gap:4px;flex-wrap:nowrap;flex:1;min-width:0}',
-    '.fw-t-srow button{padding:6px 5px;font-size:10.5px;border-radius:8px;background:rgba(255,255,255,.04);border:1px solid var(--brd);color:var(--muted);white-space:nowrap;flex:1;min-width:0;text-align:center}',
-    '.fw-t-srow button.active{border-color:var(--work);color:var(--text);background:rgba(91,155,213,.22)}',
-    '.fw-t-srow button.warn-active{border-color:var(--w2);color:var(--text);background:rgba(224,159,90,.22)}',
-    '.fw-t-log{background:rgba(10,14,22,.42);border:1px solid var(--brd);border-radius:15px;padding:8px 10px;text-align:left;font-size:12px;line-height:17px;color:var(--muted);flex:1 1 135px;min-height:135px;display:flex;flex-direction:column;overflow:hidden}',
-    '.fw-t-lhdr{display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:4px;padding-bottom:4px;font-size:11px;border-bottom:1px solid rgba(255,255,255,.06);color:var(--muted);flex-shrink:0}',
-    '.fw-t-llist{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding-bottom:6px}',
-    '.fw-t-lstats{display:flex;flex-wrap:wrap;gap:6px;align-items:center}',
-    '.st-c{color:var(--text);font-weight:500}.st-w{color:var(--work);font-weight:500}.st-r{color:var(--rest);font-weight:500}',
-    '.fw-t-lempty{text-align:center;padding:12px 4px}',
-    '.fw-t-ltip{text-align:center;font-size:10.5px;opacity:.62;margin-top:4px}',
-    '.fw-t-litem{display:flex;justify-content:space-between;align-items:center;gap:6px;padding:3px 4px;border-radius:7px;transition:background .15s}',
-    '.fw-t-litem.armed{background:rgba(224,90,90,.16);color:var(--text)}',
-    '.anc-toast{position:fixed;top:18px;right:18px;z-index:99999;width:350px;max-width:calc(100vw - 36px);background:rgba(17,22,33,.96);backdrop-filter:blur(16px);border-radius:18px;padding:14px 16px;box-shadow:0 16px 40px rgba(0,0,0,.65);display:flex;flex-direction:column;gap:10px;transform:translateY(-20px);opacity:0;pointer-events:none;transition:transform .28s cubic-bezier(.2,.8,.2,1),opacity .25s}',
-    '.anc-toast.show{transform:translateY(0);opacity:1;pointer-events:auto}',
-    '.anc-toast.lvl-1{border:1px solid rgba(104,184,142,.75);box-shadow:0 16px 40px rgba(0,0,0,.65),0 0 24px rgba(104,184,142,.26)}',
-    '.anc-toast.lvl-2{border:1px solid rgba(229,192,91,.8);box-shadow:0 16px 40px rgba(0,0,0,.65),0 0 26px rgba(229,192,91,.28)}',
-    '.anc-toast.lvl-3{border:1px solid rgba(224,108,117,.85);box-shadow:0 16px 40px rgba(0,0,0,.65),0 0 28px rgba(224,108,117,.32)}',
-    '.anc-top{display:flex;align-items:center;justify-content:space-between;gap:10px}',
-    '.anc-badge{display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:600;padding:3px 9px;border-radius:8px}',
-    '.lvl-1 .anc-badge{background:rgba(104,184,142,.22);color:#8ce0b3}',
-    '.lvl-2 .anc-badge{background:rgba(229,192,91,.22);color:#f3d27a}',
-    '.lvl-3 .anc-badge{background:rgba(224,108,117,.24);color:#f28b93}',
-    '.anc-close{background:transparent;border:none;color:var(--muted);font-size:15px;padding:4px 8px;border-radius:6px;cursor:pointer}',
-    '.anc-close:hover{background:rgba(255,255,255,.08);color:var(--text)}',
-    '.anc-title{font-size:14px;font-weight:600;color:var(--text);line-height:1.35;text-align:left}',
-    '.anc-desc{font-size:12px;color:var(--muted);line-height:1.4;text-align:left}',
-    '.anc-bar{display:flex;gap:8px;margin-top:2px}',
-    '.anc-btn{flex:1;height:32px;border-radius:10px;font-size:12px;font-weight:600;cursor:pointer;border:1px solid transparent}',
-    '.lvl-1 .anc-btn.prim{background:rgba(104,184,142,.3);border-color:rgba(104,184,142,.65);color:#eaf8f0}',
-    '.lvl-2 .anc-btn.prim{background:rgba(229,192,91,.3);border-color:rgba(229,192,91,.7);color:#fdf6df}',
-    '.lvl-3 .anc-btn.prim{background:rgba(224,108,117,.32);border-color:rgba(224,108,117,.7);color:#fdebec}',
-    '.anc-btn.sec{background:rgba(255,255,255,.06);border-color:var(--brd);color:var(--muted);font-weight:500}'
-  ].join('');
-  document.head.appendChild(st);
-}
+  const ALARMS = [
+    { id: 'none', name: 'Без звука' },
+    { id: 'bell', name: 'Колокол' },
+    { id: 'chime', name: 'Перезвон' },
+    { id: 'gong', name: 'Гонг' },
+    { id: 'pulse', name: 'Пульс' },
+    { id: 'chord', name: 'Аккорд' }
+  ];
 
-const iconCache={};
-function makeIconData(p){
-  const c=document.createElement('canvas');c.width=c.height=64;
-  const x=c.getContext('2d');x.fillStyle='#181a1f';x.beginPath();
-  x.roundRect(0,0,64,64,16);x.fill();
-  const g=x.createLinearGradient(8,56,56,8);
-  g.addColorStop(0,p[0]);g.addColorStop(.55,p[1]);g.addColorStop(1,p[2]);
-  x.strokeStyle=g;x.shadowColor=p[0];x.shadowBlur=6;
-  [[23,2.6,.85],[17,3,1],[11.5,2.4,.8]].forEach(([r,w,a])=>{
-    x.globalAlpha=a;x.lineWidth=w;x.beginPath();x.arc(32,32,r,0,Math.PI*2);x.stroke();
-  });
-  return c.toDataURL('image/png');
-}
-const PALETTES={
-  work:['#6d5dfc','#a29bfe','#ffffff'],rest:['#2ecc71','#68b88e','#eafff3'],
-  warn:['#e5c05b','#f39c12','#fff8e1'],crit:['#e06c75','#ff7675','#ffecee']
-};
-for(const k in PALETTES)iconCache[k]=makeIconData(PALETTES[k]);
+  const PRESETS = {
+    workMin: [15, 25, 45, 60, 90],
+    restPct: [10, 15, 20, 25, 30],
+    overtimeInt: [1, 3, 5, 10, 15]
+  };
 
-let favLink=document.querySelector("link[rel*='icon']");
-if(!favLink){favLink=document.createElement('link');favLink.rel='icon';document.head.appendChild(favLink)}
-favLink.type='image/png';favLink.href=iconCache.work;
-let lastIconKey='work';
-function setFavicon(mode){
-  const k=iconCache[mode]?mode:'work';
-  if(k!==lastIconKey){lastIconKey=k;favLink.href=iconCache[k]}
-}
+  let state = loadState();
+  let tickTimer = null;
+  let isMounted = false;
+  let rootEl = null;
+  let cardEl = null;
 
-document.addEventListener('click',()=>{
-  if('Notification'in window&&Notification.permission==='default')Notification.requestPermission();
-},{once:true});
+  // Единый аудиодвижок с лимитером против перегрузки и хрипа
+  let audioCtx = null;
+  let masterCompressor = null;
+  let noiseGainNode = null;
+  let activeNoiseCleanup = null;
+  let activeNoiseType = 'none';
+  let activeAlarmNodes = [];
 
-function sendDesktopNotification(hits,title,body){
-  if(!('Notification'in window)||Notification.permission!=='granted')return;
-  const icon=hits===1?iconCache.rest:hits===2?iconCache.warn:iconCache.crit;
-  try{
-    const n=new Notification(title,{body,icon,tag:'flow-anchor',renotify:true,requireInteraction:true});
-    n.onclick=()=>{window.focus();n.close()};
-  }catch(e){}
-}
-
-function ensureToastElement(){
-  if(!toastEl){toastEl=document.createElement('div');toastEl.className='anc-toast lvl-1';document.body.appendChild(toastEl)}
-  return toastEl;
-}
-function hideToast(){if(toastEl)toastEl.classList.remove('show')}
-function fmtStep(sec){const m=Math.floor(sec/60),s=sec%60;return m===0?s+' сек.':(s?`${m} мин. ${s} сек.`:`${m} мин.`)}
-function calcNextStep(baseSec,hitNum){return Math.max(60,Math.round(baseSec/Math.pow(2,hitNum)))}
-function syncProgressionFromElapsed(baseSec,elSec){
-  if(baseSec<=0||elSec<baseSec)return{hits:0,nextSec:baseSec};
-  let hits=1,cursor=baseSec;
-  while(true){
-    const step=calcNextStep(baseSec,hits);
-    if(cursor+step<=elSec){cursor+=step;hits++}else return{hits,nextSec:cursor+step};
+  function defaultState() {
+    return {
+      mode: 'idle', // 'idle' | 'work' | 'rest'
+      paused: false,
+      startTime: 0,
+      pausedElapsed: 0,
+      restDuration: 300,
+      workMin: 25,
+      restPct: 20,
+      overtimeInt: 5,
+      noiseType: 'none',
+      noiseVol: 0.35,
+      alarmType: 'bell',
+      alarmVol: 0.65,
+      lastOvertimeStep: 0,
+      logs: []
+    };
   }
-}
 
-function showAnchorToast(hits,nextStepSec){
-  const el=ensureToastElement(),lvl=hits===1?1:hits===2?2:3;
-  const titles={1:'Стоп-кран: время сделать перерыв',2:'Второе напоминание — пора отдохнуть',3:'Пора завершить подход и выдохнуть'};
-  const bodyTxt='Следующий сигнал через '+fmtStep(nextStepSec)+', если продолжите работу.';
-  el.className='anc-toast lvl-'+lvl+' show';
-  el.innerHTML='<div class="anc-top"><span class="anc-badge">⚓ Сигнал #'+hits+'</span><button type="button" class="anc-close" data-anc="close">✕</button></div>'+
-    '<div class="anc-title">'+titles[lvl]+'</div><div class="anc-desc">Вы в потоке. '+bodyTxt+'</div>'+
-    '<div class="anc-bar"><button type="button" class="anc-btn prim" data-anc="rest">☕ Начать отдых</button><button type="button" class="anc-btn sec" data-anc="skip">Ещё поработаю</button></div>';
-  el.querySelector('[data-anc="close"]').onclick=hideToast;
-  el.querySelector('[data-anc="skip"]').onclick=hideToast;
-  el.querySelector('[data-anc="rest"]').onclick=()=>{hideToast();finishToRest()};
-  sendDesktopNotification(hits,'⚓ '+titles[lvl],bodyTxt);
-}
-function updateTabAndProgression(){
-  const elSec=Math.floor(elapsedMs/1000);
-  if(state!==lastAnchorState){
-    if(state==='idle'||state==='rest'){hitCount=0;nextTriggerSec=0;hideToast()}
-    else if(state==='work'){
-      lastBaseSec=stopKranSec;
-      const synced=syncProgressionFromElapsed(stopKranSec,elSec);
-      hitCount=synced.hits;nextTriggerSec=synced.nextSec;
-      if(hitCount>0){lastStopKranMilestone=hitCount;setOvertimeUI(hitCount,elSec)}
-    }
-    lastAnchorState=state;
-  }
-  if(stopKranSec!==lastBaseSec){
-    lastBaseSec=stopKranSec;
-    if(stopKranSec<=0){hitCount=0;nextTriggerSec=0;hideToast();lastStopKranMilestone=0;setOvertimeUI(0,0)}
-    else if(state==='work'||state==='paused'){
-      const synced=syncProgressionFromElapsed(stopKranSec,elSec);
-      hitCount=synced.hits;nextTriggerSec=synced.nextSec;lastStopKranMilestone=hitCount;
-      setOvertimeUI(hitCount,hitCount>0?elSec:0);
-      if(hitCount===0)hideToast();
+  function loadState() {
+    try {
+      const raw = localStorage.getItem(STATE_KEY);
+      if (!raw) return defaultState();
+      const parsed = JSON.parse(raw);
+      return {
+        ...defaultState(),
+        ...parsed,
+        logs: Array.isArray(parsed.logs) ? parsed.logs.slice(0, 40) : []
+      };
+    } catch (e) {
+      return defaultState();
     }
   }
-  if(state==='work'&&stopKranSec>0&&nextTriggerSec>0&&elSec>=nextTriggerSec){
-    hitCount++;const step=calcNextStep(stopKranSec,hitCount);nextTriggerSec=elSec+step;
-    lastStopKranMilestone=hitCount;setOvertimeUI(hitCount,elSec);playSignal();
-    triggerVibe(hitCount===1?[180,100,180]:[220,100,220,100,220]);
-    saveSessionState();showAnchorToast(hitCount,step);
+
+  function saveState() {
+    try {
+      localStorage.setItem(STATE_KEY, JSON.stringify(state));
+    } catch (e) {}
   }
-  const titleText=state==='rest'?`${formatTime(targetRestMs)} — Отдых`:state==='work'?`${formatTime(elapsedMs)} — Поток`:'Flow Workplace';
-  if(titleText!==lastTitle){document.title=titleText;lastTitle=titleText}
-  setFavicon(state==='rest'?'rest':hitCount>=3?'crit':hitCount===2?'warn':'work');
-}
 
-function triggerVibe(pat){try{if('vibrate'in navigator)navigator.vibrate(pat)}catch(e){}}
-function formatTime(ms){
-  const s=Math.max(0,Math.floor(ms/1000)),h=Math.floor(s/3600),m=Math.floor((s%3600)/60),sec=s%60;
-  const mm=String(m).padStart(2,'0'),ss=String(sec).padStart(2,'0');
-  return h>0?`${h}:${mm}:${ss}`:`${mm}:${ss}`;
-}
-function setDisplayText(t){
-  if(!dom.display||!dom.displaySvg)return;
-  dom.display.textContent=t;
-  const w=t.length>5;
-  if(w!==isWideDigits){isWideDigits=w;dom.displaySvg.setAttribute('viewBox',w?'0 0 335 96':'0 0 278 96');dom.display.setAttribute('x',w?'167.5':'139')}
-}
-function renderSliderTrack(el,pct,c){
-  if(el)el.style.setProperty('--track-bg',`linear-gradient(to right,${c} 0%,${c} ${pct}%,rgba(255,255,255,.35) ${pct}%,rgba(255,255,255,.35) 100%)`);
-}
-function parseDurationSec(str){
-  if(typeof str!=='string')return 0;
-  const p=str.split(':').map(Number);
-  return p.length===2&&!isNaN(p[0])&&!isNaN(p[1])?p[0]*60+p[1]:0;
-}
-function formatSpan(sec){
-  if(sec<=0)return'0 мин';
-  const h=Math.floor(sec/3600),m=Math.floor((sec%3600)/60);
-  return h>0?h+' ч'+(m>0?' '+m+' мин':''):(m>0?m+' мин':sec+' сек');
-}
-function resetRestConfirm(){clearTimeout(restConfirmTimer);restConfirmTimer=null;restConfirmArmed=false}
-function resetLogClearConfirm(){clearTimeout(logClearTimer);logClearTimer=null;logClearArmed=false}
-function clearHoldTimer(){clearTimeout(holdTimer);holdTimer=null}
-function resetArmedRow(){clearHoldTimer();clearTimeout(rowArmTimer);rowArmTimer=null;armedRowIdx=-1}
+  function ensureAudioContext() {
+    if (!audioCtx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      audioCtx = new AC();
 
-function renderLog(){
-  if(!dom.log)return;
-  if(!sessions.length){
-    resetLogClearConfirm();resetArmedRow();
-    dom.log.innerHTML='<div class="fw-t-lempty"><div>Завершённые циклы появятся здесь</div><div class="fw-t-ltip">Удерживайте строку для удаления</div></div>';
-    return;
+      // Лимитер защищает от цифрового клиппинга и хрипа при одновременной работе шума и сигнала
+      masterCompressor = audioCtx.createDynamicsCompressor();
+      masterCompressor.threshold.setValueAtTime(-10, audioCtx.currentTime);
+      masterCompressor.knee.setValueAtTime(12, audioCtx.currentTime);
+      masterCompressor.ratio.setValueAtTime(8, audioCtx.currentTime);
+      masterCompressor.attack.setValueAtTime(0.003, audioCtx.currentTime);
+      masterCompressor.release.setValueAtTime(0.15, audioCtx.currentTime);
+      masterCompressor.connect(audioCtx.destination);
+    }
+    if (audioCtx.state === 'suspended') {
+      audioCtx.resume().catch(() => {});
+    }
+    return audioCtx;
   }
-  const totW=sessions.reduce((a,s)=>a+(typeof s.workSec==='number'?s.workSec:parseDurationSec(s.work)),0);
-  const totR=sessions.reduce((a,s)=>a+(typeof s.restSec==='number'?s.restSec:parseDurationSec(s.rest)),0);
-  dom.log.innerHTML=`<div class="fw-t-lhdr"><div class="fw-t-lstats">`+
-    `<span>Циклов: <span class="st-c">${sessions.length}</span></span>`+
-    `<span>· Поток: <span class="st-w">${formatSpan(totW)}</span></span>`+
-    `<span>· Отдых: <span class="st-r">${formatSpan(totR)}</span></span>`+
-    `</div><button type="button" class="fw-t-mini ${logClearArmed?'warn':''}" data-log-act="clear">${logClearArmed?'Точно?':'Очистить'}</button></div>`+
-    `<div class="fw-t-llist">`+sessions.map((s,i)=>{
-      const a=i===armedRowIdx,r=a?`<button type="button" class="fw-t-mini del" data-del-row="${i}">Удалить</button>`:`<span>Поток: ${s.work} → Отдых: ${s.rest}</span>`;
-      return`<div class="fw-t-litem${a?' armed':''}" data-row-idx="${i}"><span>Цикл #${sessions.length-i}</span>${r}</div>`;
-    }).join('')+`<div class="fw-t-ltip">Удерживайте строку для удаления</div></div>`;
 
-  const clearBtn=dom.log.querySelector('[data-log-act="clear"]');
-  if(clearBtn)clearBtn.onclick=()=>{
-    resetArmedRow();
-    if(!logClearArmed){
-      logClearArmed=true;renderLog();clearTimeout(logClearTimer);
-      logClearTimer=setTimeout(()=>{logClearArmed=false;if(sessions.length)renderLog()},3000);
+  function stopNoise() {
+    if (activeNoiseCleanup) {
+      try {
+        activeNoiseCleanup();
+      } catch (e) {}
+      activeNoiseCleanup = null;
+    }
+    if (noiseGainNode) {
+      try {
+        noiseGainNode.disconnect();
+      } catch (e) {}
+      noiseGainNode = null;
+    }
+    activeNoiseType = 'none';
+  }
+
+  function startNoise(type) {
+    if (type === 'none') {
+      stopNoise();
       return;
     }
-    resetLogClearConfirm();sessions=[];renderLog();saveSessionState();
-  };
-  const listEl=dom.log.querySelector('.fw-t-llist');
-  if(listEl)listEl.addEventListener('scroll',clearHoldTimer);
-  dom.log.querySelectorAll('[data-del-row]').forEach(btn=>{
-    btn.onclick=e=>{e.stopPropagation();const idx=Number(btn.dataset.delRow);resetArmedRow();sessions.splice(idx,1);renderLog();saveSessionState()};
-  });
-  dom.log.querySelectorAll('[data-row-idx]').forEach(row=>{
-    const i=Number(row.dataset.rowIdx);
-    row.addEventListener('pointerdown',e=>{
-      if(e.target.closest('button')||i===armedRowIdx)return;
-      clearHoldTimer();holdStartX=e.clientX;holdStartY=e.clientY;
-      holdTimer=setTimeout(()=>{
-        holdTimer=null;resetLogClearConfirm();armedRowIdx=i;triggerVibe(45);renderLog();
-        clearTimeout(rowArmTimer);rowArmTimer=setTimeout(()=>{if(armedRowIdx===i){armedRowIdx=-1;renderLog()}},3500);
-      },550);
-    });
-    row.addEventListener('pointermove',e=>{if(holdTimer&&(Math.abs(e.clientX-holdStartX)>10||Math.abs(e.clientY-holdStartY)>10))clearHoldTimer()});
-    row.addEventListener('pointerup',clearHoldTimer);
-    row.addEventListener('pointercancel',clearHoldTimer);
-    row.addEventListener('contextmenu',e=>e.preventDefault());
-  });
-}
+    if (activeNoiseType === type && noiseGainNode && activeNoiseCleanup) {
+      updateNoiseVolume();
+      return;
+    }
 
-function wakeAudio(){
-  clearTimeout(audioSleepTimer);
-  if(!audioCtx){
-    const C=window.AudioContext||window.webkitAudioContext;if(!C)return;
-    audioCtx=new C();
-    bgBusNode=audioCtx.createGain();bgBusNode.gain.setValueAtTime(.85,audioCtx.currentTime);bgBusNode.connect(audioCtx.destination);
-    signalLimiterNode=audioCtx.createDynamicsCompressor();
-    signalLimiterNode.threshold.setValueAtTime(-6,audioCtx.currentTime);signalLimiterNode.knee.setValueAtTime(3,audioCtx.currentTime);
-    signalLimiterNode.ratio.setValueAtTime(20,audioCtx.currentTime);signalLimiterNode.attack.setValueAtTime(.002,audioCtx.currentTime);
-    signalLimiterNode.release.setValueAtTime(.12,audioCtx.currentTime);
-    signalBusNode=audioCtx.createGain();signalBusNode.gain.setValueAtTime(2.6,audioCtx.currentTime);
-    signalBusNode.connect(signalLimiterNode);signalLimiterNode.connect(audioCtx.destination);
-  }
-  if(audioCtx.state==='suspended')audioCtx.resume().catch(()=>{});
-}
+    stopNoise();
+    const ctx = ensureAudioContext();
+    if (!ctx || !masterCompressor) return;
 
-function scheduleAudioSleep(d=1500){
-  clearTimeout(audioSleepTimer);
-  audioSleepTimer=setTimeout(()=>{
-    if(state==='idle'&&!activeBg&&!closingSessions.size&&!manualSignalNodes.length&&!scheduledSignalNodes.length&&audioCtx&&audioCtx.state==='running')audioCtx.suspend().catch(()=>{});
-  },d);
-}
+    const sampleRate = ctx.sampleRate;
+    const length = sampleRate * 4;
+    const buffer = ctx.createBuffer(1, length, sampleRate);
+    const data = buffer.getChannelData(0);
 
-function ensureNoiseWorklet(){
-  if(workletLoaded)return Promise.resolve(true);
-  if(workletLoadPromise)return workletLoadPromise;
-  if(!audioCtx||!audioCtx.audioWorklet)return Promise.resolve(false);
-  const code='class FlowNoiseProcessor extends AudioWorkletProcessor{constructor(o){super();this.mode=(o.processorOptions&&o.processorOptions.mode)||"brown";this.last=0;this.b0=this.b1=this.b2=this.b3=this.b4=this.b5=this.b6=0;this.alive=true;this.port.onmessage=e=>{if(e.data==="stop")this.alive=false}}process(i,o){if(!this.alive)return false;const out=o[0][0];if(!out)return true;if(this.mode==="brown"){for(let k=0;k<out.length;k++){const w=Math.random()*2-1;this.last=(this.last+.035*w)/1.035;out[k]=this.last*2.4+w*.025}}else{for(let k=0;k<out.length;k++){const w=Math.random()*2-1;this.b0=.99886*this.b0+w*.0555179;this.b1=.99332*this.b1+w*.0750759;this.b2=.969*this.b2+w*.153852;this.b3=.8665*this.b3+w*.3104856;this.b4=.55*this.b4+w*.5329522;this.b5=-.7616*this.b5-w*.016898;out[k]=(this.b0+this.b1+this.b2+this.b3+this.b4+this.b5+this.b6+w*.5362)*.07;this.b6=w*.115926}}return true}}registerProcessor("flow-noise-processor",FlowNoiseProcessor);';
-  const u=URL.createObjectURL(new Blob([code],{type:'application/javascript'}));
-  workletLoadPromise=audioCtx.audioWorklet.addModule(u).then(()=>{URL.revokeObjectURL(u);workletLoaded=true;return true}).catch(()=>{URL.revokeObjectURL(u);workletLoadPromise=null;return false});
-  return workletLoadPromise;
-}
+    let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+    let lastOut = 0;
 
-function createFallbackStreamNode(type){
-  const p=audioCtx.createScriptProcessor(4096,0,1);
-  if(type==='brown'){
-    let l=0;p.onaudioprocess=e=>{const o=e.outputBuffer.getChannelData(0);for(let i=0;i<o.length;i++){const w=Math.random()*2-1;l=(l+.035*w)/1.035;o[i]=l*2.4+w*.025}};
-  }else{
-    let b0=0,b1=0,b2=0,b3=0,b4=0,b5=0,b6=0;
-    p.onaudioprocess=e=>{const o=e.outputBuffer.getChannelData(0);for(let i=0;i<o.length;i++){const w=Math.random()*2-1;b0=.99886*b0+w*.0555179;b1=.99332*b1+w*.0750759;b2=.969*b2+w*.153852;b3=.8665*b3+w*.3104856;b4=.55*b4+w*.5329522;b5=-.7616*b5-w*.016898;o[i]=(b0+b1+b2+b3+b4+b5+b6+w*.5362)*.07;b6=w*.115926}};
-  }
-  return p;
-}
+    for (let i = 0; i < length; i++) {
+      const white = Math.random() * 2 - 1;
+      if (type === 'white') {
+        data[i] = white * 0.25;
+      } else if (type === 'pink' || type === 'rain' || type === 'stream') {
+        b0 = 0.99886 * b0 + white * 0.0555179;
+        b1 = 0.99332 * b1 + white * 0.0750759;
+        b2 = 0.96900 * b2 + white * 0.1538520;
+        b3 = 0.86650 * b3 + white * 0.3104856;
+        b4 = 0.55000 * b4 + white * 0.5329522;
+        b5 = -0.7616 * b5 - white * 0.0168980;
+        data[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.04;
+        b6 = white * 0.115926;
+      } else {
+        lastOut = (lastOut + 0.02 * white) / 1.02;
+        data[i] = lastOut * 1.4;
+      }
+    }
 
-function nextWaveLevel(cur,step=.35){
-  let n=Math.random();
-  if(Math.abs(n-cur)<step)n=cur>=.5?Math.random()*Math.max(0,cur-step):Math.min(1,cur+step)+Math.random()*(1-Math.min(1,cur+step));
-  return n;
-}
-function scheduleWaveEnvelope(s){
-  if(!s||s.stopping||!audioCtx||!s.waveGain)return;
-  const now=audioCtx.currentTime;if(s.waveEndTime&&s.waveEndTime-now>900)return;
-  const g=s.waveGain.gain;let t,cur;
-  if(s.waveEndTime&&s.waveEndTime>now){t=s.waveEndTime;cur=s.waveLastLevel}else{g.cancelScheduledValues(now);t=now;cur=s.waveLastLevel}
-  const horizon=now+2700;
-  while(t<horizon){
-    const dur=15+Math.random()*75,nxt=nextWaveLevel(cur,.35),steps=Math.max(8,Math.ceil(dur*2)),curve=new Float32Array(steps+1);
-    for(let i=0;i<=steps;i++){const u=i/steps,ease=.5-.5*Math.cos(Math.PI*u),lv=cur+(nxt-cur)*ease;curve[i]=Math.max(.00001,lv*lv)}
-    g.setValueCurveAtTime(curve,t,dur);t+=dur;cur=nxt;
-  }
-  s.waveEndTime=t;s.waveLastLevel=cur;
-}
+    const fade = 2000;
+    for (let i = 0; i < fade; i++) {
+      const k = i / fade;
+      data[i] = data[i] * k + data[length - fade + i] * (1 - k);
+    }
 
-function destroyBgSession(s){
-  clearTimeout(s.stopTimer);closingSessions.delete(s);
-  if(s.streamNode){try{s.streamNode.port.postMessage('stop')}catch(e){}try{s.streamNode.onaudioprocess=null}catch(e){}try{s.streamNode.disconnect()}catch(e){}}
-  s.nodes.forEach(n=>{try{n.stop()}catch(e){}try{n.disconnect()}catch(e){}});
-  [s.waveGain,s.userGain,s.fadeGain].forEach(g=>{if(g)try{g.disconnect()}catch(e){}});
-  scheduleAudioSleep(1500);
-}
-function stopBackgroundSound(f=.45){
-  clearTimeout(previewTimer);previewTimer=null;closingSessions.forEach(destroyBgSession);
-  if(!activeBg){scheduleAudioSleep(1500);return}
-  const s=activeBg;activeBg=null;s.stopping=true;closingSessions.add(s);
-  if(audioCtx&&s.fadeGain){
-    const now=audioCtx.currentTime,d=Math.max(.12,f);
-    s.fadeGain.gain.cancelScheduledValues(now);s.fadeGain.gain.setValueAtTime(s.fadeGain.gain.value,now);
-    s.fadeGain.gain.linearRampToValueAtTime(.00001,now+d);s.stopTimer=setTimeout(()=>destroyBgSession(s),(d+.05)*1000);
-  }else destroyBgSession(s);
-}
-async function startBackgroundSound(type,f=.6){
-  stopBackgroundSound(.25);if(type==='none'){scheduleAudioSleep(1500);return}
-  wakeAudio();if(!audioCtx)return;
-  const now=audioCtx.currentTime,base=BG_BASE_GAIN[type]||0,wg=audioCtx.createGain(),ug=audioCtx.createGain(),fg=audioCtx.createGain(),iw=.8+Math.random()*.2;
-  wg.gain.setValueAtTime(iw*iw,now);ug.gain.setValueAtTime(Math.max(.00001,base*maxNoiseVolume),now);
-  fg.gain.setValueAtTime(.00001,now);fg.gain.linearRampToValueAtTime(1,now+Math.max(.2,f));
-  wg.connect(ug);ug.connect(fg);fg.connect(bgBusNode);
-  const s={type,waveGain:wg,userGain:ug,fadeGain:fg,streamNode:null,nodes:[],stopping:false,waveEndTime:0,waveLastLevel:iw,stopTimer:null};
-  activeBg=s;scheduleWaveEnvelope(s);
-  if(type==='brown'||type==='rain'){
-    const ok=await ensureNoiseWorklet();if(activeBg!==s||s.stopping){destroyBgSession(s);return}
-    const sn=ok?new AudioWorkletNode(audioCtx,'flow-noise-processor',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[1],processorOptions:{mode:type}}):createFallbackStreamNode(type);
-    const hp=audioCtx.createBiquadFilter(),lp=audioCtx.createBiquadFilter();
-    hp.type='highpass';hp.frequency.setValueAtTime(type==='rain'?260:140,audioCtx.currentTime);
-    lp.type='lowpass';lp.frequency.setValueAtTime(type==='rain'?2400:950,audioCtx.currentTime);
-    sn.connect(hp);hp.connect(lp);lp.connect(wg);s.streamNode=sn;s.nodes.push(hp,lp);
-  }else if(type==='drone'){
-    [261.63,392,523.25].forEach(fr=>{const o=audioCtx.createOscillator();o.type='sine';o.frequency.setValueAtTime(fr,now);o.connect(wg);o.start(now);s.nodes.push(o)});
-  }
-}
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    src.loop = true;
 
-function stopSignalNodeList(list){
-  list.forEach(({osc,gain})=>{
-    try{osc.onended=null}catch(e){}
-    try{
-      if(audioCtx){const now=audioCtx.currentTime;gain.gain.cancelScheduledValues(now);gain.gain.setValueAtTime(Math.max(.00001,gain.gain.value),now);gain.gain.linearRampToValueAtTime(.000001,now+.03);osc.stop(now+.04)}
-      else osc.stop();
-    }catch(e){}
-    setTimeout(()=>{try{osc.disconnect()}catch(e){}try{gain.disconnect()}catch(e){}},60);
-  });
-}
-function clearManualSignal(){if(manualSignalNodes.length){stopSignalNodeList(manualSignalNodes);manualSignalNodes=[]}}
-function clearScheduledSignal(){if(scheduledSignalNodes.length){stopSignalNodeList(scheduledSignalNodes);scheduledSignalNodes=[]}scheduledDeadlineMs=0}
+    const filter = ctx.createBiquadFilter();
+    if (type === 'rain') {
+      filter.type = 'bandpass';
+      filter.frequency.value = 1100;
+      filter.Q.value = 0.7;
+    } else if (type === 'waves') {
+      filter.type = 'lowpass';
+      filter.frequency.value = 420;
+    } else if (type === 'wind') {
+      filter.type = 'bandpass';
+      filter.frequency.value = 340;
+      filter.Q.value = 1.4;
+    } else if (type === 'stream') {
+      filter.type = 'highpass';
+      filter.frequency.value = 500;
+    } else {
+      filter.type = 'lowpass';
+      filter.frequency.value = type === 'white' ? 4500 : type === 'pink' ? 1800 : 600;
+    }
 
-function playSignal(delaySec=0,sched=false){
-  if(!sched&&previewTimer&&state!=='work')stopBackgroundSound(.2);
-  sched?clearScheduledSignal():clearManualSignal();
-  if(signalVolume<=0)return;
-  if(delaySec<=.05){
-    window.FlowWorkspace?.emit('media:duck',{hold:2200});
-    window.FlowMedia?.duck?.(2200);
-  }
-  wakeAudio();if(!audioCtx)return;
-  const bt=audioCtx.currentTime+Math.max(0,delaySec),sc=signalVolume*signalVolume,cr=[];
-  const trig=(fr,tp,off,amp,att,dur)=>{
-    const o=audioCtx.createOscillator(),g=audioCtx.createGain(),t=bt+off,a=Math.max(.05,att),re=t+dur;
-    o.type=tp;o.frequency.setValueAtTime(fr,t);
-    g.gain.setValueAtTime(.00001,t);g.gain.linearRampToValueAtTime(Math.max(.0001,amp*sc),t+a);
-    g.gain.exponentialRampToValueAtTime(.0001,re);g.gain.linearRampToValueAtTime(.000001,re+.04);
-    o.connect(g);g.connect(signalBusNode);const en={osc:o,gain:g};cr.push(en);
-    o.onended=()=>{
-      if(sched)scheduledSignalNodes=scheduledSignalNodes.filter(x=>x!==en);else manualSignalNodes=manualSignalNodes.filter(x=>x!==en);
-      try{o.disconnect()}catch(e){}try{g.disconnect()}catch(e){}
-      if(state==='idle'&&!manualSignalNodes.length&&!scheduledSignalNodes.length&&!activeBg)scheduleAudioSleep(1500);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(Math.max(0.0001, state.noiseVol * 0.55), ctx.currentTime);
+
+    let lfo = null;
+    let lfoGain = null;
+    if (type === 'waves' || type === 'wind') {
+      lfo = ctx.createOscillator();
+      lfo.frequency.value = type === 'waves' ? 0.12 : 0.18;
+      lfoGain = ctx.createGain();
+      lfoGain.gain.value = type === 'waves' ? 0.18 : 0.12;
+      lfo.connect(lfoGain);
+      lfoGain.connect(gain.gain);
+      lfo.start();
+    }
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(masterCompressor);
+    src.start();
+
+    noiseGainNode = gain;
+    activeNoiseType = type;
+
+    activeNoiseCleanup = () => {
+      try { src.stop(); } catch (e) {}
+      try { src.disconnect(); } catch (e) {}
+      try { filter.disconnect(); } catch (e) {}
+      if (lfo) {
+        try { lfo.stop(); } catch (e) {}
+        try { lfo.disconnect(); } catch (e) {}
+      }
+      if (lfoGain) {
+        try { lfoGain.disconnect(); } catch (e) {}
+      }
+      try { gain.disconnect(); } catch (e) {}
     };
-    o.start(t);o.stop(re+.06);
-  };
-  if(currentSignal==='gong')[220,277.18,329.63,440].forEach((f,i)=>trig(f,'sine',i*.14,.24,.08,2.8));
-  else if(currentSignal==='bowl')[[174,.42,5],[175.4,.28,4.8],[478.5,.18,3.4],[922,.08,2]].forEach(([f,a,d])=>trig(f,'sine',0,a,.18,d));
-  else if(currentSignal==='chime')[659.25,783.99,987.77,1318.5].forEach((f,i)=>trig(f,'sine',i*.2,.28,.05,1.6));
-  else if(currentSignal==='pulse')[0,.36,.72].forEach(o=>trig(440,'sine',o,.38,.05,.32));
-  if(sched){scheduledSignalNodes=cr;scheduledDeadlineMs=Date.now()+Math.max(0,delaySec)*1000}else manualSignalNodes=cr;
-}
-function reschedulePendingSignal(){
-  if(state==='rest'){const rem=Math.max(0,restEndAt-Date.now());if(rem>150)playSignal(rem/1000,true)}
-  else if(state==='work')clearScheduledSignal();
-}
-
-function startTicker(){if(!tickInterval)tickInterval=setInterval(tick,500)}
-function stopTicker(){if(tickInterval){clearInterval(tickInterval);tickInterval=null}}
-async function setWakeLock(a){
-  try{
-    if(a&&'wakeLock'in navigator&&!wakeLock){wakeLock=await navigator.wakeLock.request('screen');wakeLock.addEventListener('release',()=>wakeLock=null)}
-    else if(!a&&wakeLock){wakeLock.release();wakeLock=null}
-  }catch(e){}
-}
-
-function setOvertimeUI(m=0,p=0){
-  if(cardEl)cardEl.classList.remove('overtime-1','overtime-2','overtime-3');
-  if(!dom.hint||!dom.mode)return;
-  dom.hint.classList.remove('visible','warn-1','warn-2','warn-3');
-  if(m>0){
-    const l=Math.min(3,m);if(cardEl)cardEl.classList.add('overtime-'+l);
-    dom.hint.classList.add('visible','warn-'+l);
-    if(p>0)dom.hint.textContent='Пора сделать выдох — прошло '+Math.floor(p/60)+' мин';
-    dom.mode.textContent='Пора сделать выдох';dom.mode.className='fw-t-mode warn-'+l;
-  }else if(state==='work'){dom.mode.textContent='В потоке (темп 85%)';dom.mode.className='fw-t-mode work'}
-}
-
-function renderControls(){
-  if(!dom.dispWrap||!dom.mode||!dom.ctrls)return;
-  dom.dispWrap.classList.toggle('rest-glow',state==='rest');
-  if(state==='idle'){
-    setOvertimeUI(0);dom.mode.textContent='Готов к потоку';dom.mode.className='fw-t-mode';
-    dom.ctrls.innerHTML='<button type="button" class="fw-btn-prim" data-act="start">Начать поток</button>';
-    dom.ctrls.querySelector('[data-act="start"]').onclick=startWork;
-  }else if(state==='work'){
-    if(!lastStopKranMilestone){dom.mode.textContent='В потоке (темп 85%)';dom.mode.className='fw-t-mode work'}
-    dom.ctrls.innerHTML='<button type="button" class="fw-btn-sec" data-act="pause">Пауза</button><button type="button" class="fw-btn-rest" data-act="rest">Выдох и отдых</button>';
-    dom.ctrls.querySelector('[data-act="pause"]').onclick=pauseWork;
-    dom.ctrls.querySelector('[data-act="rest"]').onclick=finishToRest;
-  }else if(state==='paused'){
-    dom.mode.textContent='Пауза';dom.mode.className='fw-t-mode';
-    dom.ctrls.innerHTML='<button type="button" class="fw-btn-prim" data-act="resume">Продолжить</button><button type="button" class="fw-btn-rest" data-act="rest">К отдыху</button>';
-    dom.ctrls.querySelector('[data-act="resume"]').onclick=resumeWork;
-    dom.ctrls.querySelector('[data-act="rest"]').onclick=finishToRest;
-  }else if(state==='rest'){
-    setOvertimeUI(0);dom.mode.textContent='Восстановление';dom.mode.className='fw-t-mode rest';
-    dom.ctrls.innerHTML=restConfirmArmed?'<button type="button" class="fw-btn-warn" data-act="end-rest">Точно завершить?</button>':'<button type="button" class="fw-btn-prim" data-act="end-rest">Завершить отдых</button>';
-    dom.ctrls.querySelector('[data-act="end-rest"]').onclick=endRest;
   }
-}
 
-function tick(){
-  const now=Date.now(),vis=document.visibilityState==='visible';
-  if(state==='work'){
-    if(activeBg)scheduleWaveEnvelope(activeBg);
-    elapsedMs=Math.max(0,now-workStartAt);
-    const sec=Math.floor(elapsedMs/1000);
-    if(sec!==lastRenderedSec){lastRenderedSec=sec;if(sec%5===0)saveSessionState();if(vis)setDisplayText(formatTime(elapsedMs))}
-  }else if(state==='rest'){
-    targetRestMs=Math.max(0,restEndAt-now);
-    const sec=Math.max(0,Math.ceil(targetRestMs/1000));
-    if(sec!==lastRenderedSec){lastRenderedSec=sec;if(sec%5===0)saveSessionState();if(vis)setDisplayText(formatTime(targetRestMs))}
-    if(targetRestMs<=0){
-      const ok=scheduledDeadlineMs>0&&Math.abs(now-scheduledDeadlineMs)<1200;
-      triggerVibe([260,120,260,120,380]);if(!ok){clearScheduledSignal();playSignal()}
-      stopAll(true);
+  function updateNoiseVolume() {
+    if (!audioCtx || !noiseGainNode) return;
+    const target = Math.max(0.0001, state.noiseVol * 0.55);
+    noiseGainNode.gain.setTargetAtTime(target, audioCtx.currentTime, 0.04);
+  }
+
+  function stopActiveAlarm() {
+    activeAlarmNodes.forEach((node) => {
+      try { if (node.stop) node.stop(); } catch (e) {}
+      try { node.disconnect(); } catch (e) {}
+    });
+    activeAlarmNodes = [];
+  }
+
+  function playAlarm(type = state.alarmType) {
+    if (!type || type === 'none') return;
+    const ctx = ensureAudioContext();
+    if (!ctx || !masterCompressor) return;
+
+    stopActiveAlarm();
+
+    const now = ctx.currentTime;
+    const vol = Math.min(0.65, Math.max(0.05, state.alarmVol * 0.65));
+
+    const freqs = type === 'bell' ? [523.25, 1046.5]
+      : type === 'chime' ? [587.33, 880, 1174.66]
+      : type === 'gong' ? [196, 293.66, 392]
+      : type === 'pulse' ? [440, 440]
+      : [440, 554.37, 659.25];
+
+    freqs.forEach((f, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type === 'gong' ? 'triangle' : 'sine';
+
+      const startAt = now + (type === 'chime' ? idx * 0.14 : type === 'pulse' ? idx * 0.22 : 0);
+      const dur = type === 'gong' ? 1.8 : type === 'pulse' ? 0.16 : 1.1;
+
+      osc.frequency.setValueAtTime(f, startAt);
+      gain.gain.setValueAtTime(0.0001, startAt);
+      gain.gain.exponentialRampToValueAtTime(vol / freqs.length, startAt + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, startAt + dur);
+
+      osc.connect(gain);
+      gain.connect(masterCompressor);
+
+      osc.start(startAt);
+      osc.stop(startAt + dur + 0.03);
+      activeAlarmNodes.push(osc, gain);
+    });
+  }
+  // --- 2. Логика расчёта времени, переработки и журнала ---
+  let lastAlarmFiredAt = 0;
+
+  function getElapsedSeconds() {
+    if (state.mode === 'idle') return 0;
+    if (state.paused) return Math.max(0, Math.floor(state.pausedElapsed));
+    return Math.max(0, Math.floor((Date.now() - state.startTime) / 1000));
+  }
+
+  function formatMMSS(totalSec) {
+    const abs = Math.max(0, Math.floor(totalSec));
+    const m = Math.floor(abs / 60);
+    const s = abs % 60;
+    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  }
+
+  function addLog(text, type = 'work') {
+    const now = new Date();
+    const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    state.logs.unshift({ time: timeStr, text, type });
+    if (state.logs.length > 40) state.logs.length = 40;
+    saveState();
+    renderLogs();
+  }
+
+  function startWork() {
+    ensureAudioContext();
+    state.mode = 'work';
+    state.paused = false;
+    state.startTime = Date.now();
+    state.pausedElapsed = 0;
+    state.lastOvertimeStep = 0;
+    lastAlarmFiredAt = Date.now();
+    saveState();
+
+    if (state.noiseType !== 'none') {
+      startNoise(state.noiseType);
+    }
+    if (window.FlowWorkspace) {
+      window.FlowWorkspace.emit('timer:state', { mode: 'work', paused: false });
+    }
+    updateUI();
+  }
+
+  function togglePause() {
+    if (state.mode === 'idle') return;
+    ensureAudioContext();
+    if (!state.paused) {
+      state.pausedElapsed = getElapsedSeconds();
+      state.paused = true;
+      stopNoise();
+    } else {
+      state.startTime = Date.now() - state.pausedElapsed * 1000;
+      state.paused = false;
+      if (state.mode === 'work' && state.noiseType !== 'none') {
+        startNoise(state.noiseType);
+      }
+    }
+    saveState();
+    if (window.FlowWorkspace) {
+      window.FlowWorkspace.emit('timer:state', { mode: state.mode, paused: state.paused });
+    }
+    updateUI();
+  }
+
+  function startRest() {
+    ensureAudioContext();
+    const workedSec = getElapsedSeconds();
+    const workedMin = Math.max(1, Math.round(workedSec / 60));
+    const restSec = Math.max(60, Math.round(workedSec * (state.restPct / 100)));
+
+    addLog(`Поток: ${workedMin} мин → отдых ${Math.round(restSec / 60)} мин`, 'work');
+
+    stopNoise();
+    state.mode = 'rest';
+    state.paused = false;
+    state.startTime = Date.now();
+    state.pausedElapsed = 0;
+    state.restDuration = restSec;
+    state.lastOvertimeStep = 0;
+    lastAlarmFiredAt = Date.now();
+    saveState();
+
+    if (window.FlowWorkspace) {
+      window.FlowWorkspace.emit('timer:state', { mode: 'rest', paused: false });
+    }
+    updateUI();
+  }
+
+  function finishRest(autoFinished = false) {
+    const restMin = Math.max(1, Math.round(state.restDuration / 60));
+    addLog(`Отдых завершён (${restMin} мин)`, 'rest');
+    if (autoFinished) {
+      playAlarm();
+    }
+    stopNoise();
+    stopActiveAlarm();
+    state.mode = 'idle';
+    state.paused = false;
+    state.startTime = 0;
+    state.pausedElapsed = 0;
+    state.lastOvertimeStep = 0;
+    saveState();
+
+    if (window.FlowWorkspace) {
+      window.FlowWorkspace.emit('timer:state', { mode: 'idle', paused: false });
+    }
+    updateUI();
+  }
+
+  function resetAll() {
+    stopNoise();
+    stopActiveAlarm();
+    state.mode = 'idle';
+    state.paused = false;
+    state.startTime = 0;
+    state.pausedElapsed = 0;
+    state.lastOvertimeStep = 0;
+    saveState();
+
+    if (window.FlowWorkspace) {
+      window.FlowWorkspace.emit('timer:state', { mode: 'idle', paused: false });
+    }
+    updateUI();
+  }
+
+  function tick() {
+    if (state.mode === 'idle' || state.paused) {
+      updateDisplayOnly();
+      return;
+    }
+
+    const elapsed = getElapsedSeconds();
+
+    if (state.mode === 'work') {
+      const targetSec = state.workMin * 60;
+      if (elapsed >= targetSec) {
+        const overtimeSec = elapsed - targetSec;
+        const intervalSec = Math.max(60, state.overtimeInt * 60);
+        const currentStep = Math.floor(overtimeSec / intervalSec) + 1;
+
+        // Защита от ежеминутного звонка: звоним строго при переходе на новый шаг
+        // И не чаще, чем (intervalSec - 5) секунд с прошлого сигнала
+        const now = Date.now();
+        const minGapMs = Math.max(45000, (intervalSec - 5) * 1000);
+
+        if (currentStep > state.lastOvertimeStep) {
+          state.lastOvertimeStep = currentStep;
+          saveState();
+          if (now - lastAlarmFiredAt >= minGapMs || currentStep === 1) {
+            lastAlarmFiredAt = now;
+            playAlarm();
+          }
+        }
+      }
+    } else if (state.mode === 'rest') {
+      const remaining = state.restDuration - elapsed;
+      if (remaining <= 0) {
+        finishRest(true);
+        return;
+      }
+    }
+
+    updateDisplayOnly();
+  }
+
+  // --- 3. Отрисовка интерфейса Таймера ---
+  function injectStyles() {
+    if (document.getElementById('fw-timer-styles')) return;
+    const style = document.createElement('style');
+    style.id = 'fw-timer-styles';
+    style.textContent = `
+      .fw-t-wrap { display: flex; flex-direction: column; height: 100%; color: var(--text); }
+      .fw-t-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+      .fw-t-mode { font-size: 12px; font-weight: 600; letter-spacing: .5px; text-transform: uppercase; color: var(--work); }
+      .fw-t-mode.is-rest { color: var(--rest); }
+      .fw-t-mode.is-overtime { color: var(--w2); }
+      .fw-t-hint { font-size: 11px; color: var(--muted); }
+      .fw-t-svg text { fill: var(--text); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 700; font-variant-numeric: tabular-nums; }
+      .fw-t-ctrls { display: flex; gap: 6px; }
+      .fw-t-btn-main { flex: 1; background: var(--work); color: #0b111b; font-weight: 600; }
+      .fw-t-btn-main.is-rest { background: var(--rest); }
+      .fw-t-btn-sec { background: rgba(255,255,255,.08); color: var(--text); border: 1px solid var(--brd); }
+      .fw-t-btn-sec:hover { background: rgba(255,255,255,.14); }
+      .fw-t-box { background: rgba(255,255,255,.03); border: 1px solid var(--brd); }
+      .fw-t-bhdr { display: flex; justify-content: space-between; color: var(--muted); }
+      .fw-t-chips { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+      .fw-t-chips.is-6 { grid-template-columns: repeat(6, 1fr); }
+      .fw-t-chip { background: rgba(255,255,255,.05); color: var(--muted); border-radius: 8px; border: 1px solid transparent; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .fw-t-chip.active { background: rgba(91,155,213,.22); color: #fff; border-color: rgba(91,155,213,.55); }
+      .fw-t-vol { display: flex; align-items: center; gap: 8px; color: var(--muted); }
+      .fw-t-sets { display: flex; flex-direction: column; }
+      .fw-t-srow { display: flex; align-items: center; justify-content: space-between; gap: 6px; color: var(--muted); }
+      .fw-t-sbtns { display: flex; gap: 3px; }
+      .fw-t-sbtns button { background: rgba(255,255,255,.05); color: var(--muted); border-radius: 7px; border: 1px solid transparent; min-width: 28px; }
+      .fw-t-sbtns button.active { background: rgba(91,155,213,.22); color: #fff; border-color: rgba(91,155,213,.55); }
+      .fw-t-log { background: rgba(0,0,0,.22); border: 1px solid var(--brd); border-radius: 12px; display: flex; flex-direction: column; min-height: 0; }
+      .fw-t-lhdr { display: flex; justify-content: space-between; align-items: center; color: var(--muted); font-size: 10px; margin-bottom: 3px; flex-shrink: 0; }
+      .fw-t-llist { overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 2px; }
+      .fw-t-litem { display: flex; justify-content: space-between; gap: 6px; color: var(--text); opacity: .88; }
+      .fw-t-litem span:first-child { color: var(--muted); }
+    `;
+    document.head.appendChild(style);
+  }
+
+  function updateDisplayOnly() {
+    if (!rootEl) return;
+    const elapsed = getElapsedSeconds();
+    const dispText = rootEl.querySelector('#fw-t-digits');
+    const modeEl = rootEl.querySelector('#fw-t-mode');
+    const hintEl = rootEl.querySelector('#fw-t-hint');
+
+    let shownTime = '00:00';
+    let modeLabel = 'ГОТОВ К ПОТОКУ';
+    let hintLabel = `Цель: ${state.workMin} мин · Отдых: ${state.restPct}%`;
+    let overtimeClass = '';
+
+    if (state.mode === 'work') {
+      shownTime = formatMMSS(elapsed);
+      const targetSec = state.workMin * 60;
+      if (elapsed >= targetSec) {
+        const overMin = Math.floor((elapsed - targetSec) / 60);
+        modeLabel = state.paused ? 'ПАУЗА (ПЕРЕРАБОТКА)' : `ПЕРЕРАБОТКА +${overMin} МИН`;
+        hintLabel = `Пора отдохнуть (~${Math.max(1, Math.round(elapsed * state.restPct / 6000))} мин)`;
+        overtimeClass = overMin >= state.overtimeInt * 2 ? 'overtime-3'
+          : overMin >= state.overtimeInt ? 'overtime-2' : 'overtime-1';
+      } else {
+        modeLabel = state.paused ? 'ПОТОК НА ПАУЗЕ' : 'В ПОТОКЕ';
+        const leftMin = Math.ceil((targetSec - elapsed) / 60);
+        hintLabel = `До отдыха: ~${leftMin} мин`;
+      }
+    } else if (state.mode === 'rest') {
+      const rem = Math.max(0, state.restDuration - elapsed);
+      shownTime = formatMMSS(rem);
+      modeLabel = state.paused ? 'ОТДЫХ НА ПАУЗЕ' : 'ВОССТАНОВЛЕНИЕ';
+      hintLabel = 'Глаза и спина отдыхают';
+    }
+
+    if (dispText && dispText.textContent !== shownTime) {
+      dispText.textContent = shownTime;
+    }
+    if (modeEl) {
+      modeEl.textContent = modeLabel;
+      modeEl.className = 'fw-t-mode' + (state.mode === 'rest' ? ' is-rest' : overtimeClass ? ' is-overtime' : '');
+    }
+    if (hintEl) {
+      hintEl.textContent = hintLabel;
+    }
+    if (cardEl) {
+      cardEl.classList.remove('overtime-1', 'overtime-2', 'overtime-3');
+      if (overtimeClass) cardEl.classList.add(overtimeClass);
+    }
+    document.title = state.mode === 'idle' ? 'Flow Workplace' : `${shownTime} — ${modeLabel}`;
+  }
+
+  function renderLogs() {
+    if (!rootEl) return;
+    const list = rootEl.querySelector('#fw-t-llist');
+    if (!list) return;
+    if (!state.logs.length) {
+      list.innerHTML = '<div style="color:var(--muted);opacity:.7">Завершенных циклов пока нет</div>';
+      return;
+    }
+    list.innerHTML = state.logs.map((l) => `
+      <div class="fw-t-litem"><span>${l.time}</span><span>${l.text}</span></div>
+    `).join('');
+  }
+
+  function updateUI() {
+    if (!rootEl) return;
+    updateDisplayOnly();
+
+    const ctrls = rootEl.querySelector('#fw-t-ctrls');
+    if (ctrls) {
+      if (state.mode === 'idle') {
+        ctrls.innerHTML = `<button type="button" class="fw-t-btn-main" data-act="start">▶ Начать поток</button>`;
+      } else if (state.mode === 'work') {
+        ctrls.innerHTML = `
+          <button type="button" class="fw-t-btn-sec" data-act="pause">${state.paused ? '▶ Продолжить' : '⏸ Пауза'}</button>
+          <button type="button" class="fw-t-btn-main is-rest" data-act="rest">☕ Отдых</button>
+          <button type="button" class="fw-t-btn-sec" data-act="reset" title="Сбросить">↺</button>
+        `;
+      } else {
+        ctrls.innerHTML = `
+          <button type="button" class="fw-t-btn-sec" data-act="pause">${state.paused ? '▶ Продолжить' : '⏸ Пауза'}</button>
+          <button type="button" class="fw-t-btn-main" data-act="finish-rest">✓ Завершить отдых</button>
+        `;
+      }
+    }
+
+    rootEl.querySelectorAll('[data-noise]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.noise === state.noiseType);
+    });
+    rootEl.querySelectorAll('[data-alarm]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.alarm === state.alarmType);
+    });
+    rootEl.querySelectorAll('[data-work-min]').forEach((btn) => {
+      btn.classList.toggle('active', Number(btn.dataset.workMin) === state.workMin);
+    });
+    rootEl.querySelectorAll('[data-rest-pct]').forEach((btn) => {
+      btn.classList.toggle('active', Number(btn.dataset.restPct) === state.restPct);
+    });
+    rootEl.querySelectorAll('[data-over-int]').forEach((btn) => {
+      btn.classList.toggle('active', Number(btn.dataset.overInt) === state.overtimeInt);
+    });
+  }
+
+  function mount(container, card) {
+    rootEl = container;
+    cardEl = card;
+    injectStyles();
+
+    container.innerHTML = `
+      <div class="fw-t-wrap">
+        <div class="fw-t-top">
+          <span id="fw-t-mode" class="fw-t-mode">ГОТОВ К ПОТОКУ</span>
+          <span id="fw-t-hint" class="fw-t-hint"></span>
+        </div>
+
+        <div class="fw-t-disp-wrap">
+          <svg class="fw-t-svg" viewBox="0 0 240 68">
+            <text id="fw-t-digits" x="120" y="52" text-anchor="middle" font-size="56">00:00</text>
+          </svg>
+        </div>
+
+        <div id="fw-t-ctrls" class="fw-t-ctrls"></div>
+
+        <div class="fw-t-box">
+          <div class="fw-t-bhdr"><span>Фоновый шум потока</span><span>${Math.round(state.noiseVol * 100)}%</span></div>
+          <div class="fw-t-chips">
+            ${NOISES.map((n) => `<button type="button" class="fw-t-chip" data-noise="${n.id}">${n.name}</button>`).join('')}
+          </div>
+          <div class="fw-t-vol" style="margin-top:4px">
+            <span>Громкость</span>
+            <input type="range" id="fw-t-nvol" min="0" max="1" step="0.02" value="${state.noiseVol}" />
+          </div>
+        </div>
+
+        <div class="fw-t-box">
+          <div class="fw-t-bhdr"><span>Звуковой сигнал</span><button type="button" id="fw-t-test-alarm" style="background:none;color:var(--work);font-size:10px;padding:0">Проверка ♪</button></div>
+          <div class="fw-t-chips is-6">
+            ${ALARMS.map((a) => `<button type="button" class="fw-t-chip" data-alarm="${a.id}">${a.name}</button>`).join('')}
+          </div>
+          <div class="fw-t-vol" style="margin-top:4px">
+            <span>Громкость</span>
+            <input type="range" id="fw-t-avol" min="0" max="1" step="0.02" value="${state.alarmVol}" />
+          </div>
+        </div>
+
+        <div class="fw-t-sets">
+          <div class="fw-t-srow">
+            <span>Поток (мин)</span>
+            <div class="fw-t-sbtns">${PRESETS.workMin.map((v) => `<button type="button" data-work-min="${v}">${v}</button>`).join('')}</div>
+          </div>
+          <div class="fw-t-srow">
+            <span>Отдых (%)</span>
+            <div class="fw-t-sbtns">${PRESETS.restPct.map((v) => `<button type="button" data-rest-pct="${v}">${v}%</button>`).join('')}</div>
+          </div>
+          <div class="fw-t-srow">
+            <span>Сигнал переработки</span>
+            <div class="fw-t-sbtns">${PRESETS.overtimeInt.map((v) => `<button type="button" data-over-int="${v}">${v}м</button>`).join('')}</div>
+          </div>
+        </div>
+
+        <div class="fw-t-log">
+          <div class="fw-t-lhdr">
+            <span>Журнал потока</span>
+            <button type="button" id="fw-t-clear-log" style="background:none;color:var(--muted);font-size:10px;padding:0">Очистить</button>
+          </div>
+          <div id="fw-t-llist" class="fw-t-llist"></div>
+        </div>
+      </div>
+    `;
+
+    container.addEventListener('click', (e) => {
+      const actBtn = e.target.closest('[data-act]');
+      if (actBtn) {
+        const act = actBtn.dataset.act;
+        if (act === 'start') startWork();
+        else if (act === 'pause') togglePause();
+        else if (act === 'rest') startRest();
+        else if (act === 'finish-rest') finishRest(false);
+        else if (act === 'reset') resetAll();
+        return;
+      }
+
+      const noiseBtn = e.target.closest('[data-noise]');
+      if (noiseBtn) {
+        state.noiseType = noiseBtn.dataset.noise;
+        saveState();
+        if (state.noiseType === 'none') stopNoise();
+        else if (state.mode === 'work' && !state.paused) startNoise(state.noiseType);
+        updateUI();
+        return;
+      }
+
+      const alarmBtn = e.target.closest('[data-alarm]');
+      if (alarmBtn) {
+        state.alarmType = alarmBtn.dataset.alarm;
+        saveState();
+        playAlarm(state.alarmType);
+        updateUI();
+        return;
+      }
+
+      const workBtn = e.target.closest('[data-work-min]');
+      if (workBtn) {
+        state.workMin = Number(workBtn.dataset.workMin);
+        state.lastOvertimeStep = 0;
+        saveState();
+        updateUI();
+        return;
+      }
+
+      const restBtn = e.target.closest('[data-rest-pct]');
+      if (restBtn) {
+        state.restPct = Number(restBtn.dataset.restPct);
+        saveState();
+        updateUI();
+        return;
+      }
+
+      const overBtn = e.target.closest('[data-over-int]');
+      if (overBtn) {
+        state.overtimeInt = Number(overBtn.dataset.overInt);
+        state.lastOvertimeStep = 0;
+        lastAlarmFiredAt = Date.now();
+        saveState();
+        updateUI();
+      }
+    });
+
+    container.querySelector('#fw-t-nvol').addEventListener('input', (e) => {
+      state.noiseVol = Number(e.target.value);
+      const hdrVal = e.target.closest('.fw-t-box').querySelector('.fw-t-bhdr span:last-child');
+      if (hdrVal) hdrVal.textContent = `${Math.round(state.noiseVol * 100)}%`;
+      updateNoiseVolume();
+      saveState();
+    });
+
+    container.querySelector('#fw-t-avol').addEventListener('input', (e) => {
+      state.alarmVol = Number(e.target.value);
+      saveState();
+    });
+
+    container.querySelector('#fw-t-test-alarm').addEventListener('click', () => {
+      playAlarm(state.alarmType);
+    });
+
+    container.querySelector('#fw-t-clear-log').addEventListener('click', () => {
+      state.logs = [];
+      saveState();
+      renderLogs();
+    });
+
+    renderLogs();
+    updateUI();
+
+    if (!isMounted) {
+      isMounted = true;
+      if (tickTimer) clearInterval(tickTimer);
+      tickTimer = setInterval(tick, 1000);
     }
   }
-  updateTabAndProgression();
-}
 
-function startWork(){
-  if(state==='work')return;
-  pendingResumeAudio=false;resetRestConfirm();setWakeLock(true);wakeAudio();
-  clearScheduledSignal();clearManualSignal();
-  elapsedMs=0;workStartAt=Date.now();lastRenderedSec=0;lastStopKranMilestone=0;state='work';
-  startTicker();startBackgroundSound(currentNoise,.6);setDisplayText('00:00');renderControls();saveSessionState();updateTabAndProgression();
-}
-function pauseWork(){
-  pendingResumeAudio=false;if(state==='work')elapsedMs=Math.max(0,Date.now()-workStartAt);
-  state='paused';stopTicker();clearScheduledSignal();clearManualSignal();setWakeLock(false);stopBackgroundSound(.45);renderControls();saveSessionState();updateTabAndProgression();
-}
-function resumeWork(){
-  pendingResumeAudio=false;setWakeLock(true);wakeAudio();workStartAt=Date.now()-elapsedMs;
-  state='work';startTicker();startBackgroundSound(currentNoise,.6);renderControls();saveSessionState();updateTabAndProgression();
-}
-function finishToRest(){
-  pendingResumeAudio=false;resetRestConfirm();resetLogClearConfirm();resetArmedRow();hideToast();
-  setWakeLock(true);wakeAudio();stopBackgroundSound(.45);
-  if(state==='work')elapsedMs=Math.max(0,Date.now()-workStartAt);
-  const ws=Math.max(0,Math.floor(elapsedMs/1000)),wt=formatTime(elapsedMs);
-  targetRestMs=Math.max(10000,Math.round(elapsedMs/ratio));restEndAt=Date.now()+targetRestMs;
-  const rs=Math.max(0,Math.floor(targetRestMs/1000)),rt=formatTime(targetRestMs);
-  sessions.unshift({work:wt,rest:rt,workSec:ws,restSec:rs});if(sessions.length>50)sessions.length=50;
-  renderLog();state='rest';lastRenderedSec=Math.ceil(targetRestMs/1000);
-  playSignal(targetRestMs/1000,true);startTicker();setDisplayText(rt);renderControls();saveSessionState();updateTabAndProgression();
-}
-function endRest(){
-  if(!restConfirmArmed){
-    restConfirmArmed=true;renderControls();clearTimeout(restConfirmTimer);
-    restConfirmTimer=setTimeout(()=>{restConfirmArmed=false;if(state==='rest')renderControls()},3000);
-    return;
+  if (window.FlowWorkspace) {
+    window.FlowWorkspace.registerWidget({
+      id: 'timer',
+      title: 'Таймер потока',
+      minHeight: 135,
+      condenseHeight: 335,
+      mount
+    });
   }
-  resetRestConfirm();clearScheduledSignal();triggerVibe([140,80,140]);stopAll(true);playSignal();
-}
-function stopAll(keep=false){
-  pendingResumeAudio=false;resetRestConfirm();stopTicker();clearManualSignal();if(!keep)clearScheduledSignal();hideToast();
-  state='idle';elapsedMs=0;targetRestMs=0;workStartAt=0;restEndAt=0;lastStopKranMilestone=0;
-  setWakeLock(false);stopBackgroundSound(.45);setDisplayText('00:00');renderControls();saveSessionState();updateTabAndProgression();
-  scheduleAudioSleep(keep?4500:1500);
-}
-
-function selectNoise(type,silent=false){
-  currentNoise=type;if(dom.noiseStatus)dom.noiseStatus.textContent=NOISE_LABELS[type];
-  if(dom.container)NOISE_TYPES.forEach(t=>dom.container.querySelector('[data-noise="'+t+'"]')?.classList.toggle('rest-active',t===type));
-  if(silent)return;
-  savePrefs();
-  if(state==='work')startBackgroundSound(type,.5);
-  else if(type!=='none'){startBackgroundSound(type,.4);previewTimer=setTimeout(()=>{if(state!=='work')stopBackgroundSound(.45)},2500)}
-  else stopBackgroundSound(.35);
-}
-function selectSignal(type,silent=false){
-  currentSignal=type;
-  if(dom.container)SIGNAL_TYPES.forEach(t=>dom.container.querySelector('[data-sig="'+t+'"]')?.classList.toggle('active',t===type));
-  if(!silent){savePrefs();playSignal();reschedulePendingSignal()}
-}
-function updateNoiseVolume(v){
-  const pct=parseInt(v,10)||0;maxNoiseVolume=pct/100;
-  if(dom.noiseVolLabel)dom.noiseVolLabel.textContent=pct+'%';
-  renderSliderTrack(dom.noiseVol,pct,'rgba(104,184,142,.85)');savePrefs();
-  if(activeBg&&activeBg.userGain&&audioCtx)activeBg.userGain.gain.setTargetAtTime(Math.max(.00001,(BG_BASE_GAIN[activeBg.type]||0)*maxNoiseVolume),audioCtx.currentTime,.04);
-}
-function updateSignalVolume(v){
-  const pct=parseInt(v,10)||0;signalVolume=pct/100;
-  if(dom.signalVolLabel)dom.signalVolLabel.textContent=pct+'%';
-  renderSliderTrack(dom.signalVol,pct,'rgba(91,155,213,.85)');savePrefs();reschedulePendingSignal();
-}
-function setRatio(r,silent=false){
-  ratio=r;
-  if(dom.container)RATIO_OPTIONS.forEach(v=>dom.container.querySelector('[data-ratio="'+v+'"]')?.classList.toggle('active',r===v));
-  if(!silent)savePrefs();
-}
-function setStopKran(sec,silent=false){
-  stopKranSec=sec;
-  if(dom.container)STOPKRAN_OPTIONS.forEach(v=>dom.container.querySelector('[data-sk="'+v+'"]')?.classList.toggle('warn-active',v===sec));
-  if(!silent){savePrefs();if(sec>0)playSignal()}
-  if(state==='work'){clearScheduledSignal();saveSessionState()}
-  updateTabAndProgression();
-}
-
-function savePrefs(){
-  try{localStorage.setItem(PREFS_KEY,JSON.stringify({noise:currentNoise,signal:currentSignal,noiseVol:maxNoiseVolume,signalVol:signalVolume,ratio,stopKranSec}))}catch(e){}
-}
-function saveSessionState(){
-  try{localStorage.setItem(SESSION_KEY,JSON.stringify({state,elapsedMs,targetRestMs,workStartAt,restEndAt,savedAt:Date.now(),lastStopKranMilestone,sessions}))}catch(e){}
-}
-function loadPrefsAndSession(){
-  try{
-    const p=JSON.parse(localStorage.getItem(PREFS_KEY)||'null');
-    if(p){
-      if(typeof p.noiseVol==='number'){maxNoiseVolume=Math.max(0,Math.min(1,p.noiseVol));const pct=Math.round(maxNoiseVolume*100);if(dom.noiseVol)dom.noiseVol.value=pct;if(dom.noiseVolLabel)dom.noiseVolLabel.textContent=pct+'%'}
-      if(typeof p.signalVol==='number'){signalVolume=Math.max(0,Math.min(1,p.signalVol));const pct=Math.round(signalVolume*100);if(dom.signalVol)dom.signalVol.value=pct;if(dom.signalVolLabel)dom.signalVolLabel.textContent=pct+'%'}
-      if(p.noise&&NOISE_LABELS[p.noise])selectNoise(p.noise,true);
-      if(p.signal&&SIGNAL_TYPES.includes(p.signal))selectSignal(p.signal,true);
-      if(RATIO_OPTIONS.includes(p.ratio))setRatio(p.ratio,true);
-      if(typeof p.stopKranSec==='number'&&STOPKRAN_OPTIONS.includes(p.stopKranSec))setStopKran(p.stopKranSec,true);
-    }
-  }catch(e){}
-  renderSliderTrack(dom.noiseVol,Math.round(maxNoiseVolume*100),'rgba(104,184,142,.85)');
-  renderSliderTrack(dom.signalVol,Math.round(signalVolume*100),'rgba(91,155,213,.85)');
-  try{
-    const raw=localStorage.getItem(SESSION_KEY);if(!raw)return;
-    const d=JSON.parse(raw);if(!d||typeof d!=='object')return;
-    if(Array.isArray(d.sessions)){sessions=d.sessions.slice(0,50);renderLog()}
-    const now=Date.now();
-    if(d.state==='work'){
-      workStartAt=Number(d.workStartAt)||now-(Number(d.elapsedMs)||0)-Math.max(0,now-(Number(d.savedAt)||now));
-      elapsedMs=Math.max(0,now-workStartAt);state='work';lastRenderedSec=-1;setDisplayText(formatTime(elapsedMs));
-      renderControls();startTicker();setWakeLock(true);pendingResumeAudio=true;saveSessionState();
-    }else if(d.state==='paused'){
-      elapsedMs=Number(d.elapsedMs)||0;state='paused';lastStopKranMilestone=Number(d.lastStopKranMilestone)||0;
-      setDisplayText(formatTime(elapsedMs));renderControls();
-    }else if(d.state==='rest'){
-      restEndAt=Number(d.restEndAt)||((Number(d.savedAt)||now)+(Number(d.targetRestMs)||0));
-      const rem=restEndAt-now;
-      if(rem>1000){targetRestMs=rem;state='rest';lastRenderedSec=-1;setDisplayText(formatTime(targetRestMs));renderControls();startTicker();setWakeLock(true);pendingResumeAudio=true;saveSessionState()}
-      else{state='idle';elapsedMs=0;targetRestMs=0;workStartAt=0;restEndAt=0;lastStopKranMilestone=0;setDisplayText('00:00');renderControls();saveSessionState();pendingResumeAudio=true}
-    }
-  }catch(e){}
-  updateTabAndProgression();
-}
-
-function unlockRestoredAudio(){
-  if(pendingResumeAudio){
-    pendingResumeAudio=false;wakeAudio();
-    if(state==='work'){elapsedMs=Math.max(0,Date.now()-workStartAt);startBackgroundSound(currentNoise,.6)}
-    else if(state==='rest'){targetRestMs=Math.max(0,restEndAt-Date.now());if(targetRestMs>150)playSignal(targetRestMs/1000,true)}
-    else if(state==='idle'){playSignal();triggerVibe([260,120,260,120,380])}
-  }
-  window.FlowMedia?.resumeAfterReload?.();
-}
-
-function mount(container,card){
-  injectStyles();cardEl=card;dom.container=container;
-  container.innerHTML='<div class="fw-t-wrap">'+
-    '<div class="fw-t-top"><div data-role="mode" class="fw-t-mode">Готов к потоку</div></div>'+
-    '<div data-role="hint" class="fw-t-hint">Пора сделать выдох — отметка пройдена</div>'+
-    '<div class="fw-t-disp-wrap" data-role="disp-wrap"><svg class="fw-t-svg" data-role="disp-svg" viewBox="0 0 278 96"><text data-role="display" x="139" y="88" text-anchor="middle">00:00</text></svg></div>'+
-    '<div class="fw-t-ctrls" data-role="ctrls"><button type="button" class="fw-btn-prim" data-act="start">Начать поток</button></div>'+
-    '<div class="fw-t-box"><div class="fw-t-bhdr"><span>Фон потока (выкл. на отдыхе)</span><span data-role="noise-status" style="color:var(--rest)">Без шума</span></div>'+
-    '<div class="fw-t-chips"><button type="button" data-noise="none" class="fw-t-chip rest-active">Без шума</button><button type="button" data-noise="brown" class="fw-t-chip">Водопад</button><button type="button" data-noise="rain" class="fw-t-chip">Дождь</button><button type="button" data-noise="drone" class="fw-t-chip">Эмбиент</button></div></div>'+
-    '<div class="fw-t-vol"><span>Громкость фона</span><input type="range" data-role="noise-vol" class="rest-slider" min="0" max="100" value="50"><span class="fw-t-vval" data-role="noise-vol-lbl">50%</span></div>'+
-    '<div class="fw-t-box"><div class="fw-t-bhdr"><span>Звук сигнала</span><button type="button" class="fw-t-mini" data-act="test-sig">Проверить</button></div>'+
-    '<div class="fw-t-chips"><button type="button" data-sig="gong" class="fw-t-chip active">Гонг</button><button type="button" data-sig="bowl" class="fw-t-chip">Чаша</button><button type="button" data-sig="chime" class="fw-t-chip">Перезвон</button><button type="button" data-sig="pulse" class="fw-t-chip">Пульс</button></div></div>'+
-    '<div class="fw-t-vol"><span>Громкость сигнала</span><input type="range" data-role="sig-vol" min="0" max="100" value="80"><span class="fw-t-vval" data-role="sig-vol-lbl">80%</span></div>'+
-    '<div class="fw-t-sets"><div class="fw-t-srow"><span>Доля отдыха:</span><div class="fw-t-sgrp"><button type="button" data-ratio="6">1/6 (17%)</button><button type="button" data-ratio="5" class="active">1/5 (20%)</button><button type="button" data-ratio="4">1/4 (25%)</button></div></div>'+
-    '<div class="fw-t-srow"><span>Стоп-кран:</span><div class="fw-t-sgrp"><button type="button" data-sk="0">Выкл</button><button type="button" data-sk="1800">30м</button><button type="button" data-sk="2700" class="warn-active">45м</button><button type="button" data-sk="3600">60м</button><button type="button" data-sk="5400">90м</button></div></div></div>'+
-    '<div class="fw-t-log" data-role="log"><div class="fw-t-lempty"><div>Завершённые циклы появятся здесь</div><div class="fw-t-ltip">Удерживайте строку для удаления</div></div></div></div>';
-
-  dom.mode=container.querySelector('[data-role="mode"]');
-  dom.hint=container.querySelector('[data-role="hint"]');
-  dom.dispWrap=container.querySelector('[data-role="disp-wrap"]');
-  dom.displaySvg=container.querySelector('[data-role="disp-svg"]');
-  dom.display=container.querySelector('[data-role="display"]');
-  dom.ctrls=container.querySelector('[data-role="ctrls"]');
-  dom.noiseStatus=container.querySelector('[data-role="noise-status"]');
-  dom.noiseVol=container.querySelector('[data-role="noise-vol"]');
-  dom.noiseVolLabel=container.querySelector('[data-role="noise-vol-lbl"]');
-  dom.signalVol=container.querySelector('[data-role="sig-vol"]');
-  dom.signalVolLabel=container.querySelector('[data-role="sig-vol-lbl"]');
-  dom.log=container.querySelector('[data-role="log"]');
-
-  container.querySelector('[data-act="start"]').onclick=startWork;
-  container.querySelector('[data-act="test-sig"]').onclick=()=>playSignal();
-  container.querySelectorAll('[data-noise]').forEach(b=>b.onclick=()=>selectNoise(b.dataset.noise));
-  container.querySelectorAll('[data-sig]').forEach(b=>b.onclick=()=>selectSignal(b.dataset.sig));
-  container.querySelectorAll('[data-ratio]').forEach(b=>b.onclick=()=>setRatio(Number(b.dataset.ratio)));
-  container.querySelectorAll('[data-sk]').forEach(b=>b.onclick=()=>setStopKran(Number(b.dataset.sk)));
-  dom.noiseVol.oninput=e=>updateNoiseVolume(e.target.value);
-  dom.signalVol.oninput=e=>updateSignalVolume(e.target.value);
-
-  loadPrefsAndSession();
-}
-
-document.addEventListener('pointerdown',unlockRestoredAudio,{passive:true});
-document.addEventListener('keydown',unlockRestoredAudio,{passive:true});
-document.addEventListener('visibilitychange',()=>{
-  if(document.visibilityState==='visible'){
-    if(state==='work'||state==='rest'){lastRenderedSec=-1;setWakeLock(true);wakeAudio();if(activeBg)scheduleWaveEnvelope(activeBg);tick()}
-    updateTabAndProgression();
-  }else if(state==='work'||state==='rest')saveSessionState();
-});
-window.addEventListener('pagehide',()=>{if(state==='work'||state==='rest')saveSessionState()});
-
-window.FlowWorkspace?.registerWidget({id:'timer',title:'Таймер потока (85%)',defaultSpan:4,defaultVisible:true,mount});
-window.FlowTimer={startWork,pauseWork,resumeWork,finishToRest,endRest,stopAll,playSignal};
 })();
