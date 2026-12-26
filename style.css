@@ -1,0 +1,489 @@
+:root {
+  --bg: #0d1015;
+  --card: rgba(22, 27, 37, 0.64);
+  --card-solid: #151a24;
+  --subcard: rgba(10, 14, 22, 0.45);
+  --text: #e6e8ec;
+  --muted: #9aa1b0;
+  --work: #5b9bd5;
+  --rest: #68b88e;
+  --accent: #7c6df7;
+  --w1: #e5c05b;
+  --w2: #e09f5a;
+  --w3: #e05a5a;
+  --brd: rgba(255, 255, 255, 0.1);
+  --brd-hover: rgba(255, 255, 255, 0.22);
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html, body {
+  width: 100%;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  overflow: hidden;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+}
+
+body.bg-sleep * {
+  animation-play-state: paused !important;
+}
+
+/* --- Анимированный фон --- */
+#ambient-bg {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  background: linear-gradient(135deg, #090d16 0%, #111d2e 50%, #0a192f 100%);
+}
+.bg-glow {
+  position: absolute;
+  top: 18%;
+  left: 50%;
+  width: 340px;
+  height: 340px;
+  margin-left: -170px;
+  border-radius: 50%;
+  animation: bgBreathe 7s infinite ease-in-out;
+  background: radial-gradient(circle, rgba(91, 155, 213, 0.22) 0%, rgba(91, 155, 213, 0) 70%);
+}
+.flow-waves {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: 200%;
+  height: 58%;
+  will-change: transform;
+  animation: waveMove 14s infinite linear;
+}
+.flow-waves.wave-back {
+  height: 66%;
+  opacity: 0.65;
+  animation: waveMove 20s infinite linear reverse;
+}
+.flow-waves svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+@keyframes bgBreathe {
+  0%, 100% { transform: scale3d(0.85, 0.85, 1); opacity: 0.55; }
+  50% { transform: scale3d(1.25, 1.25, 1); opacity: 1; }
+}
+@keyframes waveMove {
+  0% { transform: translate3d(0, 0, 0); }
+  100% { transform: translate3d(-50%, 0, 0); }
+}
+
+/* --- Базовые элементы управления --- */
+button {
+  border: 1px solid var(--brd);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+  border-radius: 10px;
+  padding: 6px 11px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: transform 0.12s, background 0.2s, border-color 0.2s;
+  user-select: none;
+}
+button:hover {
+  border-color: var(--brd-hover);
+  background: rgba(255, 255, 255, 0.1);
+}
+button:active {
+  transform: scale(0.97);
+}
+button * {
+  pointer-events: none;
+}
+
+input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  flex: 1;
+  height: 16px;
+  background: transparent;
+  outline: none;
+  cursor: pointer;
+}
+input[type="range"]::-webkit-slider-runnable-track {
+  width: 100%;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--track-bg, rgba(255, 255, 255, 0.3));
+}
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--work);
+  margin-top: -4.5px;
+}
+input[type="range"].rest-slider::-webkit-slider-thumb {
+  background: var(--rest);
+}
+
+/* Скроллбары */
+::-webkit-scrollbar { width: 5px; height: 5px; }
+::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.18); border-radius: 4px; }
+::-webkit-scrollbar-track { background: transparent; }
+
+/* --- Уровень 1: Верхняя панель (Topbar) --- */
+.wp-topbar {
+  position: relative;
+  z-index: 20;
+  height: 52px;
+  flex-shrink: 0;
+  margin: 10px 14px 0;
+  padding: 0 14px;
+  background: var(--card);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid var(--brd);
+  border-radius: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.wp-tb-left, .wp-tb-center, .wp-tb-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.wp-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 700;
+  font-size: 14px;
+  letter-spacing: 0.3px;
+  color: #fff;
+  padding-right: 6px;
+}
+.wp-brand-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #6d5dfc, #5b9bd5);
+  box-shadow: 0 0 10px rgba(109, 93, 252, 0.8);
+}
+.wp-tb-btn {
+  height: 32px;
+  padding: 0 11px;
+  border-radius: 9px;
+  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.wp-tb-btn.active-dnd {
+  background: rgba(224, 90, 90, 0.24);
+  border-color: rgba(224, 90, 90, 0.65);
+  color: #ffecec;
+}
+.wp-tb-btn.active-lock {
+  background: rgba(229, 192, 91, 0.18);
+  border-color: rgba(229, 192, 91, 0.55);
+  color: #fdf6df;
+}
+.wp-preset-pill {
+  padding: 4px 9px;
+  border-radius: 8px;
+  font-size: 11px;
+  color: var(--muted);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--brd);
+}
+.wp-preset-pill.active {
+  color: var(--text);
+  border-color: var(--work);
+  background: rgba(91, 155, 213, 0.22);
+}
+
+/* --- Уровень 2: Сетка модулей (Drag-and-Drop Grid) --- */
+.wp-main {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 12px 14px 18px;
+}
+.wp-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-auto-rows: minmax(min-content, auto);
+  gap: 12px;
+  max-width: 1880px;
+  margin: 0 auto;
+  align-items: stretch;
+}
+@media (max-width: 1280px) {
+  .wp-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 820px) {
+  .wp-grid { grid-template-columns: 1fr; }
+  .wp-topbar { height: auto; flex-wrap: wrap; padding: 8px 10px; }
+}
+
+/* --- Карточка модуля (Widget) --- */
+.wp-widget {
+  background: var(--card);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--brd);
+  border-radius: 20px;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+  transition: border-color 0.3s, box-shadow 0.3s, opacity 0.2s, transform 0.2s;
+}
+.wp-widget.span-2 {
+  grid-column: span 2;
+}
+@media (max-width: 820px) {
+  .wp-widget.span-2 { grid-column: span 1; }
+}
+.wp-widget.dragging {
+  opacity: 0.45;
+  border-color: var(--work);
+}
+.wp-widget.drag-target {
+  border-color: var(--rest);
+  box-shadow: 0 0 0 2px rgba(104, 184, 142, 0.4);
+}
+.wp-widget.overtime-1 { border-color: var(--w1); box-shadow: 0 12px 32px rgba(0,0,0,.4), 0 0 20px rgba(229,192,91,.2); }
+.wp-widget.overtime-2 { border-color: var(--w2); box-shadow: 0 12px 32px rgba(0,0,0,.4), 0 0 22px rgba(224,159,90,.25); }
+.wp-widget.overtime-3 { border-color: var(--w3); box-shadow: 0 12px 32px rgba(0,0,0,.4), 0 0 26px rgba(224,90,90,.3); }
+
+/* Шапка виджета */
+.wp-w-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 13px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  background: rgba(255, 255, 255, 0.02);
+  flex-shrink: 0;
+}
+.wp-widget.collapsed .wp-w-hdr {
+  border-bottom: none;
+}
+.wp-w-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.wp-drag-handle {
+  cursor: grab;
+  color: var(--muted);
+  font-size: 14px;
+  letter-spacing: -1px;
+  padding: 2px 4px;
+  border-radius: 6px;
+  user-select: none;
+}
+.wp-drag-handle:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text);
+}
+.wp-grid.is-locked .wp-drag-handle {
+  opacity: 0.25;
+  cursor: default;
+  pointer-events: none;
+}
+.wp-w-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+}
+.wp-w-summary {
+  font-size: 11.5px;
+  color: var(--rest);
+  background: rgba(104, 184, 142, 0.14);
+  padding: 2px 8px;
+  border-radius: 7px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wp-w-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.wp-w-act {
+  padding: 3px 7px;
+  font-size: 11px;
+  border-radius: 7px;
+  color: var(--muted);
+  background: rgba(255, 255, 255, 0.04);
+}
+.wp-w-body {
+  padding: 12px 14px;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.wp-widget.collapsed .wp-w-body {
+  display: none;
+}
+
+/* --- Уровень 3: Тосты (Уведомления) --- */
+.wp-toast-stack {
+  position: fixed;
+  top: 18px;
+  right: 18px;
+  z-index: 9999;
+  width: 350px;
+  max-width: calc(100vw - 36px);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  pointer-events: none;
+}
+.wp-toast {
+  background: rgba(17, 22, 33, 0.96);
+  backdrop-filter: blur(16px);
+  border: 1px solid var(--brd);
+  border-radius: 16px;
+  padding: 13px 15px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.65);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: auto;
+  animation: toastIn 0.25s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@keyframes toastIn {
+  from { opacity: 0; transform: translateY(-14px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.wp-toast.lvl-1 { border-color: rgba(104, 184, 142, 0.75); }
+.wp-toast.lvl-2 { border-color: rgba(229, 192, 91, 0.8); }
+.wp-toast.lvl-3 { border-color: rgba(224, 108, 117, 0.85); }
+.wp-toast-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.wp-toast-badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 7px;
+  background: rgba(104, 184, 142, 0.2);
+  color: #8ce0b3;
+}
+.lvl-2 .wp-toast-badge { background: rgba(229, 192, 91, 0.2); color: #f3d27a; }
+.lvl-3 .wp-toast-badge { background: rgba(224, 108, 117, 0.22); color: #f28b93; }
+.wp-toast-title { font-size: 13.5px; font-weight: 600; color: var(--text); }
+.wp-toast-desc { font-size: 12px; color: var(--muted); line-height: 1.4; }
+.wp-toast-bar { display: flex; gap: 8px; margin-top: 2px; }
+.wp-toast-bar button { flex: 1; height: 30px; }
+
+/* --- Модальное окно настроек --- */
+.wp-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 5000;
+  background: rgba(6, 9, 15, 0.75);
+  backdrop-filter: blur(6px);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+.wp-modal-backdrop.open {
+  display: flex;
+}
+.wp-modal {
+  width: 100%;
+  max-width: 640px;
+  max-height: 86vh;
+  background: var(--card-solid);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 22px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.75);
+}
+.wp-modal-hdr {
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--brd);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.wp-modal-body {
+  padding: 16px 18px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.wp-cat-title {
+  font-size: 11.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.7px;
+  color: var(--muted);
+  margin-bottom: 8px;
+  font-weight: 600;
+}
+.wp-mod-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--brd);
+  margin-bottom: 6px;
+}
+.wp-mod-row label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  flex: 1;
+}
+.wp-mod-row input[type="checkbox"] {
+  width: 17px;
+  height: 17px;
+  accent-color: var(--rest);
+  cursor: pointer;
+}
+.wp-json-box {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
