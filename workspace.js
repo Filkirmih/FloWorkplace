@@ -1,30 +1,28 @@
 /**
  * Ядро рабочего пространства Flow Workplace (workspace.js)
- * Отвечает за шину событий, 12-колоночную сетку виджетов, Drag-and-Drop,
- * Lock Layout, настройку ширины блоков и экспорт/импорт JSON.
+ * Гибкая колоночная сетка, перетаскивание в любую пустую зону колонки,
+ * авто-масштабирование числа колонок и компактный режим.
  */
 
 (function () {
   'use strict';
 
-  const CONFIG_KEY = 'flow_workplace_config_v1';
+  const CONFIG_KEY = 'flow_workplace_config_v2';
 
   const DEFAULT_CONFIG = {
     locked: false,
-    order: ['timer', 'media-header', 'favorites', 'radio', 'player'],
+    colMode: 'auto', // 'auto' | 2 | 3
+    columns: [
+      ['timer'],
+      ['media-header', 'favorites', 'radio'],
+      ['player']
+    ],
     visible: {
       'timer': true,
       'media-header': true,
       'favorites': true,
       'radio': true,
       'player': true
-    },
-    spans: {
-      'timer': 4,
-      'media-header': 8,
-      'favorites': 8,
-      'radio': 4,
-      'player': 4
     }
   };
 
@@ -56,7 +54,7 @@
     });
   }
 
-  // --- 2. Конфигурация workspaceConfig ---
+  // --- 2. Конфигурация колонок и видимости ---
   function loadConfig() {
     try {
       const raw = localStorage.getItem(CONFIG_KEY);
@@ -64,9 +62,11 @@
       const parsed = JSON.parse(raw);
       return {
         locked: Boolean(parsed.locked),
-        order: Array.isArray(parsed.order) ? parsed.order : [...DEFAULT_CONFIG.order],
-        visible: { ...DEFAULT_CONFIG.visible, ...(parsed.visible || {}) },
-        spans: { ...DEFAULT_CONFIG.spans, ...(parsed.spans || {}) }
+        colMode: [2, 3].includes(parsed.colMode) ? parsed.colMode : 'auto',
+        columns: Array.isArray(parsed.columns) && parsed.columns.length
+          ? parsed.columns.map((c) => (Array.isArray(c) ? [...c] : []))
+          : structuredClone(DEFAULT_CONFIG.columns),
+        visible: { ...DEFAULT_CONFIG.visible, ...(parsed.visible || {}) }
       };
     } catch (e) {
       return structuredClone(DEFAULT_CONFIG);
@@ -79,6 +79,47 @@
     } catch (e) {}
   }
 
+  function findWidgetLocation(id) {
+    for (let c = 0; c < config.columns.length; c++) {
+      const idx = config.columns[c].indexOf(id);
+      if (idx !== -1) return { colIdx: c, itemIdx: idx };
+    }
+    return null;
+  }
+
+  function ensureColumnCount(targetCount) {
+    while (config.columns.length < targetCount) {
+      config.columns.push([]);
+    }
+    while (config.columns.length > targetCount) {
+      const extra = config.columns.pop();
+      const shortestCol = config.columns.reduce(
+        (bestIdx, col, idx, arr) => (col.length < arr[bestIdx].length ? idx : bestIdx),
+        0
+      );
+      config.columns[shortestCol].push(...extra);
+    }
+  }
+
+  function moveWidgetTo(widgetId, targetColIdx, targetItemIdx = null) {
+    const loc = findWidgetLocation(widgetId);
+    if (loc) {
+      config.columns[loc.colIdx].splice(loc.itemIdx, 1);
+      if (loc.colIdx === targetColIdx && targetItemIdx !== null && loc.itemIdx < targetItemIdx) {
+        targetItemIdx = Math.max(0, targetItemIdx - 1);
+      }
+    }
+    const col = config.columns[targetColIdx];
+    if (!col) return;
+    if (targetItemIdx === null || targetItemIdx >= col.length) {
+      col.push(widgetId);
+    } else {
+      col.splice(Math.max(0, targetItemIdx), 0, widgetId);
+    }
+    saveConfig();
+    renderWorkspace();
+  }
+
   // --- 3. Регистрация и отрисовка виджетов ---
   function registerWidget(def) {
     if (!def || !def.id || typeof def.mount !== 'function') return;
@@ -86,126 +127,70 @@
     widgets.set(def.id, {
       id: def.id,
       title: def.title || def.id,
-      defaultSpan: def.defaultSpan || 4,
       defaultVisible: def.defaultVisible !== false,
       mount: def.mount
     });
 
-    if (!config.order.includes(def.id)) {
-      config.order.push(def.id);
+    if (!findWidgetLocation(def.id)) {
+      const shortestCol = config.columns.reduce(
+        (bestIdx, col, idx, arr) => (col.length < arr[bestIdx].length ? idx : bestIdx),
+        0
+      );
+      config.columns[shortestCol].push(def.id);
     }
     if (typeof config.visible[def.id] !== 'boolean') {
       config.visible[def.id] = def.defaultVisible !== false;
-    }
-    if (!config.spans[def.id]) {
-      config.spans[def.id] = def.defaultSpan || 4;
     }
 
     saveConfig();
     renderWorkspace();
   }
 
-  function getCardElement(widgetId) {
-    return mountedCards.get(widgetId) || null;
+  function getEffectiveColumnCount(visibleCount) {
+    if (config.colMode === 2 || config.colMode === 3) {
+      return config.colMode;
+    }
+    if (visibleCount <= 1) return 1;
+    if (visibleCount <= 3) return 2;
+    return 3;
   }
 
-  function cycleWidgetSpan(widgetId) {
-    const steps = [4, 6, 8, 12];
-    const cur = config.spans[widgetId] || 4;
-    const next = steps[(steps.indexOf(cur) + 1) % steps.length];
-    config.spans[widgetId] = next;
-    saveConfig();
-    const card = mountedCards.get(widgetId);
-    if (card) {
-      card.style.setProperty('--span', String(next));
-      card.dataset.span = String(next);
-    }
-  }
+  function createCardElement(id, def) {
+    const card = document.createElement('section');
+    card.className = 'fw-widget';
+    card.dataset.widgetId = id;
+    card.innerHTML = `
+      <div class="fw-w-hdr">
+        <div class="fw-w-title-wrap">
+          <span class="fw-drag-handle" title="Перетащить блок">⋮⋮</span>
+          <span class="fw-w-title">${escapeHtml(def.title)}</span>
+        </div>
+        <div class="fw-w-actions">
+          <button type="button" class="fw-w-icon-btn" data-act="hide" title="Скрыть блок">✕</button>
+        </div>
+      </div>
+      <div class="fw-w-body"></div>
+    `;
 
-  function renderWorkspace() {
-    const grid = document.getElementById('fw-grid');
-    if (!grid) return;
-
-    grid.classList.toggle('is-locked', config.locked);
-    updateLockUI();
-
-    const orderedIds = [
-      ...config.order.filter((id) => widgets.has(id)),
-      ...[...widgets.keys()].filter((id) => !config.order.includes(id))
-    ];
-
-    // Удаляем карточки скрытых или удалённых виджетов
-    for (const [id, cardEl] of mountedCards.entries()) {
-      if (!config.visible[id] || !widgets.has(id)) {
-        cardEl.remove();
-        mountedCards.delete(id);
-      }
-    }
-
-    orderedIds.forEach((id) => {
-      if (!config.visible[id]) return;
-      const def = widgets.get(id);
-      const span = config.spans[id] || def.defaultSpan || 4;
-
-      let card = mountedCards.get(id);
-      const isNew = !card;
-
-      if (isNew) {
-        card = document.createElement('section');
-        card.className = 'fw-widget';
-        card.dataset.widgetId = id;
-        card.innerHTML = `
-          <div class="fw-w-hdr">
-            <div class="fw-w-title-wrap">
-              <span class="fw-drag-handle" title="Перетащить модуль">⋮⋮</span>
-              <span class="fw-w-title">${escapeHtml(def.title)}</span>
-            </div>
-            <div class="fw-w-actions">
-              <button type="button" class="fw-w-icon-btn" data-act="span" title="Изменить ширину блока">↔</button>
-              <button type="button" class="fw-w-icon-btn" data-act="hide" title="Скрыть модуль">✕</button>
-            </div>
-          </div>
-          <div class="fw-w-body"></div>
-        `;
-
-        card.querySelector('[data-act="span"]').addEventListener('click', () => {
-          cycleWidgetSpan(id);
-        });
-
-        card.querySelector('[data-act="hide"]').addEventListener('click', () => {
-          config.visible[id] = false;
-          saveConfig();
-          renderWorkspace();
-        });
-
-        bindCardDnD(card, id, grid);
-        mountedCards.set(id, card);
-      }
-
-      card.draggable = !config.locked;
-      card.style.setProperty('--span', String(span));
-      card.dataset.span = String(span);
-      grid.appendChild(card);
-
-      if (isNew) {
-        const body = card.querySelector('.fw-w-body');
-        def.mount(body, card);
-      }
+    card.querySelector('[data-act="hide"]').addEventListener('click', () => {
+      config.visible[id] = false;
+      saveConfig();
+      renderWorkspace();
     });
-  }
 
-  function bindCardDnD(card, id, grid) {
+    // Drag-and-Drop самой карточки (вставка перед этой карточкой)
     card.addEventListener('dragstart', (e) => {
       if (config.locked) {
         e.preventDefault();
         return;
       }
-      if (e.target.closest('input, button, select, textarea, .pc-list, .pc-flist, .log-list')) {
+      if (e.target.closest('input, button, select, textarea, .pc-list, .pc-flist, .fw-t-llist')) {
         e.preventDefault();
         return;
       }
       draggedId = id;
       card.classList.add('is-dragging');
+      document.body.classList.add('is-dragging-widget');
       if (e.dataTransfer) {
         e.dataTransfer.effectAllowed = 'move';
         e.dataTransfer.setData('text/plain', id);
@@ -215,7 +200,10 @@
     card.addEventListener('dragend', () => {
       draggedId = null;
       card.classList.remove('is-dragging');
-      grid.querySelectorAll('.fw-widget').forEach((el) => el.classList.remove('is-drag-over'));
+      document.body.classList.remove('is-dragging-widget');
+      document.querySelectorAll('.is-drag-over, .is-over').forEach((el) => {
+        el.classList.remove('is-drag-over', 'is-over');
+      });
     });
 
     card.addEventListener('dragover', (e) => {
@@ -231,26 +219,133 @@
     card.addEventListener('drop', (e) => {
       if (config.locked || !draggedId || draggedId === id) return;
       e.preventDefault();
+      e.stopPropagation();
       card.classList.remove('is-drag-over');
-      const order = [...config.order];
-      const fromIdx = order.indexOf(draggedId);
-      const toIdx = order.indexOf(id);
-      if (fromIdx !== -1 && toIdx !== -1) {
-        order.splice(fromIdx, 1);
-        order.splice(toIdx, 0, draggedId);
-        config.order = order;
-        saveConfig();
-        renderWorkspace();
+      const targetLoc = findWidgetLocation(id);
+      if (targetLoc) {
+        moveWidgetTo(draggedId, targetLoc.colIdx, targetLoc.itemIdx);
       }
     });
+
+    return card;
+  }
+  function createDropZone(colIdx) {
+    const zone = document.createElement('div');
+    zone.className = 'fw-drop-zone';
+    zone.textContent = 'Перетащите блок сюда';
+
+    zone.addEventListener('dragover', (e) => {
+      if (config.locked || !draggedId) return;
+      e.preventDefault();
+      zone.classList.add('is-over');
+    });
+
+    zone.addEventListener('dragleave', () => {
+      zone.classList.remove('is-over');
+    });
+
+    zone.addEventListener('drop', (e) => {
+      if (config.locked || !draggedId) return;
+      e.preventDefault();
+      e.stopPropagation();
+      zone.classList.remove('is-over');
+      moveWidgetTo(draggedId, colIdx, null);
+    });
+
+    return zone;
+  }
+
+  function renderWorkspace() {
+    const container = document.getElementById('fw-grid');
+    if (!container) return;
+
+    const visibleIds = [...widgets.keys()].filter((id) => config.visible[id]);
+    const colCount = getEffectiveColumnCount(visibleIds.length);
+    ensureColumnCount(colCount);
+
+    container.classList.toggle('is-locked', config.locked);
+    container.dataset.cols = String(colCount);
+    container.dataset.density = visibleIds.length >= 5 ? 'compact' : 'normal';
+
+    updateToolbarUI();
+
+    // Убираем скрытые карточки из DOM
+    for (const [id, cardEl] of mountedCards.entries()) {
+      if (!config.visible[id] || !widgets.has(id)) {
+        cardEl.remove();
+        mountedCards.delete(id);
+      }
+    }
+
+    // Очищаем обёртки колонок, сохраняя уже смонтированные карточки в mountedCards
+    container.innerHTML = '';
+
+    for (let c = 0; c < colCount; c++) {
+      const colEl = document.createElement('div');
+      colEl.className = 'fw-col';
+      colEl.dataset.colIdx = String(c);
+
+      // Разрешаем бросать карточку в любую пустую область самой колонки
+      colEl.addEventListener('dragover', (e) => {
+        if (config.locked || !draggedId) return;
+        e.preventDefault();
+      });
+
+      colEl.addEventListener('drop', (e) => {
+        if (config.locked || !draggedId) return;
+        if (e.target.closest('.fw-widget') || e.target.closest('.fw-drop-zone')) return;
+        e.preventDefault();
+        moveWidgetTo(draggedId, c, null);
+      });
+
+      const colItems = config.columns[c] || [];
+      colItems.forEach((id) => {
+        if (!config.visible[id] || !widgets.has(id)) return;
+        const def = widgets.get(id);
+
+        let card = mountedCards.get(id);
+        const isNew = !card;
+        if (isNew) {
+          card = createCardElement(id, def);
+          mountedCards.set(id, card);
+        }
+
+        card.draggable = !config.locked;
+        colEl.appendChild(card);
+
+        if (isNew) {
+          const body = card.querySelector('.fw-w-body');
+          def.mount(body, card);
+        }
+      });
+
+      // Свободная зона внизу колонки для закрепления блока на пустом месте
+      colEl.appendChild(createDropZone(c));
+      container.appendChild(colEl);
+    }
   }
 
   // --- 4. Верхняя панель, модальное окно и JSON-бэкап ---
-  function updateLockUI() {
-    const btn = document.getElementById('fw-lock-btn');
-    if (!btn) return;
-    btn.textContent = config.locked ? '🔒 Сетка закрыта' : '🔓 Сетка открыта';
-    btn.classList.toggle('is-locked', config.locked);
+  function updateToolbarUI() {
+    const lockBtn = document.getElementById('fw-lock-btn');
+    if (lockBtn) {
+      lockBtn.textContent = config.locked ? '🔒 Сетка закрыта' : '🔓 Сетка открыта';
+      lockBtn.classList.toggle('is-locked', config.locked);
+    }
+
+    const colsBtn = document.getElementById('fw-cols-btn');
+    if (colsBtn) {
+      const label = config.colMode === 'auto' ? 'Авто' : `${config.colMode} кол.`;
+      colsBtn.textContent = `📐 Колонки: ${label}`;
+    }
+  }
+
+  function cycleColumnMode() {
+    const order = ['auto', 2, 3];
+    const next = order[(order.indexOf(config.colMode) + 1) % order.length];
+    config.colMode = next;
+    saveConfig();
+    renderWorkspace();
   }
 
   function openSettings() {
@@ -263,13 +358,14 @@
       const row = document.createElement('label');
       row.className = 'fw-modal-item';
       const isVis = Boolean(config.visible[def.id]);
-      const span = config.spans[def.id] || def.defaultSpan || 4;
+      const loc = findWidgetLocation(def.id);
+      const colLabel = loc ? `Колонка ${loc.colIdx + 1}` : 'Не размещён';
       row.innerHTML = `
         <span class="fw-modal-left">
           <input type="checkbox" ${isVis ? 'checked' : ''} />
           <span>${escapeHtml(def.title)}</span>
         </span>
-        <span class="fw-modal-span">Ширина: ${span}/12</span>
+        <span class="fw-modal-col-badge">${colLabel}</span>
       `;
       row.querySelector('input').addEventListener('change', (e) => {
         config.visible[def.id] = e.target.checked;
@@ -290,7 +386,7 @@
   function exportJson() {
     const payload = {
       app: 'Flow Workplace',
-      version: 1,
+      version: 2,
       exportedAt: new Date().toISOString(),
       workspaceConfig: config,
       storage: {}
@@ -347,6 +443,7 @@
   }
 
   function init() {
+    const colsBtn = document.getElementById('fw-cols-btn');
     const lockBtn = document.getElementById('fw-lock-btn');
     const settingsBtn = document.getElementById('fw-settings-btn');
     const closeBtn = document.getElementById('fw-modal-close');
@@ -356,6 +453,7 @@
     const importFile = document.getElementById('fw-import-file');
     const resetBtn = document.getElementById('fw-reset-layout');
 
+    if (colsBtn) colsBtn.addEventListener('click', cycleColumnMode);
     if (lockBtn) {
       lockBtn.addEventListener('click', () => {
         config.locked = !config.locked;
@@ -406,7 +504,7 @@
 
   window.FlowWorkspace = {
     registerWidget,
-    getCardElement,
+    getCardElement: (id) => mountedCards.get(id) || null,
     on,
     off,
     emit,
