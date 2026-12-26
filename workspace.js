@@ -1,15 +1,24 @@
 /**
  * Ядро рабочего пространства Flow Workplace (workspace.js)
- * Направленное расширение блоков вправо (с авто-добавлением 4-й колонки)
- * и влево при достижении края, штатные места и JSON-бэкап.
+ * Сетка без пустых ячеек, расширение столбцов без дыр слева,
+ * полноширинный режим и жёсткий запрет переполнения колонки по высоте.
  */
 
 (function () {
   'use strict';
 
-  const CONFIG_KEY = 'flow_workplace_config_v7';
+  const CONFIG_KEY = 'flow_workplace_config_v8';
 
   const COMPACT_BAR_WIDGETS = new Set(['media-header', 'favorites']);
+
+  // Минимально читаемые высоты блоков (px) для защиты от переполнения экрана и прокрутки
+  const MIN_WIDGET_HEIGHTS = {
+    'timer': 390,
+    'media-header': 84,
+    'favorites': 134,
+    'radio': 210,
+    'player': 210
+  };
 
   const HOME_SLOTS = {
     'timer': { col: 0, order: 0 },
@@ -29,14 +38,8 @@
         ['favorites', 'player'],
         []
       ],
-      spans: {
-        'timer': 1,
-        'media-header': 1,
-        'favorites': 1,
-        'radio': 1,
-        'player': 1
-      },
-      spanStarts: {}, // { [widgetId]: 1..4 } — явная стартовая колонка для широких блоков
+      colSpans: [1, 1, 1, 1], // Ширина каждой колонки в долях (1..3)
+      fullWidthId: null,       // ID блока, растянутого на всю ширину экрана
       visible: {
         'timer': true,
         'media-header': true,
@@ -75,7 +78,7 @@
     });
   }
 
-  // --- 2. Конфигурация колонок, направленного расширения и видимости ---
+  // --- 2. Конфигурация колонок, ширины и проверка вместимости ---
   function loadConfig() {
     try {
       const raw = localStorage.getItem(CONFIG_KEY);
@@ -88,8 +91,10 @@
         columns: Array.isArray(parsed.columns) && parsed.columns.length >= 3
           ? parsed.columns.map((c) => (Array.isArray(c) ? [...c] : []))
           : base.columns,
-        spans: { ...base.spans, ...(parsed.spans || {}) },
-        spanStarts: parsed.spanStarts && typeof parsed.spanStarts === 'object' ? { ...parsed.spanStarts } : {},
+        colSpans: Array.isArray(parsed.colSpans) && parsed.colSpans.length >= 3
+          ? parsed.colSpans.map((s) => Math.min(3, Math.max(1, Number(s) || 1)))
+          : base.colSpans,
+        fullWidthId: typeof parsed.fullWidthId === 'string' ? parsed.fullWidthId : null,
         visible: { ...base.visible, ...(parsed.visible || {}) }
       };
     } catch (e) {
@@ -112,37 +117,55 @@
   }
 
   function ensureColumnCapacity(minCols) {
-    while (config.columns.length < minCols) {
-      config.columns.push([]);
-    }
+    while (config.columns.length < minCols) config.columns.push([]);
+    while (config.colSpans.length < minCols) config.colSpans.push(1);
   }
 
   function getEffectiveColumnCount(visibleIds) {
     if ([2, 3, 4].includes(config.colMode)) {
       return config.colMode;
     }
-    let cols = visibleIds.length <= 1 ? 1 : visibleIds.length <= 2 ? 2 : 3;
-
-    // Если какой-то блок размещён в 4-й колонке или расширен вправо до 4-й — автоматически добавляем 4-й столбец
-    if ((config.columns[3] || []).some((id) => config.visible[id] && widgets.has(id))) {
+    const nonFull = visibleIds.filter((id) => id !== config.fullWidthId);
+    let cols = nonFull.length <= 1 ? 1 : nonFull.length <= 2 ? 2 : 3;
+    if ((config.columns[3] || []).some((id) => config.visible[id] && widgets.has(id) && id !== config.fullWidthId)) {
       cols = 4;
     }
-    visibleIds.forEach((id) => {
-      const span = Math.max(1, Number(config.spans[id]) || 1);
-      if (span > 1) {
-        const loc = findWidgetLocation(id);
-        const start = Number(config.spanStarts[id]) || (loc ? loc.colIdx + 1 : 1);
-        const neededCols = Math.min(4, start + span - 1);
-        if (neededCols > cols) cols = neededCols;
-      }
-    });
-
     return cols;
+  }
+
+  function getMinHeightForWidget(id) {
+    const def = widgets.get(id);
+    if (def && typeof def.minHeight === 'number') return def.minHeight;
+    return MIN_WIDGET_HEIGHTS[id] || 180;
+  }
+
+  // Проверка: поместится ли виджет в целевую колонку без появления прокрутки
+  function canFitInColumn(widgetId, targetColIdx) {
+    const colsWrap = document.querySelector('.fw-cols');
+    const availableH = colsWrap ? colsWrap.clientHeight : Math.max(520, window.innerHeight - 85);
+    const gap = 12;
+
+    const currentItems = (config.columns[targetColIdx] || []).filter(
+      (id) => config.visible[id] && widgets.has(id) && id !== config.fullWidthId && id !== widgetId
+    );
+    const nextItems = [...currentItems, widgetId];
+
+    const totalMinH = nextItems.reduce((sum, id) => sum + getMinHeightForWidget(id), 0)
+      + Math.max(0, nextItems.length - 1) * gap;
+
+    return totalMinH <= availableH;
   }
 
   function moveWidgetTo(widgetId, targetColIdx, targetItemIdx = null) {
     ensureColumnCapacity(targetColIdx + 1);
     const loc = findWidgetLocation(widgetId);
+    if (loc && loc.colIdx !== targetColIdx && !canFitInColumn(widgetId, targetColIdx)) {
+      return false;
+    }
+    if (config.fullWidthId === widgetId && !canFitInColumn(widgetId, targetColIdx)) {
+      return false;
+    }
+
     if (loc) {
       config.columns[loc.colIdx].splice(loc.itemIdx, 1);
       if (loc.colIdx === targetColIdx && targetItemIdx !== null && loc.itemIdx < targetItemIdx) {
@@ -155,51 +178,39 @@
     } else {
       col.splice(Math.max(0, targetItemIdx), 0, widgetId);
     }
-    delete config.spanStarts[widgetId];
+    if (config.fullWidthId === widgetId) {
+      config.fullWidthId = null;
+    }
     saveConfig();
     renderWorkspace();
+    return true;
   }
 
-  function changeWidgetSpan(widgetId, delta) {
+  function changeWidgetWidth(widgetId, delta) {
     const visibleIds = [...widgets.keys()].filter((id) => config.visible[id]);
-    const currentCols = getEffectiveColumnCount(visibleIds);
+    const colCount = getEffectiveColumnCount(visibleIds);
     const loc = findWidgetLocation(widgetId);
-    const homeCol1Based = loc ? loc.colIdx + 1 : 1;
-
-    const currentSpan = Math.min(4, Math.max(1, Number(config.spans[widgetId]) || 1));
-    const currentStart = currentSpan > 1
-      ? (Number(config.spanStarts[widgetId]) || homeCol1Based)
-      : homeCol1Based;
+    const colIdx = loc ? loc.colIdx : 0;
+    const isFull = config.fullWidthId === widgetId;
 
     if (delta > 0) {
-      const nextSpan = Math.min(4, currentSpan + 1);
-      if (nextSpan === currentSpan) return;
-
-      // Сначала пробуем расширить ВПРАВО от текущего столбца
-      const desiredEnd = currentStart + nextSpan - 1;
-      const maxAllowedCols = [2, 3, 4].includes(config.colMode) ? config.colMode : 4;
-
-      if (desiredEnd <= maxAllowedCols) {
-        // Если right-edge выходит за текущие 3 столбца, getEffectiveColumnCount сам добавит 4-й столбец
-        config.spans[widgetId] = nextSpan;
-        config.spanStarts[widgetId] = currentStart;
+      if (isFull) return;
+      const curSpan = Number(config.colSpans[colIdx]) || 1;
+      if (curSpan < Math.min(3, colCount)) {
+        config.colSpans[colIdx] = curSpan + 1;
       } else {
-        // Упёрлись в правый край (4-й столбец) — расширяем ВЛЕВО на 1 столбец
-        const shiftedStart = Math.max(1, maxAllowedCols - nextSpan + 1);
-        config.spans[widgetId] = Math.min(maxAllowedCols, nextSpan);
-        config.spanStarts[widgetId] = shiftedStart;
+        // Максимальное расширение — блок занимает всю ширину экрана сверху
+        config.fullWidthId = widgetId;
       }
     } else if (delta < 0) {
-      const nextSpan = Math.max(1, currentSpan - 1);
-      if (nextSpan === currentSpan) return;
-
-      config.spans[widgetId] = nextSpan;
-      if (nextSpan === 1) {
-        // При возврате к ширине 1 блок возвращается в свой исходный столбец
-        delete config.spanStarts[widgetId];
+      if (isFull) {
+        config.fullWidthId = null;
+        config.colSpans[colIdx] = Math.min(3, colCount);
       } else {
-        const nextCols = getEffectiveColumnCount(visibleIds);
-        config.spanStarts[widgetId] = Math.min(currentStart, Math.max(1, nextCols - nextSpan + 1));
+        const curSpan = Number(config.colSpans[colIdx]) || 1;
+        if (curSpan > 1) {
+          config.colSpans[colIdx] = curSpan - 1;
+        }
       }
     }
 
@@ -236,6 +247,7 @@
       id: def.id,
       title: def.title || def.id,
       isCompactBar: Boolean(def.isCompactBar) || COMPACT_BAR_WIDGETS.has(def.id),
+      minHeight: typeof def.minHeight === 'number' ? def.minHeight : MIN_WIDGET_HEIGHTS[def.id],
       defaultVisible: def.defaultVisible !== false,
       mount: def.mount
     });
@@ -251,15 +263,18 @@
       }
     }
 
-    if (!config.spans[def.id]) {
-      config.spans[def.id] = 1;
-    }
     if (typeof config.visible[def.id] !== 'boolean') {
       config.visible[def.id] = def.defaultVisible !== false;
     }
 
     saveConfig();
     renderWorkspace();
+  }
+
+  function clearDragFeedback() {
+    document.querySelectorAll('.is-drag-over, .is-over, .is-full-reject').forEach((el) => {
+      el.classList.remove('is-drag-over', 'is-over', 'is-full-reject');
+    });
   }
 
   function createCardElement(id, def) {
@@ -273,9 +288,9 @@
           <span class="fw-w-title">${escapeHtml(def.title)}</span>
         </div>
         <div class="fw-w-actions">
-          <button type="button" class="fw-w-icon-btn" data-act="dec-w" title="Уменьшить ширину на 1 колонку">−</button>
-          <span class="fw-span-badge" data-role="span-badge">1/3</span>
-          <button type="button" class="fw-w-icon-btn" data-act="inc-w" title="Увеличить ширину на 1 колонку">+</button>
+          <button type="button" class="fw-w-icon-btn" data-act="dec-w" title="Уменьшить ширину">−</button>
+          <span class="fw-span-badge" data-role="span-badge">1x</span>
+          <button type="button" class="fw-w-icon-btn" data-act="inc-w" title="Увеличить ширину">+</button>
           <button type="button" class="fw-w-icon-btn" data-act="hide" title="Скрыть блок">✕</button>
         </div>
       </div>
@@ -283,16 +298,16 @@
     `;
 
     card.querySelector('[data-act="dec-w"]').addEventListener('click', () => {
-      changeWidgetSpan(id, -1);
+      changeWidgetWidth(id, -1);
     });
 
     card.querySelector('[data-act="inc-w"]').addEventListener('click', () => {
-      changeWidgetSpan(id, 1);
+      changeWidgetWidth(id, 1);
     });
 
     card.querySelector('[data-act="hide"]').addEventListener('click', () => {
       config.visible[id] = false;
-      delete config.spanStarts[id];
+      if (config.fullWidthId === id) config.fullWidthId = null;
       saveConfig();
       renderWorkspace();
     });
@@ -319,31 +334,36 @@
       draggedId = null;
       card.classList.remove('is-dragging');
       document.body.classList.remove('is-dragging-widget');
-      document.querySelectorAll('.is-drag-over, .is-over').forEach((el) => {
-        el.classList.remove('is-drag-over', 'is-over');
-      });
+      clearDragFeedback();
     });
 
     card.addEventListener('dragover', (e) => {
       if (config.locked || !draggedId || draggedId === id) return;
       e.preventDefault();
-      card.classList.add('is-drag-over');
+      const targetLoc = findWidgetLocation(id);
+      if (!targetLoc) return;
+      const sourceLoc = findWidgetLocation(draggedId);
+      const sameCol = sourceLoc && sourceLoc.colIdx === targetLoc.colIdx && config.fullWidthId !== draggedId;
+      if (sameCol || canFitInColumn(draggedId, targetLoc.colIdx)) {
+        card.classList.add('is-drag-over');
+        card.classList.remove('is-full-reject');
+      } else {
+        card.classList.add('is-full-reject');
+        card.classList.remove('is-drag-over');
+      }
     });
 
     card.addEventListener('dragleave', () => {
-      card.classList.remove('is-drag-over');
+      card.classList.remove('is-drag-over', 'is-full-reject');
     });
 
     card.addEventListener('drop', (e) => {
       if (config.locked || !draggedId || draggedId === id) return;
       e.preventDefault();
       e.stopPropagation();
-      card.classList.remove('is-drag-over');
+      card.classList.remove('is-drag-over', 'is-full-reject');
       const targetLoc = findWidgetLocation(id);
       if (targetLoc) {
-        if ((config.spans[draggedId] || 1) > 1 && (config.spans[id] || 1) === 1) {
-          config.spans[draggedId] = 1;
-        }
         moveWidgetTo(draggedId, targetLoc.colIdx, targetLoc.itemIdx);
       }
     });
@@ -359,41 +379,42 @@
     zone.addEventListener('dragover', (e) => {
       if (config.locked || !draggedId) return;
       e.preventDefault();
-      zone.classList.add('is-over');
+      const colEl = zone.closest('.fw-col');
+      const sourceLoc = findWidgetLocation(draggedId);
+      const sameCol = sourceLoc && sourceLoc.colIdx === colIdx && config.fullWidthId !== draggedId;
+      if (sameCol || canFitInColumn(draggedId, colIdx)) {
+        zone.textContent = 'Перетащите блок сюда';
+        zone.classList.add('is-over');
+        if (colEl) colEl.classList.remove('is-full-reject');
+      } else {
+        zone.textContent = 'Нет места в столбце';
+        zone.classList.remove('is-over');
+        if (colEl) colEl.classList.add('is-full-reject');
+      }
     });
 
     zone.addEventListener('dragleave', () => {
       zone.classList.remove('is-over');
+      zone.textContent = 'Перетащите блок сюда';
+      const colEl = zone.closest('.fw-col');
+      if (colEl) colEl.classList.remove('is-full-reject');
     });
 
     zone.addEventListener('drop', (e) => {
       if (config.locked || !draggedId) return;
       e.preventDefault();
       e.stopPropagation();
-      zone.classList.remove('is-over');
-      if ((config.spans[draggedId] || 1) > 1) {
-        config.spans[draggedId] = 1;
-      }
+      clearDragFeedback();
       moveWidgetTo(draggedId, colIdx, null);
     });
 
     return zone;
   }
 
-  function prepareCard(id, colCount) {
+  function prepareCard(id, colIdx, colCount) {
     const def = widgets.get(id);
-    const loc = findWidgetLocation(id);
-    const homeStart = loc ? Math.min(colCount, loc.colIdx + 1) : 1;
-
-    const rawSpan = Math.max(1, Number(config.spans[id]) || 1);
-    const effectiveSpan = Math.min(colCount, rawSpan);
-
-    let colStart = 'auto';
-    if (effectiveSpan > 1) {
-      const savedStart = Number(config.spanStarts[id]) || homeStart;
-      const clampedStart = Math.max(1, Math.min(colCount - effectiveSpan + 1, savedStart));
-      colStart = String(clampedStart);
-    }
+    const isFull = config.fullWidthId === id;
+    const colSpan = Number(config.colSpans[colIdx]) || 1;
 
     let card = mountedCards.get(id);
     const isNew = !card;
@@ -403,19 +424,18 @@
     }
 
     card.draggable = !config.locked;
-    card.style.setProperty('--span', String(effectiveSpan));
-    card.style.setProperty('--col-start', colStart);
 
     const badge = card.querySelector('[data-role="span-badge"]');
-    if (badge) badge.textContent = `${effectiveSpan}/${colCount}`;
+    if (badge) {
+      badge.textContent = isFull ? 'Весь экран' : `${colSpan}x`;
+    }
 
-    const maxAllowedCols = [2, 3, 4].includes(config.colMode) ? config.colMode : 4;
     const decBtn = card.querySelector('[data-act="dec-w"]');
     const incBtn = card.querySelector('[data-act="inc-w"]');
-    if (decBtn) decBtn.disabled = effectiveSpan <= 1;
-    if (incBtn) incBtn.disabled = effectiveSpan >= maxAllowedCols;
+    if (decBtn) decBtn.disabled = !isFull && colSpan <= 1;
+    if (incBtn) incBtn.disabled = isFull || colCount <= 1;
 
-    return { card, isNew, def, effectiveSpan };
+    return { card, isNew, def };
   }
 
   function renderWorkspace() {
@@ -423,6 +443,10 @@
     if (!area) return;
 
     const visibleIds = [...widgets.keys()].filter((id) => config.visible[id]);
+    if (config.fullWidthId && (!config.visible[config.fullWidthId] || !widgets.has(config.fullWidthId))) {
+      config.fullWidthId = null;
+    }
+
     const colCount = getEffectiveColumnCount(visibleIds);
     ensureColumnCapacity(colCount);
 
@@ -440,34 +464,20 @@
 
     area.innerHTML = '';
 
-    // 1. Верхняя полоса для широких блоков (span > 1) с точной привязкой к столбцу (--col-start)
-    const wideRow = document.createElement('div');
-    wideRow.className = 'fw-wide-row';
-    wideRow.style.setProperty('--cols', String(colCount));
-
-    const wideIds = [];
-    for (let c = 0; c < config.columns.length; c++) {
-      (config.columns[c] || []).forEach((id) => {
-        if (config.visible[id] && widgets.has(id)) {
-          const eff = Math.min(colCount, Math.max(1, Number(config.spans[id]) || 1));
-          if (eff > 1 && !wideIds.includes(id)) {
-            wideIds.push(id);
-          }
-        }
-      });
-    }
-
-    wideIds.forEach((id) => {
-      const { card, isNew, def } = prepareCard(id, colCount);
-      wideRow.appendChild(card);
+    // 1. Полноширинный блок сверху (если пользователь расширил блок на всю ширину стола)
+    const fullRow = document.createElement('div');
+    fullRow.className = 'fw-full-row';
+    if (config.fullWidthId && config.visible[config.fullWidthId] && widgets.has(config.fullWidthId)) {
+      const loc = findWidgetLocation(config.fullWidthId);
+      const { card, isNew, def } = prepareCard(config.fullWidthId, loc ? loc.colIdx : 0, colCount);
+      fullRow.appendChild(card);
       if (isNew) {
         def.mount(card.querySelector('.fw-w-body'), card);
       }
-    });
+    }
+    area.appendChild(fullRow);
 
-    area.appendChild(wideRow);
-
-    // 2. Вертикальные колонки
+    // 2. Вертикальные столбцы без пустых ячеек и с пропорциональной шириной (--col-flex)
     const colsWrap = document.createElement('div');
     colsWrap.className = 'fw-cols';
     if (config.locked) colsWrap.classList.add('is-locked');
@@ -476,7 +486,7 @@
     for (let c = 0; c < config.columns.length; c++) {
       const targetBucket = Math.min(c, colCount - 1);
       (config.columns[c] || []).forEach((id) => {
-        if (config.visible[id] && widgets.has(id) && !wideIds.includes(id)) {
+        if (config.visible[id] && widgets.has(id) && id !== config.fullWidthId) {
           bucketItems[targetBucket].push(id);
         }
       });
@@ -486,6 +496,7 @@
       const colEl = document.createElement('div');
       colEl.className = 'fw-col';
       colEl.dataset.colIdx = String(c);
+      colEl.style.setProperty('--col-flex', String(config.colSpans[c] || 1));
 
       colEl.addEventListener('dragover', (e) => {
         if (config.locked || !draggedId) return;
@@ -496,9 +507,7 @@
         if (config.locked || !draggedId) return;
         if (e.target.closest('.fw-widget') || e.target.closest('.fw-drop-zone')) return;
         e.preventDefault();
-        if ((config.spans[draggedId] || 1) > 1) {
-          config.spans[draggedId] = 1;
-        }
+        clearDragFeedback();
         moveWidgetTo(draggedId, c, null);
       });
 
@@ -507,7 +516,7 @@
 
       let hasFlex = false;
       items.forEach((id) => {
-        const { card, isNew, def } = prepareCard(id, colCount);
+        const { card, isNew, def } = prepareCard(id, c, colCount);
         if (!def.isCompactBar) hasFlex = true;
         colEl.appendChild(card);
         if (isNew) {
@@ -551,17 +560,15 @@
     const list = document.getElementById('fw-modal-list');
     if (!modal || !list) return;
 
-    const visibleIds = [...widgets.keys()].filter((id) => config.visible[id]);
-    const colCount = getEffectiveColumnCount(visibleIds);
-
     list.innerHTML = '';
     widgets.forEach((def) => {
       const row = document.createElement('label');
       row.className = 'fw-modal-item';
       const isVis = Boolean(config.visible[def.id]);
       const loc = findWidgetLocation(def.id);
-      const span = Math.min(colCount, Math.max(1, Number(config.spans[def.id]) || 1));
-      const info = span > 1 ? `Ширина: ${span}/${colCount} кол.` : loc ? `Колонка ${loc.colIdx + 1}` : 'Не размещён';
+      const info = config.fullWidthId === def.id
+        ? 'На весь экран'
+        : loc ? `Столбец ${loc.colIdx + 1}` : 'Не размещён';
       row.innerHTML = `
         <span class="fw-modal-left">
           <input type="checkbox" ${isVis ? 'checked' : ''} />
@@ -571,7 +578,9 @@
       `;
       row.querySelector('input').addEventListener('change', (e) => {
         config.visible[def.id] = e.target.checked;
-        if (!e.target.checked) delete config.spanStarts[def.id];
+        if (!e.target.checked && config.fullWidthId === def.id) {
+          config.fullWidthId = null;
+        }
         saveConfig();
         renderWorkspace();
       });
@@ -589,7 +598,7 @@
   function exportJson() {
     const payload = {
       app: 'Flow Workplace',
-      version: 7,
+      version: 8,
       exportedAt: new Date().toISOString(),
       workspaceConfig: config,
       storage: {}
