@@ -569,6 +569,11 @@
       overflow: hidden;
     }
 
+        /* Во время перетаскивания карточки её внутренние элементы не перехватывают мышь */
+    body.is-dragging-widget .fw-w-body {
+      pointer-events: none !important;
+    }
+
     .fw-widget.is-expanded-overlay .fw-w-body {
       padding: 14px 16px;
       overflow-y: auto;
