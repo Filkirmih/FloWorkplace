@@ -1,22 +1,30 @@
 /**
  * Ядро рабочего пространства Flow Workplace (workspace.js)
- * Направленное расширение вправо с переносом соседа под расширенный блок,
- * добавление 4-го столбца только при выходе за 3-й, штатные места
- * и единый стандарт минимального читаемого размера для всех модулей.
+ * Направленное расширение вправо, штатные места, режим максимального сжатия
+ * до основных кнопок (is-condensed) и раскрытие полного интерфейса по клику.
  */
 
 (function () {
   'use strict';
 
-  const CONFIG_KEY = 'flow_workplace_config_v9';
+  const CONFIG_KEY = 'flow_workplace_config_v10';
 
   const COMPACT_BAR_WIDGETS = new Set(['media-header', 'favorites']);
 
-  // Минимально читаемые высоты (px) для текущих и будущих модулей — меньше стать не могут
+  // Минимально допустимая высота (даже в сжатом состоянии пульта)
   const MIN_WIDGET_HEIGHTS = {
-    'timer': 495,
-    'media-header': 84,
-    'favorites': 124,
+    'timer': 145,
+    'media-header': 68,
+    'favorites': 95,
+    'radio': 140,
+    'player': 140
+  };
+
+  // Порог высоты, ниже которого блок переходит в режим пульта (остаются только основные кнопки)
+  const CONDENSE_HEIGHTS = {
+    'timer': 450,
+    'media-header': 74,
+    'favorites': 102,
     'radio': 230,
     'player': 230
   };
@@ -46,7 +54,7 @@
         'radio': 1,
         'player': 1
       },
-      spanStarts: {}, // { [widgetId]: 1..4 }
+      spanStarts: {},
       visible: {
         'timer': true,
         'media-header': true,
@@ -62,6 +70,22 @@
   const mountedCards = new Map();
   const bus = new Map();
   let draggedId = null;
+  let expandedId = null;
+
+  // Наблюдатель размеров: автоматически переводит сжатые блоки в режим пульта (.is-condensed)
+  const resizeObserver = typeof ResizeObserver !== 'undefined'
+    ? new ResizeObserver((entries) => {
+        for (const entry of entries) {
+          const card = entry.target;
+          const id = card.dataset.widgetId;
+          if (!id || card.classList.contains('is-expanded-overlay')) continue;
+          const def = widgets.get(id);
+          const threshold = (def && def.condenseHeight) || CONDENSE_HEIGHTS[id] || 220;
+          const h = entry.contentRect ? entry.contentRect.height : card.offsetHeight;
+          card.classList.toggle('is-condensed', h > 0 && h < threshold);
+        }
+      })
+    : null;
 
   // --- 1. Шина событий между модулями ---
   function on(event, handler) {
@@ -85,7 +109,43 @@
     });
   }
 
-  // --- 2. Конфигурация колонок, расширения вправо и проверки вместимости ---
+  // --- 2. Раскрытие сжатого блока по клику ---
+  function expandWidget(id) {
+    if (expandedId === id) {
+      collapseExpandedWidget();
+      return;
+    }
+    collapseExpandedWidget();
+    const card = mountedCards.get(id);
+    const backdrop = document.getElementById('fw-card-backdrop');
+    if (!card || !backdrop) return;
+
+    expandedId = id;
+    card.classList.remove('is-condensed');
+    card.classList.add('is-expanded-overlay');
+    backdrop.classList.add('open');
+
+    const expBtn = card.querySelector('[data-act="expand"]');
+    if (expBtn) expBtn.textContent = '⤡';
+  }
+
+  function collapseExpandedWidget() {
+    if (!expandedId) return;
+    const card = mountedCards.get(expandedId);
+    const backdrop = document.getElementById('fw-card-backdrop');
+    if (card) {
+      card.classList.remove('is-expanded-overlay');
+      const expBtn = card.querySelector('[data-act="expand"]');
+      if (expBtn) expBtn.textContent = '⤢';
+      const def = widgets.get(expandedId);
+      const threshold = (def && def.condenseHeight) || CONDENSE_HEIGHTS[expandedId] || 220;
+      card.classList.toggle('is-condensed', card.offsetHeight > 0 && card.offsetHeight < threshold);
+    }
+    if (backdrop) backdrop.classList.remove('open');
+    expandedId = null;
+  }
+
+  // --- 3. Конфигурация колонок и расширения ---
   function loadConfig() {
     try {
       const raw = localStorage.getItem(CONFIG_KEY);
@@ -131,7 +191,6 @@
     }
     let cols = visibleIds.length <= 1 ? 1 : visibleIds.length <= 2 ? 2 : 3;
 
-    // 4-й столбец появляется ТОЛЬКО если там есть блок или расширенный блок вышел за пределы 3-го столбца
     if ((config.columns[3] || []).some((id) => config.visible[id] && widgets.has(id))) {
       cols = 4;
     }
@@ -140,8 +199,7 @@
       if (span > 1) {
         const loc = findWidgetLocation(id);
         const start = Number(config.spanStarts[id]) || (loc ? loc.colIdx + 1 : 1);
-        const endCol = start + span - 1;
-        if (endCol >= 4) cols = 4;
+        if (start + span - 1 >= 4) cols = 4;
       }
     });
 
@@ -151,7 +209,7 @@
   function getMinHeightForWidget(id) {
     const def = widgets.get(id);
     if (def && typeof def.minHeight === 'number') return def.minHeight;
-    return MIN_WIDGET_HEIGHTS[id] || 200;
+    return MIN_WIDGET_HEIGHTS[id] || 140;
   }
 
   function canFitInColumn(widgetId, targetColIdx) {
@@ -216,12 +274,9 @@
 
       const desiredEnd = currentStart + nextSpan - 1;
       if (desiredEnd <= maxAllowedCols) {
-        // Расширяем ВПРАВО: например, из 2-го столбца (start=2, span=2 -> столбцы 2 и 3),
-        // а если уже занят 3-й столбец (end=4) — автоматически появится 4-й столбец
         config.spans[widgetId] = nextSpan;
         config.spanStarts[widgetId] = currentStart;
       } else {
-        // Достигнут правый край — расширяем ВЛЕВО на 1 столбец
         config.spans[widgetId] = nextSpan;
         config.spanStarts[widgetId] = Math.max(1, maxAllowedCols - nextSpan + 1);
       }
@@ -243,6 +298,7 @@
   }
 
   function restoreHomeLayout() {
+    collapseExpandedWidget();
     const currentVisible = { ...config.visible };
     const currentLocked = config.locked;
     config = buildHomeConfig();
@@ -263,7 +319,7 @@
     saveConfig();
     renderWorkspace();
   }
-  // --- 3. Регистрация и создание карточек виджетов ---
+  // --- 4. Регистрация и создание карточек виджетов ---
   function registerWidget(def) {
     if (!def || !def.id || typeof def.mount !== 'function') return;
 
@@ -272,6 +328,7 @@
       title: def.title || def.id,
       isCompactBar: Boolean(def.isCompactBar) || COMPACT_BAR_WIDGETS.has(def.id),
       minHeight: typeof def.minHeight === 'number' ? def.minHeight : MIN_WIDGET_HEIGHTS[def.id],
+      condenseHeight: typeof def.condenseHeight === 'number' ? def.condenseHeight : CONDENSE_HEIGHTS[def.id],
       defaultVisible: def.defaultVisible !== false,
       mount: def.mount
     });
@@ -308,17 +365,16 @@
     const card = document.createElement('section');
     card.className = 'fw-widget ' + (def.isCompactBar ? 'is-compact-bar' : 'is-flex-panel');
     card.dataset.widgetId = id;
-    if (!def.isCompactBar && def.minHeight) {
-      card.style.setProperty('--min-h', `${def.minHeight}px`);
-    }
 
     card.innerHTML = `
       <div class="fw-w-hdr">
-        <div class="fw-w-title-wrap">
+        <div class="fw-w-title-wrap" title="Нажмите, чтобы раскрыть полный интерфейс">
           <span class="fw-drag-handle" title="Перетащить блок">⋮⋮</span>
           <span class="fw-w-title">${escapeHtml(def.title)}</span>
+          <span class="fw-condensed-pill">Пульт</span>
         </div>
         <div class="fw-w-actions">
+          <button type="button" class="fw-w-icon-btn" data-act="expand" title="Раскрыть / свернуть окно">⤢</button>
           <button type="button" class="fw-w-icon-btn" data-act="dec-w" title="Уменьшить ширину">−</button>
           <span class="fw-span-badge" data-role="span-badge">1/3</span>
           <button type="button" class="fw-w-icon-btn" data-act="inc-w" title="Увеличить ширину">+</button>
@@ -328,15 +384,36 @@
       <div class="fw-w-body"></div>
     `;
 
-    card.querySelector('[data-act="dec-w"]').addEventListener('click', () => {
+    // Клик по заголовку (кроме ручки перетаскивания) или по сжатому блоку раскрывает полный интерфейс
+    card.querySelector('.fw-w-title-wrap').addEventListener('click', (e) => {
+      if (e.target.closest('.fw-drag-handle')) return;
+      expandWidget(id);
+    });
+
+    card.addEventListener('click', (e) => {
+      if (!card.classList.contains('is-condensed') || card.classList.contains('is-expanded-overlay')) return;
+      if (e.target.closest('button, input, select, textarea, a, [data-act]')) return;
+      expandWidget(id);
+    });
+
+    card.querySelector('[data-act="expand"]').addEventListener('click', (e) => {
+      e.stopPropagation();
+      expandWidget(id);
+    });
+
+    card.querySelector('[data-act="dec-w"]').addEventListener('click', (e) => {
+      e.stopPropagation();
       changeWidgetSpan(id, -1);
     });
 
-    card.querySelector('[data-act="inc-w"]').addEventListener('click', () => {
+    card.querySelector('[data-act="inc-w"]').addEventListener('click', (e) => {
+      e.stopPropagation();
       changeWidgetSpan(id, 1);
     });
 
-    card.querySelector('[data-act="hide"]').addEventListener('click', () => {
+    card.querySelector('[data-act="hide"]').addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (expandedId === id) collapseExpandedWidget();
       config.visible[id] = false;
       config.spans[id] = 1;
       delete config.spanStarts[id];
@@ -345,7 +422,7 @@
     });
 
     card.addEventListener('dragstart', (e) => {
-      if (config.locked) {
+      if (config.locked || card.classList.contains('is-expanded-overlay')) {
         e.preventDefault();
         return;
       }
@@ -400,6 +477,10 @@
         moveWidgetTo(draggedId, targetLoc.colIdx, targetLoc.itemIdx);
       }
     });
+
+    if (resizeObserver) {
+      resizeObserver.observe(card);
+    }
 
     return card;
   }
@@ -501,6 +582,8 @@
 
     for (const [id, cardEl] of mountedCards.entries()) {
       if (!config.visible[id] || !widgets.has(id)) {
+        if (expandedId === id) collapseExpandedWidget();
+        if (resizeObserver) resizeObserver.unobserve(cardEl);
         cardEl.remove();
         mountedCards.delete(id);
       }
@@ -508,7 +591,6 @@
 
     board.innerHTML = '';
 
-    // 1. Находим расширенные блоки (span > 1) и вычисляем, какие столбцы они накрывают в верхнем ряду
     const wideIds = [];
     const coveredCols = new Set();
 
@@ -521,7 +603,7 @@
             const homeStart = Math.min(colCount, c + 1);
             const start = Math.max(1, Math.min(colCount - eff + 1, Number(config.spanStarts[id]) || homeStart));
             for (let k = start; k < start + eff; k++) {
-              coveredCols.add(k); // 1-based индекс столбца
+              coveredCols.add(k);
             }
           }
         }
@@ -531,7 +613,6 @@
     const hasWide = wideIds.length > 0;
     board.style.gridTemplateRows = hasWide ? 'auto minmax(0, 1fr)' : 'minmax(0, 1fr)';
 
-    // 2. Монтируем расширенные блоки в верхний ряд на их точные столбцы
     wideIds.forEach((id) => {
       const { card, isNew, def } = prepareCard(id, colCount, true);
       board.appendChild(card);
@@ -540,9 +621,6 @@
       }
     });
 
-    // 3. Строим вертикальные столбцы:
-    // - Ненакрытые столбцы (например, 1-й столбец с Таймером) идут во всю высоту (row 1 / span 2)
-    // - Накрытые столбцы (например, 2-й и 3-й под расширенным блоком) опускаются строго под него (row 2 / span 1)
     const bucketItems = Array.from({ length: colCount }, () => []);
     for (let c = 0; c < config.columns.length; c++) {
       const targetBucket = Math.min(c, colCount - 1);
@@ -599,7 +677,7 @@
     }
   }
 
-  // --- 4. Верхняя панель, модальное окно и JSON-бэкап ---
+  // --- 5. Верхняя панель, модальное окно и JSON-бэкап ---
   function updateToolbarUI() {
     const lockBtn = document.getElementById('fw-lock-btn');
     if (lockBtn) {
@@ -623,6 +701,7 @@
   }
 
   function openSettings() {
+    collapseExpandedWidget();
     const modal = document.getElementById('fw-settings-modal');
     const list = document.getElementById('fw-modal-list');
     if (!modal || !list) return;
@@ -668,7 +747,7 @@
   function exportJson() {
     const payload = {
       app: 'Flow Workplace',
-      version: 9,
+      version: 10,
       exportedAt: new Date().toISOString(),
       workspaceConfig: config,
       storage: {}
@@ -731,6 +810,7 @@
     const settingsBtn = document.getElementById('fw-settings-btn');
     const closeBtn = document.getElementById('fw-modal-close');
     const modalBg = document.getElementById('fw-settings-modal');
+    const cardBackdrop = document.getElementById('fw-card-backdrop');
     const exportBtn = document.getElementById('fw-export-json');
     const importBtn = document.getElementById('fw-import-json');
     const importFile = document.getElementById('fw-import-file');
@@ -752,6 +832,14 @@
         if (e.target === modalBg) closeSettings();
       });
     }
+    if (cardBackdrop) {
+      cardBackdrop.addEventListener('click', collapseExpandedWidget);
+    }
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && expandedId) {
+        collapseExpandedWidget();
+      }
+    });
     if (exportBtn) exportBtn.addEventListener('click', exportJson);
     if (importBtn && importFile) {
       importBtn.addEventListener('click', () => importFile.click());
@@ -762,9 +850,13 @@
     }
     if (resetBtn) {
       resetBtn.addEventListener('click', () => {
+        collapseExpandedWidget();
         config = buildHomeConfig();
         saveConfig();
-        for (const card of mountedCards.values()) card.remove();
+        for (const card of mountedCards.values()) {
+          if (resizeObserver) resizeObserver.unobserve(card);
+          card.remove();
+        }
         mountedCards.clear();
         renderWorkspace();
         closeSettings();
@@ -789,6 +881,8 @@
   window.FlowWorkspace = {
     registerWidget,
     restoreHomeLayout,
+    expandWidget,
+    collapseExpandedWidget,
     getCardElement: (id) => mountedCards.get(id) || null,
     on,
     off,
