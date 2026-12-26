@@ -211,7 +211,7 @@
       color: #eaf8f0;
     }
 
-        /* Рабочая сетка с явными координатами строк и столбцов */
+    /* Рабочая сетка с явными координатами строк и столбцов */
     .fw-board {
       flex: 1 1 0;
       min-height: 0;
@@ -234,27 +234,6 @@
     }
 
     .fw-col {
-      height: 100%;
-      min-height: 0;
-      display: flex;
-      flex-direction: column;
-      gap: 12px;
-      overflow: visible;
-    }
-
-    .fw-board[data-cols="1"] {
-      max-width: 620px;
-      margin: 0 auto;
-    }
-
-    .fw-board[data-cols="2"] {
-      max-width: 1260px;
-      margin: 0 auto;
-    }
-
-    .fw-col {
-      grid-column: var(--col-pos, auto) / span 1;
-      grid-row: span var(--col-row-span, 2);
       height: 100%;
       min-height: 0;
       display: flex;
@@ -312,7 +291,7 @@
       color: #ffecec !important;
     }
 
-    /* Карточка виджета: идеально ровные скруглённые углы со всех сторон */
+    /* Карточка виджета */
     .fw-widget {
       background: var(--card);
       backdrop-filter: blur(14px);
@@ -330,7 +309,7 @@
       position: relative;
     }
 
-        .fw-widget.is-wide-card {
+    .fw-widget.is-wide-card {
       grid-column: var(--wide-start, 1) / span var(--wide-span, 2);
       grid-row: var(--wide-row, 1) / span 1;
       align-self: stretch;
@@ -349,18 +328,18 @@
       min-height: 130px;
     }
 
-    /* Если гибкий блок расширен на 2+ столбца — задаём чёткую высоту, чтобы ряд не схлопывался */
+    /* Если гибкий блок расширен на 2+ столбца — задаём чёткую высоту в сетке */
     .fw-widget.is-wide-card.is-flex-panel {
       height: clamp(210px, 34vh, 300px) !important;
       min-height: 200px !important;
     }
 
-    /* Режим раскрытого окна поверх стола (при клике на сжатый блок) */
+    /* Режим раскрытого окна поверх стола (всегда просторный, без уплотнения) */
     .fw-modal-backdrop-card {
       position: fixed;
       inset: 0;
       z-index: 8400;
-      background: rgba(6, 9, 15, .72);
+      background: rgba(6, 9, 15, .74);
       backdrop-filter: blur(6px);
       display: none;
     }
@@ -368,17 +347,39 @@
       display: block;
     }
 
-          .fw-widget.is-expanded-overlay {
+    .fw-widget.is-expanded-overlay {
       position: fixed !important;
       top: 50% !important;
       left: 50% !important;
       transform: translate(-50%, -50%) !important;
-      width: min(920px, 94vw) !important;
-      height: min(760px, 90vh) !important;
-      max-height: 90vh !important;
+      width: min(1140px, 94vw) !important;
+      height: min(780px, 90vh) !important;
+      min-height: min(620px, 85vh) !important;
+      max-width: 95vw !important;
+      max-height: 92vh !important;
       z-index: 9500 !important;
       background: rgba(21, 26, 36, .98) !important;
       box-shadow: 0 24px 64px rgba(0, 0, 0, .85), 0 0 0 1px rgba(91, 155, 213, .55) !important;
+    }
+
+    /* В развёрнутом окне отменяем уплотнение — показываем полный просторный интерфейс */
+    .fw-widget.is-expanded-overlay .fw-t-disp-wrap {
+      height: 110px !important;
+    }
+    .fw-widget.is-expanded-overlay .fw-t-ctrls button {
+      padding: 11px 16px !important;
+      font-size: 14.5px !important;
+    }
+    .fw-widget.is-expanded-overlay .fw-t-box {
+      padding: 8px 11px !important;
+    }
+    .fw-widget.is-expanded-overlay .fw-t-chip {
+      padding: 6px 6px !important;
+      font-size: 12px !important;
+    }
+    .fw-widget.is-expanded-overlay .fw-t-srow button {
+      padding: 6px 6px !important;
+      font-size: 11px !important;
     }
 
     .fw-widget.is-dragging {
@@ -436,7 +437,8 @@
       background: rgba(255, 255, 255, .08);
     }
 
-        .fw-board.is-locked .fw-drag-handle,
+    /* В закрытой сетке и в развёрнутом окне скрываем элементы редактирования и удаления */
+    .fw-board.is-locked .fw-drag-handle,
     .fw-board.is-locked .fw-w-actions [data-act="dec-w"],
     .fw-board.is-locked .fw-w-actions [data-act="inc-w"],
     .fw-board.is-locked .fw-w-actions [data-act="hide"],
@@ -532,7 +534,6 @@
        УМНОЕ СЖАТИЕ ВНУТРИ БЛОКОВ ДО ОСНОВНЫХ КНОПОК (.is-condensed)
        ========================================================================= */
 
-    /* 1. ТАЙМЕР: при сильном сжатии остаются ТОЛЬКО циферблат и главная кнопка */
     .fw-widget[data-widget-id="timer"].is-condensed:not(.is-expanded-overlay) .fw-t-box,
     .fw-widget[data-widget-id="timer"].is-condensed:not(.is-expanded-overlay) .fw-t-vol,
     .fw-widget[data-widget-id="timer"].is-condensed:not(.is-expanded-overlay) .fw-t-sets,
@@ -551,20 +552,17 @@
       height: 56px !important;
     }
 
-    /* 2. РАДИО И МУЗЫКА: при сильном сжатии скрываются второстепенные панели поиска/жанров */
     .fw-widget.is-condensed:not(.is-expanded-overlay) .pc-phdr,
     .fw-widget.is-condensed:not(.is-expanded-overlay) .r-genres,
     .fw-widget.is-condensed:not(.is-expanded-overlay) .mp-hint {
       display: none !important;
     }
 
-    /* 3. ИЗБРАННОЕ: при сильном сжатии уменьшается высота колонок без обрезки нижнего угла */
     .fw-widget[data-widget-id="favorites"].is-condensed:not(.is-expanded-overlay) .pc-fav-top {
       height: 76px !important;
       min-height: 72px !important;
     }
 
-    /* 4. МЕДИАЦЕНТР: при сильном сжатии оставляем название и кнопку Play */
     .fw-widget[data-widget-id="media-header"].is-condensed:not(.is-expanded-overlay) .pch-seek,
     .fw-widget[data-widget-id="media-header"].is-condensed:not(.is-expanded-overlay) .pch-vol,
     .fw-widget[data-widget-id="media-header"].is-condensed:not(.is-expanded-overlay) #uShufBtn,
