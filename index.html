@@ -211,67 +211,40 @@
       color: #eaf8f0;
     }
 
-    /* Рабочая область: колонки без прокрутки и без пустых ячеек */
-    .fw-workspace-area {
+    /* Рабочая сетка: точное позиционирование по колонкам (1..4) без пустых ячеек */
+    .fw-board {
       flex: 1 1 0;
       min-height: 0;
-      display: flex;
-      flex-direction: column;
-      gap: 12px;
       width: 100%;
+      display: grid;
+      grid-template-columns: repeat(var(--cols, 3), minmax(250px, 1fr));
+      grid-auto-rows: minmax(0, auto);
+      grid-auto-flow: dense;
+      gap: 12px;
+      padding: 2px;
       overflow: hidden;
     }
 
-    .fw-workspace-area[data-cols="1"] {
+    .fw-board[data-cols="1"] {
       max-width: 620px;
       margin: 0 auto;
     }
 
-    .fw-workspace-area[data-cols="2"] {
+    .fw-board[data-cols="2"] {
       max-width: 1260px;
       margin: 0 auto;
     }
 
-    /* Полоса блоков на всю ширину стола (когда span === colCount) */
-    .fw-full-row {
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-      flex: 0 0 auto;
-      min-height: 0;
-    }
-
-    .fw-full-row:empty {
-      display: none;
-    }
-
-    .fw-full-row .fw-widget.is-flex-panel {
-      height: 310px;
-      min-height: 260px;
-    }
-
-    /* Вертикальные колонки — строгий запрет скролла, все блоки в пределах экрана */
-    .fw-cols {
-      display: flex;
-      align-items: stretch;
-      gap: 12px;
-      flex: 1 1 0;
-      min-height: 0;
-      width: 100%;
-      overflow: hidden;
-    }
-
+    /* Внутренняя колонка (для обычных блоков шириной 1 столбец) */
     .fw-col {
-      flex: var(--col-flex, 1) 1 0;
-      min-width: 260px;
+      grid-column: var(--col-pos, auto) / span 1;
+      grid-row: span var(--col-row-span, 2);
       height: 100%;
       min-height: 0;
       display: flex;
       flex-direction: column;
       gap: 12px;
       overflow: hidden;
-      padding: 2px;
-      transition: flex-grow .22s ease;
     }
 
     /* Свободная зона сброса в каждой колонке */
@@ -292,15 +265,15 @@
     }
 
     .fw-col:not(.has-flex-widget) .fw-drop-zone {
-      flex: 1 1 32px;
-      min-height: 32px;
-      opacity: 0.35;
+      flex: 1 1 28px;
+      min-height: 28px;
+      opacity: 0.3;
       border-color: rgba(255, 255, 255, .08);
       background: transparent;
       color: transparent;
     }
 
-    body.is-dragging-widget .fw-cols:not(.is-locked) .fw-drop-zone {
+    body.is-dragging-widget .fw-board:not(.is-locked) .fw-drop-zone {
       flex: 0 0 46px !important;
       min-height: 46px !important;
       opacity: 1 !important;
@@ -316,7 +289,7 @@
       color: #eaf8f0 !important;
     }
 
-    /* Подсветка запрета перетаскивания, если в колонке больше нет места по высоте */
+    /* Подсветка запрета перетаскивания, если в колонке нет места */
     .fw-col.is-full-reject .fw-drop-zone,
     .fw-widget.is-full-reject {
       border-color: var(--w3) !important;
@@ -324,7 +297,7 @@
       color: #ffecec !important;
     }
 
-    /* Карточка виджета */
+    /* Универсальная карточка любого модуля (текущего и будущего) */
     .fw-widget {
       background: var(--card);
       backdrop-filter: blur(14px);
@@ -341,20 +314,27 @@
       position: relative;
     }
 
+    /* Расширенный блок на сетке (занимает 2, 3 или 4 столбца вправо/влево) */
+    .fw-widget.is-wide-card {
+      grid-column: var(--wide-start, 1) / span var(--wide-span, 2);
+      grid-row: 1 / span 1;
+      align-self: stretch;
+    }
+
     /* Узкие блоки без списков — строго минимальная высота по контенту */
     .fw-widget.is-compact-bar {
       flex: 0 0 auto !important;
       height: auto !important;
     }
 
-    /* Гибкие блоки со списками тянутся до низа и сжимаются до минимального читаемого порога */
+    /* Гибкие блоки со списками — сжимаются до минимального читаемого порога (--min-h) */
     .fw-widget.is-flex-panel {
-      flex: 1 1 200px;
-      min-height: 200px;
+      flex: 1 1 var(--min-h, 210px);
+      min-height: var(--min-h, 210px);
     }
 
-    .fw-widget[data-widget-id="timer"] {
-      min-height: 390px !important;
+    .fw-widget.is-wide-card.is-flex-panel {
+      height: clamp(260px, 42vh, 380px);
     }
 
     .fw-widget.is-dragging {
@@ -412,8 +392,8 @@
       background: rgba(255, 255, 255, .08);
     }
 
-    .fw-workspace-area.is-locked .fw-drag-handle,
-    .fw-workspace-area.is-locked .fw-w-actions {
+    .fw-board.is-locked .fw-drag-handle,
+    .fw-board.is-locked .fw-w-actions {
       display: none;
     }
 
@@ -468,45 +448,51 @@
       cursor: default;
     }
 
+    /* Тело виджета: пропорционально сжимает контент, не обрезая нижние элементы */
     .fw-w-body {
       flex: 1 1 auto;
       min-height: 0;
       display: flex;
       flex-direction: column;
-      padding: 8px 12px 10px;
-      overflow: hidden;
+      padding: clamp(5px, 0.8vh, 8px) clamp(8px, 1vw, 12px) clamp(6px, 0.9vh, 10px);
+      overflow-y: auto;
+      overflow-x: hidden;
     }
 
-    /* Умное пропорциональное сжатие элементов Таймера БЕЗ наезда цифр на кнопки */
+    .fw-w-body::-webkit-scrollbar {
+      width: 0px;
+    }
+
+    /* Универсальное пропорциональное сжатие элементов внутри Таймера (сохраняет и кнопки, и журнал!) */
     .fw-t-wrap {
       height: 100%;
       min-height: 0;
       display: flex;
       flex-direction: column;
       justify-content: space-between;
-      gap: clamp(3px, 0.65vh, 7px) !important;
+      gap: clamp(2px, 0.5vh, 7px) !important;
     }
 
     .fw-t-top {
-      min-height: 14px !important;
+      min-height: 13px !important;
       flex-shrink: 0;
     }
 
     .fw-t-mode {
-      font-size: clamp(10.5px, 1.3vh, 12.5px) !important;
+      font-size: clamp(10px, 1.2vh, 12.5px) !important;
     }
 
     .fw-t-hint {
-      font-size: clamp(10px, 1.2vh, 11.5px) !important;
-      min-height: 12px !important;
+      font-size: clamp(9.5px, 1.1vh, 11.5px) !important;
+      min-height: 11px !important;
       flex-shrink: 0;
     }
 
     .fw-t-disp-wrap {
       margin: 0 !important;
       flex: 0 1 auto;
-      height: clamp(48px, 9.2vh, 96px) !important;
-      min-height: 46px !important;
+      height: clamp(42px, 8.2vh, 92px) !important;
+      min-height: 42px !important;
       display: flex;
       align-items: center;
       justify-content: center;
@@ -526,55 +512,56 @@
     }
 
     .fw-t-ctrls button {
-      padding: clamp(6px, 0.9vh, 10px) 14px !important;
-      font-size: clamp(12px, 1.4vh, 14px) !important;
-      border-radius: 13px !important;
+      padding: clamp(5px, 0.8vh, 10px) 12px !important;
+      font-size: clamp(11.5px, 1.3vh, 14px) !important;
+      border-radius: 12px !important;
     }
 
     .fw-t-box {
-      padding: clamp(4px, 0.65vh, 7px) 9px !important;
+      padding: clamp(4px, 0.55vh, 7px) 8px !important;
+      border-radius: 12px !important;
       flex-shrink: 0;
     }
 
     .fw-t-bhdr {
-      font-size: clamp(10px, 1.2vh, 11.5px) !important;
-      margin-bottom: 4px !important;
+      font-size: clamp(9.5px, 1.1vh, 11.5px) !important;
+      margin-bottom: 3px !important;
     }
 
     .fw-t-chip {
-      padding: clamp(4px, 0.5vh, 6px) 4px !important;
-      font-size: clamp(10px, 1.2vh, 11.5px) !important;
+      padding: clamp(3px, 0.45vh, 6px) 4px !important;
+      font-size: clamp(9.5px, 1.1vh, 11.5px) !important;
     }
 
     .fw-t-vol {
-      padding: clamp(3px, 0.55vh, 6px) 9px !important;
-      font-size: clamp(10px, 1.2vh, 11.5px) !important;
+      padding: clamp(3px, 0.45vh, 6px) 8px !important;
+      font-size: clamp(9.5px, 1.1vh, 11.5px) !important;
       flex-shrink: 0;
     }
 
     .fw-t-sets {
-      gap: 5px !important;
+      gap: 4px !important;
       flex-shrink: 0;
     }
 
     .fw-t-srow {
-      font-size: clamp(10.5px, 1.2vh, 12px) !important;
+      font-size: clamp(10px, 1.1vh, 12px) !important;
     }
 
     .fw-t-srow button {
-      padding: clamp(4px, 0.5vh, 6px) 4px !important;
-      font-size: clamp(9.5px, 1.1vh, 10.5px) !important;
+      padding: clamp(3px, 0.45vh, 6px) 3px !important;
+      font-size: clamp(9px, 1.05vh, 10.5px) !important;
     }
 
     .fw-t-log {
-      flex: 1 1 56px !important;
-      min-height: 54px !important;
+      flex: 1 1 54px !important;
+      min-height: 52px !important;
       max-height: none !important;
-      padding: 6px 9px !important;
-      font-size: 11px !important;
+      padding: 5px 8px !important;
+      font-size: 10.5px !important;
     }
 
-    /* Убираем двойные рамки у внутренних контейнеров модулей */
+    /* Универсальное сжатие списков и шапок для Радио, Плеера и будущих модулей */
     .pc-pane {
       min-height: 0 !important;
       max-height: none !important;
@@ -583,15 +570,31 @@
       border: none !important;
       box-shadow: none !important;
       background: transparent !important;
+      gap: clamp(4px, 0.6vh, 8px) !important;
+    }
+
+    .pc-top-slot {
+      min-height: 0 !important;
+      gap: 4px !important;
+    }
+
+    .r-gchip {
+      padding: clamp(2px, 0.4vh, 4px) 6px !important;
+      font-size: clamp(9.5px, 1.05vh, 10.5px) !important;
+    }
+
+    .pc-item {
+      height: clamp(34px, 4.2vh, 42px) !important;
+      min-height: 34px !important;
     }
 
     .pc-fav-top {
-      height: 104px !important;
-      min-height: 88px !important;
+      height: clamp(86px, 11vh, 108px) !important;
+      min-height: 82px !important;
     }
 
     .pc-fcol {
-      max-height: 104px !important;
+      max-height: 100% !important;
       height: 100% !important;
     }
 
@@ -612,7 +615,7 @@
       -webkit-appearance: none;
       appearance: none;
       flex: 1;
-      height: 16px;
+      height: 15px;
       background: transparent;
       outline: none;
       cursor: pointer;
@@ -629,11 +632,11 @@
     input[type="range"]::-webkit-slider-thumb {
       -webkit-appearance: none;
       appearance: none;
-      width: 12px;
-      height: 12px;
+      width: 11px;
+      height: 11px;
       border-radius: 50%;
       background: var(--work);
-      margin-top: -5px;
+      margin-top: -4.5px;
     }
 
     input[type="range"].rest-slider::-webkit-slider-thumb {
@@ -738,12 +741,12 @@
       .fw-shell {
         height: auto;
       }
-      .fw-cols {
+      .fw-board {
+        display: flex;
         flex-direction: column;
       }
       .fw-col {
         height: auto;
-        overflow: visible;
       }
       .fw-brand-sub {
         display: none;
@@ -781,7 +784,7 @@
       </div>
     </header>
 
-    <main id="fw-grid" class="fw-workspace-area"></main>
+    <main id="fw-grid" class="fw-board"></main>
   </div>
 
   <div id="fw-settings-modal" class="fw-modal-bg">
