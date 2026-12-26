@@ -1,1 +1,541 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <link id="initFav" rel="icon" type="image/svg+xml">
+  <script>
+    document.getElementById('initFav').href = 'data:image/svg+xml,' +
+      encodeURIComponent('<svg xmlns="http://w3.org" viewBox="0 0 64 64">' +
+      '<defs><linearGradient id="g" x1="0%" y1="100%" x2="100%" y2="0%">' +
+      '<stop offset="0%" stop-color="#6d5dfc"/>' +
+      '<stop offset="55%" stop-color="#a29bfe"/>' +
+      '<stop offset="100%" stop-color="#ffffff"/></linearGradient></defs>' +
+      '<rect width="64" height="64" rx="16" fill="#181a1f"/>' +
+      '<g fill="none" stroke="url(#g)">' +
+      '<circle cx="32" cy="32" r="23" stroke-width="2.6" opacity=".85"/>' +
+      '<circle cx="32" cy="32" r="17" stroke-width="3"/>' +
+      '<circle cx="32" cy="32" r="11.5" stroke-width="2.4" opacity=".8"/>' +
+      '</g></svg>');
+  </script>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no,viewport-fit=cover" />
+  <meta name="theme-color" content="#0d1015" />
+  <title>Flow Workplace — Пространство плавного потока</title>
+  <style>
+    :root {
+      --bg: #0d1015;
+      --card: rgba(25, 29, 38, .58);
+      --card-solid: #151a24;
+      --text: #e6e8ec;
+      --muted: #9aa1b0;
+      --work: #5b9bd5;
+      --rest: #68b88e;
+      --w1: #e5c05b;
+      --w2: #e09f5a;
+      --w3: #e05a5a;
+      --brd: rgba(255, 255, 255, .1);
+    }
 
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      width: 100%;
+      min-height: 100vh;
+      background: var(--bg);
+      color: var(--text);
+      overflow-x: hidden;
+    }
+
+    body {
+      padding: 12px 14px 28px;
+      position: relative;
+    }
+
+    /* Оригинальный живой фон Flow (свечение + двойные волны) */
+    #ambient-bg {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      overflow: hidden;
+      contain: strict;
+      pointer-events: none;
+      background: linear-gradient(135deg, #090d16 0%, #111d2e 50%, #0a192f 100%);
+    }
+
+    .bg-glow {
+      position: absolute;
+      top: 18%;
+      left: 50%;
+      width: 340px;
+      height: 340px;
+      margin-left: -170px;
+      border-radius: 50%;
+      animation: bgBreathe 6s infinite ease-in-out;
+      background: radial-gradient(circle, rgba(91, 155, 213, .24) 0%, rgba(91, 155, 213, 0) 70%);
+    }
+
+    .flow-waves {
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      width: 200%;
+      height: 62%;
+      will-change: transform;
+      animation: waveMove 12s infinite linear;
+    }
+
+    .flow-waves.wave-back {
+      height: 70%;
+      opacity: .65;
+      animation: waveMove 18s infinite linear reverse;
+    }
+
+    .flow-waves svg {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    body.paused-anim .bg-glow,
+    body.paused-anim .flow-waves,
+    body.bg-sleep * {
+      animation-play-state: paused !important;
+    }
+
+    @keyframes bgBreathe {
+      0%, 100% { transform: scale3d(.85, .85, 1); opacity: .55; }
+      50% { transform: scale3d(1.25, 1.25, 1); opacity: 1; }
+    }
+
+    @keyframes waveMove {
+      0% { transform: translate3d(0, 0, 0); }
+      100% { transform: translate3d(-50%, 0, 0); }
+    }
+
+    /* Верхняя панель управления рабочим пространством */
+    .fw-shell {
+      position: relative;
+      z-index: 1;
+      max-width: 1840px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .fw-topbar {
+      background: var(--card);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid var(--brd);
+      border-radius: 18px;
+      padding: 8px 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, .35);
+    }
+
+    .fw-brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 13.5px;
+      font-weight: 600;
+      letter-spacing: .4px;
+      color: var(--text);
+    }
+
+    .fw-brand-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: var(--work);
+      box-shadow: 0 0 12px var(--work);
+    }
+
+    .fw-brand-sub {
+      font-size: 11px;
+      color: var(--muted);
+      font-weight: 400;
+    }
+
+    .fw-top-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .fw-top-btn {
+      height: 30px;
+      padding: 0 11px;
+      border-radius: 10px;
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--text);
+      background: rgba(255, 255, 255, .05);
+      border: 1px solid var(--brd);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: background .2s, border-color .2s, transform .12s;
+    }
+
+    .fw-top-btn:hover {
+      background: rgba(255, 255, 255, .1);
+      border-color: rgba(255, 255, 255, .22);
+    }
+
+    .fw-top-btn:active {
+      transform: scale(.97);
+    }
+
+    .fw-top-btn.is-locked {
+      border-color: rgba(104, 184, 142, .55);
+      background: rgba(104, 184, 142, .16);
+      color: #eaf8f0;
+    }
+
+    /* Модульная сетка виджетов */
+    .fw-grid {
+      display: grid;
+      grid-template-columns: repeat(12, minmax(0, 1fr));
+      gap: 12px;
+      align-items: stretch;
+    }
+
+    .fw-widget {
+      grid-column: span var(--span, 4);
+      background: var(--card);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid var(--brd);
+      border-radius: 22px;
+      box-shadow: 0 16px 40px rgba(0, 0, 0, .42);
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      overflow: hidden;
+      transition: border-color .35s, box-shadow .35s, transform .2s, opacity .2s;
+      position: relative;
+    }
+
+    .fw-widget.is-dragging {
+      opacity: .55;
+      transform: scale(.985);
+    }
+
+    .fw-widget.is-drag-over {
+      border-color: var(--work);
+      box-shadow: 0 0 0 2px rgba(91, 155, 213, .38), 0 16px 40px rgba(0, 0, 0, .45);
+    }
+
+    /* Состояния переработки таймера на карточке */
+    .fw-widget.overtime-1 {
+      border-color: var(--w1);
+      box-shadow: 0 16px 40px rgba(0, 0, 0, .45), 0 0 18px rgba(229, 192, 91, .18);
+    }
+    .fw-widget.overtime-2 {
+      border-color: var(--w2);
+      box-shadow: 0 16px 40px rgba(0, 0, 0, .45), 0 0 20px rgba(224, 159, 90, .24);
+    }
+    .fw-widget.overtime-3 {
+      border-color: var(--w3);
+      box-shadow: 0 16px 40px rgba(0, 0, 0, .45), 0 0 24px rgba(224, 90, 90, .3);
+    }
+
+    .fw-w-hdr {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 13px 6px;
+      border-bottom: 1px solid rgba(255, 255, 255, .06);
+      flex-shrink: 0;
+      user-select: none;
+    }
+
+    .fw-w-title-wrap {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+    }
+
+    .fw-drag-handle {
+      cursor: grab;
+      color: var(--muted);
+      font-size: 13px;
+      line-height: 1;
+      padding: 2px 3px;
+      border-radius: 5px;
+    }
+
+    .fw-drag-handle:hover {
+      color: var(--text);
+      background: rgba(255, 255, 255, .08);
+    }
+
+    .fw-grid.is-locked .fw-drag-handle,
+    .fw-grid.is-locked .fw-w-actions {
+      display: none;
+    }
+
+    .fw-w-title {
+      font-size: 11.5px;
+      font-weight: 600;
+      letter-spacing: .5px;
+      text-transform: uppercase;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .fw-w-actions {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .fw-w-icon-btn {
+      background: transparent;
+      border: 1px solid transparent;
+      color: var(--muted);
+      font-size: 11px;
+      padding: 2px 6px;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+
+    .fw-w-icon-btn:hover {
+      color: var(--text);
+      background: rgba(255, 255, 255, .08);
+    }
+
+    .fw-w-body {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      padding: 10px 13px 12px;
+    }
+
+    /* Общие элементы управления в стиле оригинального Flow */
+    button {
+      border: none;
+      border-radius: 14px;
+      cursor: pointer;
+      touch-action: manipulation;
+      transition: transform .12s, background .25s, border-color .25s, box-shadow .25s;
+    }
+
+    button:active {
+      transform: scale(.97);
+    }
+
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      flex: 1;
+      height: 18px;
+      background: transparent;
+      outline: none;
+      cursor: pointer;
+      touch-action: pan-x;
+    }
+
+    input[type="range"]::-webkit-slider-runnable-track {
+      width: 100%;
+      height: 2px;
+      border-radius: 1px;
+      background: var(--track-bg, rgba(255, 255, 255, .35));
+    }
+
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      background: var(--work);
+      margin-top: -5px;
+    }
+
+    input[type="range"].rest-slider::-webkit-slider-thumb {
+      background: var(--rest);
+    }
+
+    /* Тонкие скроллбары Flow */
+    ::-webkit-scrollbar {
+      width: 4px;
+      height: 4px;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(255, 255, 255, .18);
+      border-radius: 4px;
+    }
+
+    /* Модальное окно настроек модулей и JSON */
+    .fw-modal-bg {
+      position: fixed;
+      inset: 0;
+      z-index: 9000;
+      background: rgba(6, 9, 15, .74);
+      backdrop-filter: blur(8px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+
+    .fw-modal-bg.open {
+      display: flex;
+    }
+
+    .fw-modal {
+      width: 100%;
+      max-width: 440px;
+      background: var(--card-solid);
+      border: 1px solid rgba(255, 255, 255, .16);
+      border-radius: 22px;
+      padding: 18px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, .65);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .fw-modal-hdr {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 14px;
+      font-weight: 600;
+    }
+
+    .fw-modal-list {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+
+    .fw-modal-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 11px;
+      border-radius: 12px;
+      background: rgba(255, 255, 255, .04);
+      border: 1px solid var(--brd);
+      font-size: 12.5px;
+      cursor: pointer;
+    }
+
+    .fw-modal-item:hover {
+      background: rgba(255, 255, 255, .07);
+    }
+
+    .fw-modal-left {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+    }
+
+    .fw-modal-span {
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    .fw-modal-foot {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding-top: 10px;
+      border-top: 1px solid var(--brd);
+    }
+
+    @media (max-width: 1100px) {
+      .fw-widget {
+        grid-column: span 6 !important;
+      }
+      .fw-widget[data-span="12"],
+      .fw-widget[data-span="8"] {
+        grid-column: span 12 !important;
+      }
+    }
+
+    @media (max-width: 720px) {
+      .fw-widget {
+        grid-column: span 12 !important;
+      }
+      .fw-brand-sub {
+        display: none;
+      }
+    }
+  </style>
+</head>
+<body>
+  <!-- Живой фон с волнами и пульсацией из оригинального Flow -->
+  <div id="ambient-bg">
+    <div class="bg-glow"></div>
+    <div class="flow-waves wave-back">
+      <svg viewBox="0 0 2880 320" preserveAspectRatio="none">
+        <path fill="#38bdf8" fill-opacity=".14" d="M0,160 C360,90 360,230 720,160 C1080,90 1080,230 1440,160 C1800,90 1800,230 2160,160 C2520,90 2520,230 2880,160 L2880,320 L0,320 Z" />
+      </svg>
+    </div>
+    <div class="flow-waves">
+      <svg viewBox="0 0 2880 320" preserveAspectRatio="none">
+        <path fill="#00d2ff" fill-opacity=".2" d="M0,175 C360,245 360,105 720,175 C1080,245 1080,105 1440,175 C1800,245 1800,105 2160,175 C2520,245 2520,105 2880,175 L2880,320 L0,320 Z" />
+      </svg>
+    </div>
+  </div>
+
+  <div class="fw-shell">
+    <header class="fw-topbar">
+      <div class="fw-brand">
+        <span class="fw-brand-dot"></span>
+        <span>Flow Workplace</span>
+        <span class="fw-brand-sub">Рабочее пространство плавного потока</span>
+      </div>
+      <div class="fw-top-actions">
+        <button type="button" id="fw-lock-btn" class="fw-top-btn">🔓 Сетка открыта</button>
+        <button type="button" id="fw-settings-btn" class="fw-top-btn">⚙️ Модули и JSON</button>
+      </div>
+    </header>
+
+    <main id="fw-grid" class="fw-grid"></main>
+  </div>
+
+  <!-- Модальное окно управления виджетами и бэкапом -->
+  <div id="fw-settings-modal" class="fw-modal-bg">
+    <div class="fw-modal">
+      <div class="fw-modal-hdr">
+        <span>Настройка рабочего пространства</span>
+        <button type="button" id="fw-modal-close" class="fw-w-icon-btn">✕</button>
+      </div>
+      <div id="fw-modal-list" class="fw-modal-list"></div>
+      <div class="fw-modal-foot">
+        <button type="button" id="fw-export-json" class="fw-top-btn">⬇ Экспорт JSON</button>
+        <button type="button" id="fw-import-json" class="fw-top-btn">⬆ Импорт JSON</button>
+        <input type="file" id="fw-import-file" accept=".json,application/json" style="display:none" />
+        <button type="button" id="fw-reset-layout" class="fw-top-btn">↺ Сброс сетки</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Ядро и модули Flow Workplace -->
+  <script src="workspace.js"></script>
+  <script src="timer.js"></script>
+  <script src="radio.js"></script>
+  <script src="player.js"></script>
+</body>
+</html>
