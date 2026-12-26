@@ -1,563 +1,352 @@
-<!DOCTYPE html>
-<html lang="ru">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Flow Workplace</title>
-  <style>
-    :root {
-      --bg-base: #070b14;
-      --bg-card: rgba(15, 23, 42, 0.62);
-      --bg-card-hover: rgba(20, 30, 54, 0.75);
-      --bg-surface: rgba(30, 41, 59, 0.55);
-      --border-glass: rgba(148, 163, 184, 0.16);
-      --border-accent: rgba(56, 189, 248, 0.45);
-      --text-main: #f8fafc;
-      --text-muted: #94a3b8;
-      --accent: #38bdf8;
-      --accent-glow: rgba(56, 189, 248, 0.25);
-      --danger: #f43f5e;
-      --radius-lg: 20px;
-      --radius-md: 12px;
-      --radius-sm: 8px;
-    }
-
-    * {
-      box-sizing: border-box;
-      margin: 0;
-      padding: 0;
-    }
-
-    body {
-      min-height: 100vh;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
-      color: var(--text-main);
-      background-color: var(--bg-base);
-      background-image:
-        radial-gradient(circle at 15% 20%, rgba(56, 189, 248, 0.14), transparent 40%),
-        radial-gradient(circle at 85% 75%, rgba(99, 102, 241, 0.14), transparent 45%);
-      line-height: 1.45;
-      padding: 20px;
-    }
-
-    /* Верхняя панель управления */
-    .fw-topbar {
-      max-width: 1380px;
-      margin: 0 auto 22px;
-      padding: 12px 18px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      background: var(--bg-card);
-      backdrop-filter: blur(18px);
-      -webkit-backdrop-filter: blur(18px);
-      border: 1px solid var(--border-glass);
-      border-radius: var(--radius-lg);
-    }
-
-    .fw-brand {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      font-weight: 700;
-      font-size: 1.05rem;
-      letter-spacing: 0.02em;
-    }
-
-    .fw-brand-dot {
-      width: 10px;
-      height: 10px;
-      border-radius: 50%;
-      background: var(--accent);
-      box-shadow: 0 0 12px var(--accent);
-    }
-
-    .fw-topbar-actions {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      flex-wrap: wrap;
-    }
-
-    /* Основная сетка виджетов */
-    .fw-grid {
-      max-width: 1380px;
-      margin: 0 auto;
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
-      gap: 20px;
-      align-items: start;
-    }
-
-    .fw-card {
-      background: var(--bg-card);
-      backdrop-filter: blur(20px);
-      -webkit-backdrop-filter: blur(20px);
-      border: 1px solid var(--border-glass);
-      border-radius: var(--radius-lg);
-      padding: 18px;
-      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
-      transition: border-color 0.2s, transform 0.2s, box-shadow 0.2s;
-    }
-
-    .fw-card:hover {
-      border-color: rgba(148, 163, 184, 0.28);
-    }
-
-    .fw-card.is-dragging {
-      opacity: 0.5;
-      transform: scale(0.98);
-    }
-
-    .fw-card.is-drag-over {
-      border-color: var(--accent);
-      box-shadow: 0 0 0 2px var(--accent-glow);
-    }
-
-    .fw-card-header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      margin-bottom: 14px;
-      padding-bottom: 10px;
-      border-bottom: 1px solid var(--border-glass);
-    }
-
-    .fw-card-title-wrap {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-    }
-
-    .fw-drag-handle {
-      cursor: grab;
-      color: var(--text-muted);
-      user-select: none;
-      font-size: 1rem;
-    }
-
-    .fw-grid.is-locked .fw-drag-handle,
-    .fw-grid.is-locked .fw-card-hide {
-      display: none;
-    }
-
-    .fw-card-title {
-      font-size: 0.95rem;
-      font-weight: 600;
-      color: var(--text-muted);
-      text-transform: uppercase;
-      letter-spacing: 0.05em;
-    }
-
-    /* Общие кнопки и элементы форм */
-    .fw-btn {
-      border: 1px solid transparent;
-      border-radius: var(--radius-sm);
-      padding: 8px 14px;
-      font-size: 0.88rem;
-      font-weight: 500;
-      cursor: pointer;
-      color: var(--text-main);
-      background: var(--bg-surface);
-      transition: all 0.15s ease;
-    }
-
-    .fw-btn:hover {
-      background: rgba(51, 65, 85, 0.8);
-    }
-
-    .fw-btn-primary {
-      background: var(--accent);
-      color: #04101d;
-      font-weight: 600;
-    }
-
-    .fw-btn-primary:hover {
-      background: #7dd3fc;
-    }
-
-    .fw-btn-secondary {
-      border-color: var(--border-glass);
-    }
-
-    .fw-btn-ghost {
-      background: transparent;
-      color: var(--text-muted);
-    }
-
-    .fw-btn-ghost:hover,
-    .fw-btn-ghost.is-active {
-      color: var(--text-main);
-      background: rgba(51, 65, 85, 0.55);
-    }
-
-    .fw-btn-sm {
-      padding: 5px 10px;
-      font-size: 0.8rem;
-    }
-
-    .fw-btn-lg {
-      padding: 10px 24px;
-      font-size: 1rem;
-    }
-
-    .fw-btn-icon {
-      background: transparent;
-      border: none;
-      color: var(--text-muted);
-      cursor: pointer;
-      padding: 4px 6px;
-      border-radius: 6px;
-    }
-
-    .fw-btn-icon:hover {
-      color: var(--danger);
-      background: rgba(244, 63, 94, 0.15);
-    }
-
-    .fw-input,
-    .fw-sk-select {
-      background: rgba(15, 23, 42, 0.75);
-      border: 1px solid var(--border-glass);
-      color: var(--text-main);
-      border-radius: var(--radius-sm);
-      padding: 7px 10px;
-      font-size: 0.85rem;
-      outline: none;
-    }
-
-    .fw-input:focus,
-    .fw-sk-select:focus {
-      border-color: var(--accent);
-    }
-
-    .fw-slider {
-      accent-color: var(--accent);
-      cursor: pointer;
-    }
-
-    /* Виджет Таймера */
-    .fw-timer-widget {
-      display: flex;
-      flex-direction: column;
-      gap: 16px;
-    }
-
-    .fw-timer-top,
-    .fw-mode-switch,
-    .fw-presets,
-    .fw-timer-adjust,
-    .fw-timer-controls {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      gap: 8px;
-      flex-wrap: wrap;
-    }
-
-    .fw-timer-top {
-      justify-content: space-between;
-    }
-
-    .fw-pill-btn,
-    .fw-chip-btn {
-      background: var(--bg-surface);
-      border: 1px solid var(--border-glass);
-      color: var(--text-muted);
-      border-radius: 999px;
-      padding: 5px 12px;
-      font-size: 0.8rem;
-      cursor: pointer;
-    }
-
-    .fw-pill-btn.active,
-    .fw-chip-btn:hover {
-      color: var(--text-main);
-      border-color: var(--accent);
-      background: rgba(56, 189, 248, 0.15);
-    }
-
-    .fw-timer-display-wrap {
-      text-align: center;
-      padding: 10px 0;
-    }
-
-    .fw-timer-digits {
-      font-size: 4rem;
-      font-weight: 700;
-      font-variant-numeric: tabular-nums;
-      letter-spacing: 0.03em;
-      margin-bottom: 10px;
-      text-shadow: 0 0 24px rgba(56, 189, 248, 0.25);
-    }
-
-    .fw-stopkran-bar {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-      padding: 10px 12px;
-      border-radius: var(--radius-md);
-      background: var(--bg-surface);
-      border: 1px solid var(--border-glass);
-      font-size: 0.82rem;
-      flex-wrap: wrap;
-    }
-
-    .fw-sk-label {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      cursor: pointer;
-      font-weight: 500;
-    }
-
-    .fw-sk-status {
-      color: var(--text-muted);
-    }
-
-    /* Виджет Радио и Плеера */
-    .fw-radio-widget,
-    .fw-player-widget {
-      display: flex;
-      flex-direction: column;
-      gap: 12px;
-    }
-
-    .fw-radio-header,
-    .fw-player-header,
-    .fw-radio-toolbar,
-    .fw-player-controls-bar,
-    .fw-player-progress-wrap {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-    }
-
-    .fw-radio-title,
-    .fw-player-title {
-      font-weight: 600;
-      font-size: 0.98rem;
-    }
-
-    .fw-radio-status,
-    .fw-player-status,
-    .fw-player-time {
-      font-size: 0.8rem;
-      color: var(--text-muted);
-    }
-
-    .fw-radio-search {
-      flex: 1;
-      min-width: 120px;
-    }
-
-    .fw-radio-vol-wrap,
-    .fw-player-vol-wrap {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-    }
-
-    .fw-radio-vol-wrap .fw-slider,
-    .fw-player-vol-wrap .fw-slider {
-      width: 75px;
-    }
-
-    .fw-player-seek {
-      flex: 1;
-    }
-
-    .fw-radio-add-form {
-      flex-direction: column;
-      gap: 8px;
-      padding: 10px;
-      border-radius: var(--radius-md);
-      background: var(--bg-surface);
-    }
-
-    .fw-radio-list,
-    .fw-player-list {
-      max-height: 220px;
-      overflow-y: auto;
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-      padding-right: 4px;
-    }
-
-    .fw-radio-item,
-    .fw-player-item {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 8px 10px;
-      border-radius: var(--radius-sm);
-      background: rgba(15, 23, 42, 0.45);
-      border: 1px solid transparent;
-      cursor: pointer;
-      transition: background 0.15s;
-    }
-
-    .fw-radio-item:hover,
-    .fw-player-item:hover {
-      background: var(--bg-card-hover);
-    }
-
-    .fw-radio-item.is-active,
-    .fw-player-item.is-active {
-      border-color: var(--border-accent);
-      background: rgba(56, 189, 248, 0.12);
-    }
-
-    .fw-radio-item-main,
-    .fw-player-item-left,
-    .fw-player-item-right {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      min-width: 0;
-    }
-
-    .fw-radio-name,
-    .fw-player-name {
-      font-size: 0.88rem;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-
-    .fw-radio-genre,
-    .fw-player-dur,
-    .fw-player-idx {
-      font-size: 0.76rem;
-      color: var(--text-muted);
-    }
-
-    .fw-player-drop-hint,
-    .fw-radio-empty {
-      text-align: center;
-      padding: 24px 12px;
-      border: 1px dashed var(--border-glass);
-      border-radius: var(--radius-md);
-      color: var(--text-muted);
-      font-size: 0.85rem;
-    }
-
-    .fw-player-widget.is-dragover .fw-player-drop-hint {
-      border-color: var(--accent);
-      color: var(--accent);
-    }
-
-    /* Модальное окно настроек */
-    .fw-modal-backdrop {
-      position: fixed;
-      inset: 0;
-      background: rgba(2, 6, 23, 0.72);
-      backdrop-filter: blur(8px);
-      display: none;
-      align-items: center;
-      justify-content: center;
-      z-index: 9000;
-      padding: 16px;
-    }
-
-    .fw-modal-backdrop.is-open {
-      display: flex;
-    }
-
-    .fw-modal {
-      width: 100%;
-      max-width: 420px;
-      background: #0f172a;
-      border: 1px solid var(--border-glass);
-      border-radius: var(--radius-lg);
-      padding: 20px;
-      display: flex;
-      flex-direction: column;
-      gap: 16px;
-    }
-
-    .fw-modal-header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-    }
-
-    .fw-settings-list {
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-    }
-
-    .fw-settings-row {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      padding: 8px 10px;
-      border-radius: var(--radius-sm);
-      background: var(--bg-surface);
-      cursor: pointer;
-    }
-
-    .fw-modal-footer {
-      display: flex;
-      gap: 8px;
-      flex-wrap: wrap;
-      padding-top: 10px;
-      border-top: 1px solid var(--border-glass);
-    }
-
-    @media (max-width: 480px) {
-      body {
-        padding: 12px;
+/**
+ * Ядро модульного рабочего пространства (workspace.js)
+ * Управляет шиной событий, сеткой виджетов, Drag-and-Drop, Lock Layout и JSON-бэкапом
+ */
+
+(function () {
+  'use strict';
+
+  const CONFIG_STORAGE_KEY = 'flow_workspace_config_v1';
+
+  const defaultConfig = {
+    locked: false,
+    order: ['timer', 'radio', 'player'],
+    visible: {
+      timer: true,
+      radio: true,
+      player: true
+    }
+  };
+
+  let workspaceConfig = loadConfig();
+  const widgets = new Map();
+  const listeners = new Map();
+  let draggedWidgetId = null;
+
+  // --- 1. Шина событий между модулями ---
+  function on(eventName, handler) {
+    if (!listeners.has(eventName)) {
+      listeners.set(eventName, new Set());
+    }
+    listeners.get(eventName).add(handler);
+    return () => off(eventName, handler);
+  }
+
+  function off(eventName, handler) {
+    if (listeners.has(eventName)) {
+      listeners.get(eventName).delete(handler);
+    }
+  }
+
+  function emit(eventName, payload) {
+    if (!listeners.has(eventName)) return;
+    listeners.get(eventName).forEach((fn) => {
+      try {
+        fn(payload);
+      } catch (err) {
+        console.error(`[FlowWorkspace] Ошибка в обработчике ${eventName}:`, err);
       }
-      .fw-grid {
-        grid-template-columns: 1fr;
-      }
-      .fw-timer-digits {
-        font-size: 3rem;
+    });
+  }
+
+  // --- 2. Конфигурация workspaceConfig ---
+  function loadConfig() {
+    try {
+      const raw = localStorage.getItem(CONFIG_STORAGE_KEY);
+      if (!raw) return structuredClone(defaultConfig);
+      const parsed = JSON.parse(raw);
+      return {
+        locked: Boolean(parsed.locked),
+        order: Array.isArray(parsed.order) ? parsed.order : [...defaultConfig.order],
+        visible: { ...defaultConfig.visible, ...(parsed.visible || {}) }
+      };
+    } catch (e) {
+      return structuredClone(defaultConfig);
+    }
+  }
+
+  function saveConfig() {
+    try {
+      localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(workspaceConfig));
+    } catch (e) {}
+  }
+
+  // --- 3. Регистрация и отрисовка виджетов ---
+  function registerWidget(def) {
+    if (!def || !def.id || typeof def.mount !== 'function') return;
+
+    widgets.set(def.id, {
+      id: def.id,
+      title: def.title || def.id,
+      defaultVisible: def.defaultVisible !== false,
+      mount: def.mount
+    });
+
+    if (!workspaceConfig.order.includes(def.id)) {
+      workspaceConfig.order.push(def.id);
+    }
+    if (typeof workspaceConfig.visible[def.id] !== 'boolean') {
+      workspaceConfig.visible[def.id] = def.defaultVisible !== false;
+    }
+
+    saveConfig();
+    renderGrid();
+  }
+
+  function renderGrid() {
+    const gridEl = document.getElementById('fw-grid');
+    if (!gridEl) return;
+
+    gridEl.classList.toggle('is-locked', workspaceConfig.locked);
+    gridEl.innerHTML = '';
+
+    const orderedIds = [
+      ...workspaceConfig.order.filter((id) => widgets.has(id)),
+      ...[...widgets.keys()].filter((id) => !workspaceConfig.order.includes(id))
+    ];
+
+    orderedIds.forEach((id) => {
+      if (!workspaceConfig.visible[id]) return;
+      const widget = widgets.get(id);
+
+      const card = document.createElement('section');
+      card.className = 'fw-card';
+      card.dataset.widgetId = id;
+      card.draggable = !workspaceConfig.locked;
+
+      card.innerHTML = `
+        <div class="fw-card-header">
+          <div class="fw-card-title-wrap">
+            <span class="fw-drag-handle" title="Перетащить блок">⋮⋮</span>
+            <h2 class="fw-card-title">${escapeHtml(widget.title)}</h2>
+          </div>
+          <button type="button" class="fw-btn-icon fw-card-hide" data-hide-id="${id}" title="Скрыть виджет">✕</button>
+        </div>
+        <div class="fw-card-body"></div>
+      `;
+
+      // Скрытие карточки
+      card.querySelector('[data-hide-id]').addEventListener('click', () => {
+        workspaceConfig.visible[id] = false;
+        saveConfig();
+        renderGrid();
+      });
+
+      // Drag-and-Drop карточек
+      card.addEventListener('dragstart', (e) => {
+        if (workspaceConfig.locked) {
+          e.preventDefault();
+          return;
+        }
+        // Не начинаем перетаскивание карточки, если пользователь тянет слайдер или файл
+        if (e.target.closest('input, button, select, textarea')) {
+          e.preventDefault();
+          return;
+        }
+        draggedWidgetId = id;
+        card.classList.add('is-dragging');
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', id);
+      });
+
+      card.addEventListener('dragend', () => {
+        draggedWidgetId = null;
+        card.classList.remove('is-dragging');
+        gridEl.querySelectorAll('.fw-card').forEach((el) => el.classList.remove('is-drag-over'));
+      });
+
+      card.addEventListener('dragover', (e) => {
+        if (workspaceConfig.locked || !draggedWidgetId || draggedWidgetId === id) return;
+        e.preventDefault();
+        card.classList.add('is-drag-over');
+      });
+
+      card.addEventListener('dragleave', () => {
+        card.classList.remove('is-drag-over');
+      });
+
+      card.addEventListener('drop', (e) => {
+        if (workspaceConfig.locked || !draggedWidgetId || draggedWidgetId === id) return;
+        e.preventDefault();
+        card.classList.remove('is-drag-over');
+        reorderWidgets(draggedWidgetId, id);
+      });
+
+      gridEl.appendChild(card);
+
+      // Монтируем содержимое виджета
+      const bodyEl = card.querySelector('.fw-card-body');
+      widget.mount(bodyEl);
+    });
+
+    updateLockButtonUI();
+  }
+
+  function reorderWidgets(fromId, toId) {
+    const order = [...workspaceConfig.order];
+    const fromIdx = order.indexOf(fromId);
+    const toIdx = order.indexOf(toId);
+    if (fromIdx === -1 || toIdx === -1) return;
+
+    order.splice(fromIdx, 1);
+    order.splice(toIdx, 0, fromId);
+    workspaceConfig.order = order;
+    saveConfig();
+    renderGrid();
+  }
+
+  // --- 4. Верхняя панель, Lock Layout, модалка настроек и JSON-бэкап ---
+  function updateLockButtonUI() {
+    const lockBtn = document.getElementById('fw-lock-btn');
+    if (!lockBtn) return;
+    lockBtn.textContent = workspaceConfig.locked ? '🔒 Сетка закрыта' : '🔓 Сетка открыта';
+    lockBtn.classList.toggle('is-locked', workspaceConfig.locked);
+  }
+
+  function toggleLock() {
+    workspaceConfig.locked = !workspaceConfig.locked;
+    saveConfig();
+    renderGrid();
+  }
+
+  function openSettingsModal() {
+    const modal = document.getElementById('fw-settings-modal');
+    const list = document.getElementById('fw-settings-widgets');
+    if (!modal || !list) return;
+
+    list.innerHTML = '';
+    widgets.forEach((widget) => {
+      const label = document.createElement('label');
+      label.className = 'fw-settings-row';
+      const checked = Boolean(workspaceConfig.visible[widget.id]);
+      label.innerHTML = `
+        <input type="checkbox" ${checked ? 'checked' : ''} data-widget-toggle="${widget.id}" />
+        <span>${escapeHtml(widget.title)}</span>
+      `;
+      label.querySelector('input').addEventListener('change', (e) => {
+        workspaceConfig.visible[widget.id] = e.target.checked;
+        saveConfig();
+        renderGrid();
+      });
+      list.appendChild(label);
+    });
+
+    modal.classList.add('is-open');
+  }
+
+  function closeSettingsModal() {
+    const modal = document.getElementById('fw-settings-modal');
+    if (modal) modal.classList.remove('is-open');
+  }
+
+  function exportAllToJson() {
+    const backup = {
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      workspaceConfig,
+      storage: {}
+    };
+
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key && key.startsWith('flow_')) {
+        backup.storage[key] = localStorage.getItem(key);
       }
     }
-  </style>
-</head>
-<body>
-  <header class="fw-topbar">
-    <div class="fw-brand">
-      <span class="fw-brand-dot"></span>
-      <span>Flow Workplace</span>
-    </div>
-    <div class="fw-topbar-actions">
-      <button type="button" id="fw-lock-btn" class="fw-btn btn-secondary fw-btn-sm">🔓 Сетка открыта</button>
-      <button type="button" id="fw-settings-btn" class="fw-btn fw-btn-secondary fw-btn-sm">⚙️ Модули и бэкап</button>
-    </div>
-  </header>
 
-  <main id="fw-grid" class="fw-grid"></main>
+    const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `flow-workplace-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
 
-  <!-- Модальное окно настроек сетки и JSON-бэкапа -->
-  <div id="fw-settings-modal" class="fw-modal-backdrop">
-    <div class="fw-modal">
-      <div class="fw-modal-header">
-        <h3>Настройка модулей</h3>
-        <button type="button" id="fw-close-modal" class="fw-btn-icon">✕</button>
-      </div>
-      <div id="fw-settings-widgets" class="fw-settings-list"></div>
-      <div class="fw-modal-footer">
-        <button type="button" id="fw-export-btn" class="fw-btn fw-btn-secondary fw-btn-sm">Экспорт JSON</button>
-        <button type="button" id="fw-import-btn" class="fw-btn fw-btn-secondary fw-btn-sm">Импорт JSON</button>
-        <input type="file" id="fw-import-input" accept=".json,application/json" style="display: none;" />
-        <button type="button" id="fw-reset-workspace-btn" class="fw-btn fw-btn-ghost fw-btn-sm">Сброс сетки</button>
-      </div>
-    </div>
-  </div>
+  function importAllFromJson(file) {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      try {
+        const parsed = JSON.parse(e.target.result);
+        if (parsed && parsed.storage && typeof parsed.storage === 'object') {
+          Object.entries(parsed.storage).forEach(([k, v]) => {
+            if (k.startsWith('flow_') && typeof v === 'string') {
+              localStorage.setItem(k, v);
+            }
+          });
+        }
+        if (parsed && parsed.workspaceConfig) {
+          localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(parsed.workspaceConfig));
+        }
+        window.location.reload();
+      } catch (err) {
+        alert('Не удалось прочитать файл конфигурации JSON.');
+      }
+    };
+    reader.readAsText(file);
+  }
 
-  <!-- Ядро и модули Этапа 1 -->
-  <script src="./workspace.js"></script>
-  <script src="./timer.js"></script>
-  <script src="./radio.js"></script>
-  <script src="./player.js"></script>
-</body>
-</html>
+  function resetWorkspace() {
+    workspaceConfig = structuredClone(defaultConfig);
+    saveConfig();
+    renderGrid();
+    closeSettingsModal();
+  }
+
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function initToolbar() {
+    const lockBtn = document.getElementById('fw-lock-btn');
+    const settingsBtn = document.getElementById('fw-settings-btn');
+    const closeModalBtn = document.getElementById('fw-close-modal');
+    const modalBackdrop = document.getElementById('fw-settings-modal');
+    const exportBtn = document.getElementById('fw-export-btn');
+    const importBtn = document.getElementById('fw-import-btn');
+    const importInput = document.getElementById('fw-import-input');
+    const resetBtn = document.getElementById('fw-reset-workspace-btn');
+
+    if (lockBtn) lockBtn.addEventListener('click', toggleLock);
+    if (settingsBtn) settingsBtn.addEventListener('click', openSettingsModal);
+    if (closeModalBtn) closeModalBtn.addEventListener('click', closeSettingsModal);
+    if (modalBackdrop) {
+      modalBackdrop.addEventListener('click', (e) => {
+        if (e.target === modalBackdrop) closeSettingsModal();
+      });
+    }
+    if (exportBtn) exportBtn.addEventListener('click', exportAllToJson);
+    if (importBtn && importInput) {
+      importBtn.addEventListener('click', () => importInput.click());
+      importInput.addEventListener('change', (e) => {
+        importAllFromJson(e.target.files[0]);
+        importInput.value = '';
+      });
+    }
+    if (resetBtn) resetBtn.addEventListener('click', resetWorkspace);
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', () => {
+      initToolbar();
+      renderGrid();
+    });
+  } else {
+    initToolbar();
+    renderGrid();
+  }
+
+  window.FlowWorkspace = {
+    registerWidget,
+    on,
+    off,
+    emit,
+    getConfig: () => structuredClone(workspaceConfig),
+    renderGrid
+  };
+})();
