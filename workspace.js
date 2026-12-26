@@ -1,17 +1,16 @@
 /**
  * Ядро рабочего пространства Flow Workplace (workspace.js)
- * Штатные места для каждого блока при первом старте, кнопка "Штатные места",
- * регулировка ширины на 1..4 колонки и адаптивное сжатие до порога читаемости.
+ * Направленное расширение блоков вправо (с авто-добавлением 4-й колонки)
+ * и влево при достижении края, штатные места и JSON-бэкап.
  */
 
 (function () {
   'use strict';
 
-  const CONFIG_KEY = 'flow_workplace_config_v6';
+  const CONFIG_KEY = 'flow_workplace_config_v7';
 
   const COMPACT_BAR_WIDGETS = new Set(['media-header', 'favorites']);
 
-  // Штатные места по умолчанию (идеальный стартовый дизайн)
   const HOME_SLOTS = {
     'timer': { col: 0, order: 0 },
     'media-header': { col: 1, order: 0 },
@@ -37,6 +36,7 @@
         'radio': 1,
         'player': 1
       },
+      spanStarts: {}, // { [widgetId]: 1..4 } — явная стартовая колонка для широких блоков
       visible: {
         'timer': true,
         'media-header': true,
@@ -75,7 +75,7 @@
     });
   }
 
-  // --- 2. Загрузка и управление конфигурацией ---
+  // --- 2. Конфигурация колонок, направленного расширения и видимости ---
   function loadConfig() {
     try {
       const raw = localStorage.getItem(CONFIG_KEY);
@@ -89,6 +89,7 @@
           ? parsed.columns.map((c) => (Array.isArray(c) ? [...c] : []))
           : base.columns,
         spans: { ...base.spans, ...(parsed.spans || {}) },
+        spanStarts: parsed.spanStarts && typeof parsed.spanStarts === 'object' ? { ...parsed.spanStarts } : {},
         visible: { ...base.visible, ...(parsed.visible || {}) }
       };
     } catch (e) {
@@ -100,15 +101,6 @@
     try {
       localStorage.setItem(CONFIG_KEY, JSON.stringify(config));
     } catch (e) {}
-  }
-
-  function getEffectiveColumnCount(visibleCount) {
-    if ([2, 3, 4].includes(config.colMode)) {
-      return config.colMode;
-    }
-    if (visibleCount <= 1) return 1;
-    if (visibleCount <= 2) return 2;
-    return 3;
   }
 
   function findWidgetLocation(id) {
@@ -123,6 +115,29 @@
     while (config.columns.length < minCols) {
       config.columns.push([]);
     }
+  }
+
+  function getEffectiveColumnCount(visibleIds) {
+    if ([2, 3, 4].includes(config.colMode)) {
+      return config.colMode;
+    }
+    let cols = visibleIds.length <= 1 ? 1 : visibleIds.length <= 2 ? 2 : 3;
+
+    // Если какой-то блок размещён в 4-й колонке или расширен вправо до 4-й — автоматически добавляем 4-й столбец
+    if ((config.columns[3] || []).some((id) => config.visible[id] && widgets.has(id))) {
+      cols = 4;
+    }
+    visibleIds.forEach((id) => {
+      const span = Math.max(1, Number(config.spans[id]) || 1);
+      if (span > 1) {
+        const loc = findWidgetLocation(id);
+        const start = Number(config.spanStarts[id]) || (loc ? loc.colIdx + 1 : 1);
+        const neededCols = Math.min(4, start + span - 1);
+        if (neededCols > cols) cols = neededCols;
+      }
+    });
+
+    return cols;
   }
 
   function moveWidgetTo(widgetId, targetColIdx, targetItemIdx = null) {
@@ -140,17 +155,54 @@
     } else {
       col.splice(Math.max(0, targetItemIdx), 0, widgetId);
     }
+    delete config.spanStarts[widgetId];
     saveConfig();
     renderWorkspace();
   }
 
   function changeWidgetSpan(widgetId, delta) {
-    const visibleCount = [...widgets.keys()].filter((id) => config.visible[id]).length;
-    const maxCols = getEffectiveColumnCount(visibleCount);
-    const current = Math.min(maxCols, Math.max(1, Number(config.spans[widgetId]) || 1));
-    const next = Math.min(4, Math.min(maxCols, Math.max(1, current + delta)));
-    if (next === current) return;
-    config.spans[widgetId] = next;
+    const visibleIds = [...widgets.keys()].filter((id) => config.visible[id]);
+    const currentCols = getEffectiveColumnCount(visibleIds);
+    const loc = findWidgetLocation(widgetId);
+    const homeCol1Based = loc ? loc.colIdx + 1 : 1;
+
+    const currentSpan = Math.min(4, Math.max(1, Number(config.spans[widgetId]) || 1));
+    const currentStart = currentSpan > 1
+      ? (Number(config.spanStarts[widgetId]) || homeCol1Based)
+      : homeCol1Based;
+
+    if (delta > 0) {
+      const nextSpan = Math.min(4, currentSpan + 1);
+      if (nextSpan === currentSpan) return;
+
+      // Сначала пробуем расширить ВПРАВО от текущего столбца
+      const desiredEnd = currentStart + nextSpan - 1;
+      const maxAllowedCols = [2, 3, 4].includes(config.colMode) ? config.colMode : 4;
+
+      if (desiredEnd <= maxAllowedCols) {
+        // Если right-edge выходит за текущие 3 столбца, getEffectiveColumnCount сам добавит 4-й столбец
+        config.spans[widgetId] = nextSpan;
+        config.spanStarts[widgetId] = currentStart;
+      } else {
+        // Упёрлись в правый край (4-й столбец) — расширяем ВЛЕВО на 1 столбец
+        const shiftedStart = Math.max(1, maxAllowedCols - nextSpan + 1);
+        config.spans[widgetId] = Math.min(maxAllowedCols, nextSpan);
+        config.spanStarts[widgetId] = shiftedStart;
+      }
+    } else if (delta < 0) {
+      const nextSpan = Math.max(1, currentSpan - 1);
+      if (nextSpan === currentSpan) return;
+
+      config.spans[widgetId] = nextSpan;
+      if (nextSpan === 1) {
+        // При возврате к ширине 1 блок возвращается в свой исходный столбец
+        delete config.spanStarts[widgetId];
+      } else {
+        const nextCols = getEffectiveColumnCount(visibleIds);
+        config.spanStarts[widgetId] = Math.min(currentStart, Math.max(1, nextCols - nextSpan + 1));
+      }
+    }
+
     saveConfig();
     renderWorkspace();
   }
@@ -161,7 +213,6 @@
     config = buildHomeConfig();
     config.locked = currentLocked;
 
-    // Сохраняем выбор пользователя по включённым/выключенным блокам
     widgets.forEach((_, id) => {
       if (typeof currentVisible[id] === 'boolean') {
         config.visible[id] = currentVisible[id];
@@ -177,7 +228,6 @@
     saveConfig();
     renderWorkspace();
   }
-
   // --- 3. Регистрация и создание карточек виджетов ---
   function registerWidget(def) {
     if (!def || !def.id || typeof def.mount !== 'function') return;
@@ -242,6 +292,7 @@
 
     card.querySelector('[data-act="hide"]').addEventListener('click', () => {
       config.visible[id] = false;
+      delete config.spanStarts[id];
       saveConfig();
       renderWorkspace();
     });
@@ -299,6 +350,7 @@
 
     return card;
   }
+
   function createDropZone(colIdx) {
     const zone = document.createElement('div');
     zone.className = 'fw-drop-zone';
@@ -330,8 +382,18 @@
 
   function prepareCard(id, colCount) {
     const def = widgets.get(id);
+    const loc = findWidgetLocation(id);
+    const homeStart = loc ? Math.min(colCount, loc.colIdx + 1) : 1;
+
     const rawSpan = Math.max(1, Number(config.spans[id]) || 1);
     const effectiveSpan = Math.min(colCount, rawSpan);
+
+    let colStart = 'auto';
+    if (effectiveSpan > 1) {
+      const savedStart = Number(config.spanStarts[id]) || homeStart;
+      const clampedStart = Math.max(1, Math.min(colCount - effectiveSpan + 1, savedStart));
+      colStart = String(clampedStart);
+    }
 
     let card = mountedCards.get(id);
     const isNew = !card;
@@ -342,14 +404,16 @@
 
     card.draggable = !config.locked;
     card.style.setProperty('--span', String(effectiveSpan));
+    card.style.setProperty('--col-start', colStart);
 
     const badge = card.querySelector('[data-role="span-badge"]');
     if (badge) badge.textContent = `${effectiveSpan}/${colCount}`;
 
+    const maxAllowedCols = [2, 3, 4].includes(config.colMode) ? config.colMode : 4;
     const decBtn = card.querySelector('[data-act="dec-w"]');
     const incBtn = card.querySelector('[data-act="inc-w"]');
     if (decBtn) decBtn.disabled = effectiveSpan <= 1;
-    if (incBtn) incBtn.disabled = effectiveSpan >= colCount;
+    if (incBtn) incBtn.disabled = effectiveSpan >= maxAllowedCols;
 
     return { card, isNew, def, effectiveSpan };
   }
@@ -359,7 +423,7 @@
     if (!area) return;
 
     const visibleIds = [...widgets.keys()].filter((id) => config.visible[id]);
-    const colCount = getEffectiveColumnCount(visibleIds.length);
+    const colCount = getEffectiveColumnCount(visibleIds);
     ensureColumnCapacity(colCount);
 
     area.classList.toggle('is-locked', config.locked);
@@ -376,7 +440,7 @@
 
     area.innerHTML = '';
 
-    // 1. Верхняя полоса для широких блоков (span > 1)
+    // 1. Верхняя полоса для широких блоков (span > 1) с точной привязкой к столбцу (--col-start)
     const wideRow = document.createElement('div');
     wideRow.className = 'fw-wide-row';
     wideRow.style.setProperty('--cols', String(colCount));
@@ -403,7 +467,7 @@
 
     area.appendChild(wideRow);
 
-    // 2. Вертикальные колонки — не схлопываем штатные колонки, распределяем только то, что выходит за colCount
+    // 2. Вертикальные колонки
     const colsWrap = document.createElement('div');
     colsWrap.className = 'fw-cols';
     if (config.locked) colsWrap.classList.add('is-locked');
@@ -487,8 +551,8 @@
     const list = document.getElementById('fw-modal-list');
     if (!modal || !list) return;
 
-    const visibleCount = [...widgets.keys()].filter((id) => config.visible[id]).length;
-    const colCount = getEffectiveColumnCount(visibleCount);
+    const visibleIds = [...widgets.keys()].filter((id) => config.visible[id]);
+    const colCount = getEffectiveColumnCount(visibleIds);
 
     list.innerHTML = '';
     widgets.forEach((def) => {
@@ -507,6 +571,7 @@
       `;
       row.querySelector('input').addEventListener('change', (e) => {
         config.visible[def.id] = e.target.checked;
+        if (!e.target.checked) delete config.spanStarts[def.id];
         saveConfig();
         renderWorkspace();
       });
@@ -524,7 +589,7 @@
   function exportJson() {
     const payload = {
       app: 'Flow Workplace',
-      version: 6,
+      version: 7,
       exportedAt: new Date().toISOString(),
       workspaceConfig: config,
       storage: {}
