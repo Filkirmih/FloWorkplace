@@ -1,21 +1,25 @@
 /**
  * Ядро рабочего пространства Flow Workplace (workspace.js)
- * Гибкая колоночная сетка, перетаскивание в любую пустую зону колонки,
- * авто-масштабирование числа колонок и компактный режим.
+ * Гибкая колоночная сетка без прокрутки страницы, стартовая раскладка в 3 колонки,
+ * регулировка ширины колонок кнопкой ↔ и авто-растяжение блоков до низа экрана.
  */
 
 (function () {
   'use strict';
 
-  const CONFIG_KEY = 'flow_workplace_config_v2';
+  const CONFIG_KEY = 'flow_workplace_config_v3';
+
+  // Виджеты, которые занимают строго высоту своей компактной полоски (не растягиваются)
+  const FIXED_HEIGHT_WIDGETS = new Set(['media-header', 'favorites']);
 
   const DEFAULT_CONFIG = {
     locked: false,
     colMode: 'auto', // 'auto' | 2 | 3
+    colWeights: [1, 1.15, 1],
     columns: [
       ['timer'],
-      ['media-header', 'favorites', 'radio'],
-      ['player']
+      ['media-header', 'radio'],
+      ['favorites', 'player']
     ],
     visible: {
       'timer': true,
@@ -54,7 +58,7 @@
     });
   }
 
-  // --- 2. Конфигурация колонок и видимости ---
+  // --- 2. Конфигурация колонок, ширины и видимости ---
   function loadConfig() {
     try {
       const raw = localStorage.getItem(CONFIG_KEY);
@@ -63,6 +67,9 @@
       return {
         locked: Boolean(parsed.locked),
         colMode: [2, 3].includes(parsed.colMode) ? parsed.colMode : 'auto',
+        colWeights: Array.isArray(parsed.colWeights) && parsed.colWeights.length
+          ? parsed.colWeights.map((w) => Number(w) || 1)
+          : [...DEFAULT_CONFIG.colWeights],
         columns: Array.isArray(parsed.columns) && parsed.columns.length
           ? parsed.columns.map((c) => (Array.isArray(c) ? [...c] : []))
           : structuredClone(DEFAULT_CONFIG.columns),
@@ -91,8 +98,12 @@
     while (config.columns.length < targetCount) {
       config.columns.push([]);
     }
+    while (config.colWeights.length < targetCount) {
+      config.colWeights.push(1);
+    }
     while (config.columns.length > targetCount) {
       const extra = config.columns.pop();
+      config.colWeights.pop();
       const shortestCol = config.columns.reduce(
         (bestIdx, col, idx, arr) => (col.length < arr[bestIdx].length ? idx : bestIdx),
         0
@@ -120,13 +131,27 @@
     renderWorkspace();
   }
 
-  // --- 3. Регистрация и отрисовка виджетов ---
+  function cycleColumnWidth(widgetId) {
+    const loc = findWidgetLocation(widgetId);
+    if (!loc) return;
+    const steps = [1, 1.35, 1.75];
+    const cur = Number(config.colWeights[loc.colIdx]) || 1;
+    const closestIdx = steps.reduce(
+      (best, val, i) => (Math.abs(val - cur) < Math.abs(steps[best] - cur) ? i : best),
+      0
+    );
+    config.colWeights[loc.colIdx] = steps[(closestIdx + 1) % steps.length];
+    saveConfig();
+    renderWorkspace();
+  }
+  // --- 3. Регистрация и создание карточек виджетов ---
   function registerWidget(def) {
     if (!def || !def.id || typeof def.mount !== 'function') return;
 
     widgets.set(def.id, {
       id: def.id,
       title: def.title || def.id,
+      fixedHeight: Boolean(def.fixedHeight) || FIXED_HEIGHT_WIDGETS.has(def.id),
       defaultVisible: def.defaultVisible !== false,
       mount: def.mount
     });
@@ -157,7 +182,7 @@
 
   function createCardElement(id, def) {
     const card = document.createElement('section');
-    card.className = 'fw-widget';
+    card.className = 'fw-widget ' + (def.fixedHeight ? 'is-fixed-height' : 'is-flex-height');
     card.dataset.widgetId = id;
     card.innerHTML = `
       <div class="fw-w-hdr">
@@ -166,11 +191,16 @@
           <span class="fw-w-title">${escapeHtml(def.title)}</span>
         </div>
         <div class="fw-w-actions">
+          <button type="button" class="fw-w-icon-btn" data-act="width" title="Изменить ширину колонки">↔</button>
           <button type="button" class="fw-w-icon-btn" data-act="hide" title="Скрыть блок">✕</button>
         </div>
       </div>
       <div class="fw-w-body"></div>
     `;
+
+    card.querySelector('[data-act="width"]').addEventListener('click', () => {
+      cycleColumnWidth(id);
+    });
 
     card.querySelector('[data-act="hide"]').addEventListener('click', () => {
       config.visible[id] = false;
@@ -178,7 +208,6 @@
       renderWorkspace();
     });
 
-    // Drag-and-Drop самой карточки (вставка перед этой карточкой)
     card.addEventListener('dragstart', (e) => {
       if (config.locked) {
         e.preventDefault();
@@ -229,6 +258,7 @@
 
     return card;
   }
+
   function createDropZone(colIdx) {
     const zone = document.createElement('div');
     zone.className = 'fw-drop-zone';
@@ -265,11 +295,9 @@
 
     container.classList.toggle('is-locked', config.locked);
     container.dataset.cols = String(colCount);
-    container.dataset.density = visibleIds.length >= 5 ? 'compact' : 'normal';
 
     updateToolbarUI();
 
-    // Убираем скрытые карточки из DOM
     for (const [id, cardEl] of mountedCards.entries()) {
       if (!config.visible[id] || !widgets.has(id)) {
         cardEl.remove();
@@ -277,15 +305,14 @@
       }
     }
 
-    // Очищаем обёртки колонок, сохраняя уже смонтированные карточки в mountedCards
     container.innerHTML = '';
 
     for (let c = 0; c < colCount; c++) {
       const colEl = document.createElement('div');
       colEl.className = 'fw-col';
       colEl.dataset.colIdx = String(c);
+      colEl.style.setProperty('--col-weight', String(config.colWeights[c] || 1));
 
-      // Разрешаем бросать карточку в любую пустую область самой колонки
       colEl.addEventListener('dragover', (e) => {
         if (config.locked || !draggedId) return;
         e.preventDefault();
@@ -298,10 +325,13 @@
         moveWidgetTo(draggedId, c, null);
       });
 
-      const colItems = config.columns[c] || [];
+      const colItems = (config.columns[c] || []).filter((id) => config.visible[id] && widgets.has(id));
+      colEl.dataset.items = String(colItems.length);
+
+      let hasFlex = false;
       colItems.forEach((id) => {
-        if (!config.visible[id] || !widgets.has(id)) return;
         const def = widgets.get(id);
+        if (!def.fixedHeight) hasFlex = true;
 
         let card = mountedCards.get(id);
         const isNew = !card;
@@ -319,12 +349,11 @@
         }
       });
 
-      // Свободная зона внизу колонки для закрепления блока на пустом месте
+      colEl.classList.toggle('has-flex-widget', hasFlex);
       colEl.appendChild(createDropZone(c));
       container.appendChild(colEl);
     }
   }
-
   // --- 4. Верхняя панель, модальное окно и JSON-бэкап ---
   function updateToolbarUI() {
     const lockBtn = document.getElementById('fw-lock-btn');
@@ -386,7 +415,7 @@
   function exportJson() {
     const payload = {
       app: 'Flow Workplace',
-      version: 2,
+      version: 3,
       exportedAt: new Date().toISOString(),
       workspaceConfig: config,
       storage: {}
