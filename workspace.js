@@ -1,21 +1,27 @@
 /**
  * Ядро рабочего пространства Flow Workplace (workspace.js)
- * Многоколоночная сетка (1..4 колонки), точное расширение каждого блока
- * кнопками − и + на 1..4 колонки, пустые слоты для сброса и JSON-бэкап.
+ * Гибридная сетка: независимые колонки с авто-растяжением вниз,
+ * минимальная высота для узких полосок, перенос из любой ячейки
+ * и расширение блоков на 1..4 колонки кнопками − и +.
  */
 
 (function () {
   'use strict';
 
-  const CONFIG_KEY = 'flow_workplace_config_v4';
+  const CONFIG_KEY = 'flow_workplace_config_v5';
 
-  // Виджеты, которые по умолчанию занимают 2 вертикальных ряда (высокие блоки)
-  const TALL_WIDGETS = new Set(['timer']);
+  // Узкие блоки без растущего списка — всегда занимают минимальную высоту по контенту
+  const COMPACT_BAR_WIDGETS = new Set(['media-header', 'favorites']);
 
   const DEFAULT_CONFIG = {
     locked: false,
     colMode: 'auto', // 'auto' | 2 | 3 | 4
-    order: ['timer', 'media-header', 'favorites', 'radio', 'player'],
+    columns: [
+      ['timer'],
+      ['media-header', 'radio'],
+      ['favorites', 'player'],
+      []
+    ],
     spans: {
       'timer': 1,
       'media-header': 1,
@@ -60,7 +66,7 @@
     });
   }
 
-  // --- 2. Конфигурация сетки, ширины (1..4 колонки) и видимости ---
+  // --- 2. Конфигурация колонок, ширины (1..4) и видимости ---
   function loadConfig() {
     try {
       const raw = localStorage.getItem(CONFIG_KEY);
@@ -69,7 +75,9 @@
       return {
         locked: Boolean(parsed.locked),
         colMode: [2, 3, 4].includes(parsed.colMode) ? parsed.colMode : 'auto',
-        order: Array.isArray(parsed.order) ? [...parsed.order] : [...DEFAULT_CONFIG.order],
+        columns: Array.isArray(parsed.columns) && parsed.columns.length
+          ? parsed.columns.map((c) => (Array.isArray(c) ? [...c] : []))
+          : structuredClone(DEFAULT_CONFIG.columns),
         spans: { ...DEFAULT_CONFIG.spans, ...(parsed.spans || {}) },
         visible: { ...DEFAULT_CONFIG.visible, ...(parsed.visible || {}) }
       };
@@ -93,6 +101,47 @@
     return 3;
   }
 
+  function findWidgetLocation(id) {
+    for (let c = 0; c < config.columns.length; c++) {
+      const idx = config.columns[c].indexOf(id);
+      if (idx !== -1) return { colIdx: c, itemIdx: idx };
+    }
+    return null;
+  }
+
+  function ensureColumnCount(targetCount) {
+    while (config.columns.length < targetCount) {
+      config.columns.push([]);
+    }
+    while (config.columns.length > targetCount) {
+      const extra = config.columns.pop();
+      const shortestCol = config.columns.reduce(
+        (bestIdx, col, idx, arr) => (col.length < arr[bestIdx].length ? idx : bestIdx),
+        0
+      );
+      config.columns[shortestCol].push(...extra);
+    }
+  }
+
+  function moveWidgetTo(widgetId, targetColIdx, targetItemIdx = null) {
+    const loc = findWidgetLocation(widgetId);
+    if (loc) {
+      config.columns[loc.colIdx].splice(loc.itemIdx, 1);
+      if (loc.colIdx === targetColIdx && targetItemIdx !== null && loc.itemIdx < targetItemIdx) {
+        targetItemIdx = Math.max(0, targetItemIdx - 1);
+      }
+    }
+    const col = config.columns[targetColIdx];
+    if (!col) return;
+    if (targetItemIdx === null || targetItemIdx >= col.length) {
+      col.push(widgetId);
+    } else {
+      col.splice(Math.max(0, targetItemIdx), 0, widgetId);
+    }
+    saveConfig();
+    renderWorkspace();
+  }
+
   function changeWidgetSpan(widgetId, delta) {
     const visibleCount = [...widgets.keys()].filter((id) => config.visible[id]).length;
     const maxCols = getEffectiveColumnCount(visibleCount);
@@ -104,29 +153,6 @@
     renderWorkspace();
   }
 
-  function moveWidgetOrder(fromId, toId) {
-    const order = [...config.order];
-    const fromIdx = order.indexOf(fromId);
-    const toIdx = order.indexOf(toId);
-    if (fromIdx === -1 || toIdx === -1 || fromIdx === toIdx) return;
-    order.splice(fromIdx, 1);
-    order.splice(toIdx, 0, fromId);
-    config.order = order;
-    saveConfig();
-    renderWorkspace();
-  }
-
-  function moveWidgetToEnd(widgetId) {
-    const order = [...config.order];
-    const idx = order.indexOf(widgetId);
-    if (idx === -1) return;
-    order.splice(idx, 1);
-    order.push(widgetId);
-    config.order = order;
-    saveConfig();
-    renderWorkspace();
-  }
-
   // --- 3. Регистрация и создание карточек виджетов ---
   function registerWidget(def) {
     if (!def || !def.id || typeof def.mount !== 'function') return;
@@ -134,17 +160,24 @@
     widgets.set(def.id, {
       id: def.id,
       title: def.title || def.id,
-      isTall: Boolean(def.isTall) || TALL_WIDGETS.has(def.id),
-      defaultSpan: Math.min(4, Math.max(1, Number(def.defaultSpan) || 1)),
+      isCompactBar: Boolean(def.isCompactBar) || COMPACT_BAR_WIDGETS.has(def.id),
       defaultVisible: def.defaultVisible !== false,
       mount: def.mount
     });
 
-    if (!config.order.includes(def.id)) {
-      config.order.push(def.id);
+    if (!findWidgetLocation(def.id)) {
+      const visibleCount = [...widgets.keys()].filter((id) => config.visible[id] !== false).length;
+      const activeCols = getEffectiveColumnCount(visibleCount);
+      ensureColumnCount(activeCols);
+      let bestCol = 0;
+      for (let c = 1; c < activeCols; c++) {
+        if (config.columns[c].length < config.columns[bestCol].length) bestCol = c;
+      }
+      config.columns[bestCol].push(def.id);
     }
+
     if (!config.spans[def.id]) {
-      config.spans[def.id] = Math.min(4, Math.max(1, Number(def.defaultSpan) || 1));
+      config.spans[def.id] = 1;
     }
     if (typeof config.visible[def.id] !== 'boolean') {
       config.visible[def.id] = def.defaultVisible !== false;
@@ -156,7 +189,7 @@
 
   function createCardElement(id, def) {
     const card = document.createElement('section');
-    card.className = 'fw-widget';
+    card.className = 'fw-widget ' + (def.isCompactBar ? 'is-compact-bar' : 'is-flex-panel');
     card.dataset.widgetId = id;
     card.innerHTML = `
       <div class="fw-w-hdr">
@@ -230,53 +263,83 @@
       e.preventDefault();
       e.stopPropagation();
       card.classList.remove('is-drag-over');
-      moveWidgetOrder(draggedId, id);
+      const targetLoc = findWidgetLocation(id);
+      if (targetLoc) {
+        // Если перетаскиваемый блок был расширен, при вставке в колонку сбрасываем его до 1 колонки
+        if ((config.spans[draggedId] || 1) > 1 && (config.spans[id] || 1) === 1) {
+          config.spans[draggedId] = 1;
+        }
+        moveWidgetTo(draggedId, targetLoc.colIdx, targetLoc.itemIdx);
+      }
     });
 
     return card;
   }
-  function createEmptySlot() {
-    const slot = document.createElement('div');
-    slot.className = 'fw-empty-slot';
-    slot.textContent = 'Перетащите блок сюда';
+  function createDropZone(colIdx) {
+    const zone = document.createElement('div');
+    zone.className = 'fw-drop-zone';
+    zone.textContent = 'Перетащите блок сюда';
 
-    slot.addEventListener('dragover', (e) => {
+    zone.addEventListener('dragover', (e) => {
       if (config.locked || !draggedId) return;
       e.preventDefault();
-      slot.classList.add('is-over');
+      zone.classList.add('is-over');
     });
 
-    slot.addEventListener('dragleave', () => {
-      slot.classList.remove('is-over');
+    zone.addEventListener('dragleave', () => {
+      zone.classList.remove('is-over');
     });
 
-    slot.addEventListener('drop', (e) => {
+    zone.addEventListener('drop', (e) => {
       if (config.locked || !draggedId) return;
       e.preventDefault();
       e.stopPropagation();
-      slot.classList.remove('is-over');
-      moveWidgetToEnd(draggedId);
+      zone.classList.remove('is-over');
+      if ((config.spans[draggedId] || 1) > 1) {
+        config.spans[draggedId] = 1;
+      }
+      moveWidgetTo(draggedId, colIdx, null);
     });
 
-    return slot;
+    return zone;
+  }
+
+  function prepareCard(id, colCount) {
+    const def = widgets.get(id);
+    const rawSpan = Math.max(1, Number(config.spans[id]) || 1);
+    const effectiveSpan = Math.min(colCount, rawSpan);
+
+    let card = mountedCards.get(id);
+    const isNew = !card;
+    if (isNew) {
+      card = createCardElement(id, def);
+      mountedCards.set(id, card);
+    }
+
+    card.draggable = !config.locked;
+    card.style.setProperty('--span', String(effectiveSpan));
+
+    const badge = card.querySelector('[data-role="span-badge"]');
+    if (badge) badge.textContent = `${effectiveSpan}/${colCount}`;
+
+    const decBtn = card.querySelector('[data-act="dec-w"]');
+    const incBtn = card.querySelector('[data-act="inc-w"]');
+    if (decBtn) decBtn.disabled = effectiveSpan <= 1;
+    if (incBtn) incBtn.disabled = effectiveSpan >= colCount;
+
+    return { card, isNew, def, effectiveSpan };
   }
 
   function renderWorkspace() {
-    const container = document.getElementById('fw-grid');
-    if (!container) return;
+    const area = document.getElementById('fw-grid');
+    if (!area) return;
 
-    const orderedIds = [
-      ...config.order.filter((id) => widgets.has(id)),
-      ...[...widgets.keys()].filter((id) => !config.order.includes(id))
-    ];
-    config.order = orderedIds;
-
-    const visibleIds = orderedIds.filter((id) => config.visible[id]);
+    const visibleIds = [...widgets.keys()].filter((id) => config.visible[id]);
     const colCount = getEffectiveColumnCount(visibleIds.length);
+    ensureColumnCount(colCount);
 
-    container.classList.toggle('is-locked', config.locked);
-    container.dataset.cols = String(colCount);
-    container.style.setProperty('--cols', String(colCount));
+    area.classList.toggle('is-locked', config.locked);
+    area.dataset.cols = String(colCount);
 
     updateToolbarUI();
 
@@ -287,57 +350,81 @@
       }
     }
 
-    container.innerHTML = '';
+    area.innerHTML = '';
 
-    // Разрешаем бросать блок в любое пустое пространство самой сетки
-    container.addEventListener('dragover', (e) => {
-      if (config.locked || !draggedId) return;
-      e.preventDefault();
-    });
+    // 1. Верхняя полоса для широких блоков (span > 1)
+    const wideRow = document.createElement('div');
+    wideRow.className = 'fw-wide-row';
+    wideRow.style.setProperty('--cols', String(colCount));
 
-    container.addEventListener('drop', (e) => {
-      if (config.locked || !draggedId) return;
-      if (e.target.closest('.fw-widget') || e.target.closest('.fw-empty-slot')) return;
-      e.preventDefault();
-      moveWidgetToEnd(draggedId);
-    });
-
-    visibleIds.forEach((id) => {
-      const def = widgets.get(id);
-      const rawSpan = Math.max(1, Number(config.spans[id]) || 1);
-      const effectiveSpan = Math.min(colCount, rawSpan);
-
-      let card = mountedCards.get(id);
-      const isNew = !card;
-      if (isNew) {
-        card = createCardElement(id, def);
-        mountedCards.set(id, card);
-      }
-
-      card.draggable = !config.locked;
-      card.style.setProperty('--span', String(effectiveSpan));
-      card.style.setProperty('--row-span', def.isTall ? '2' : '1');
-
-      const badge = card.querySelector('[data-role="span-badge"]');
-      if (badge) badge.textContent = `${effectiveSpan}/${colCount}`;
-
-      const decBtn = card.querySelector('[data-act="dec-w"]');
-      const incBtn = card.querySelector('[data-act="inc-w"]');
-      if (decBtn) decBtn.disabled = effectiveSpan <= 1;
-      if (incBtn) incBtn.disabled = effectiveSpan >= colCount;
-
-      container.appendChild(card);
-
-      if (isNew) {
-        const body = card.querySelector('.fw-w-body');
-        def.mount(body, card);
-      }
-    });
-
-    // Добавляем свободный слот в конец сетки для удобного сброса на пустое место
-    if (visibleIds.length > 0) {
-      container.appendChild(createEmptySlot());
+    const wideIds = [];
+    for (let c = 0; c < colCount; c++) {
+      (config.columns[c] || []).forEach((id) => {
+        if (config.visible[id] && widgets.has(id)) {
+          const eff = Math.min(colCount, Math.max(1, Number(config.spans[id]) || 1));
+          if (eff > 1 && !wideIds.includes(id)) {
+            wideIds.push(id);
+          }
+        }
+      });
     }
+
+    wideIds.forEach((id) => {
+      const { card, isNew, def } = prepareCard(id, colCount);
+      wideRow.appendChild(card);
+      if (isNew) {
+        def.mount(card.querySelector('.fw-w-body'), card);
+      }
+    });
+
+    area.appendChild(wideRow);
+
+    // 2. Независимые вертикальные колонки для блоков шириной 1 колонку
+    const colsWrap = document.createElement('div');
+    colsWrap.className = 'fw-cols';
+    if (config.locked) colsWrap.classList.add('is-locked');
+
+    for (let c = 0; c < colCount; c++) {
+      const colEl = document.createElement('div');
+      colEl.className = 'fw-col';
+      colEl.dataset.colIdx = String(c);
+
+      colEl.addEventListener('dragover', (e) => {
+        if (config.locked || !draggedId) return;
+        e.preventDefault();
+      });
+
+      colEl.addEventListener('drop', (e) => {
+        if (config.locked || !draggedId) return;
+        if (e.target.closest('.fw-widget') || e.target.closest('.fw-drop-zone')) return;
+        e.preventDefault();
+        if ((config.spans[draggedId] || 1) > 1) {
+          config.spans[draggedId] = 1;
+        }
+        moveWidgetTo(draggedId, c, null);
+      });
+
+      const colItems = (config.columns[c] || []).filter(
+        (id) => config.visible[id] && widgets.has(id) && !wideIds.includes(id)
+      );
+      colEl.dataset.items = String(colItems.length);
+
+      let hasFlex = false;
+      colItems.forEach((id) => {
+        const { card, isNew, def } = prepareCard(id, colCount);
+        if (!def.isCompactBar) hasFlex = true;
+        colEl.appendChild(card);
+        if (isNew) {
+          def.mount(card.querySelector('.fw-w-body'), card);
+        }
+      });
+
+      colEl.classList.toggle('has-flex-widget', hasFlex);
+      colEl.appendChild(createDropZone(c));
+      colsWrap.appendChild(colEl);
+    }
+
+    area.appendChild(colsWrap);
   }
 
   // --- 4. Верхняя панель, модальное окно и JSON-бэкап ---
@@ -376,13 +463,15 @@
       const row = document.createElement('label');
       row.className = 'fw-modal-item';
       const isVis = Boolean(config.visible[def.id]);
+      const loc = findWidgetLocation(def.id);
       const span = Math.min(colCount, Math.max(1, Number(config.spans[def.id]) || 1));
+      const info = span > 1 ? `Ширина: ${span}/${colCount} кол.` : loc ? `Колонка ${loc.colIdx + 1}` : 'Не размещён';
       row.innerHTML = `
         <span class="fw-modal-left">
           <input type="checkbox" ${isVis ? 'checked' : ''} />
           <span>${escapeHtml(def.title)}</span>
         </span>
-        <span class="fw-modal-col-badge">Ширина: ${span}/${colCount} кол.</span>
+        <span class="fw-modal-col-badge">${info}</span>
       `;
       row.querySelector('input').addEventListener('change', (e) => {
         config.visible[def.id] = e.target.checked;
@@ -403,7 +492,7 @@
   function exportJson() {
     const payload = {
       app: 'Flow Workplace',
-      version: 4,
+      version: 5,
       exportedAt: new Date().toISOString(),
       workspaceConfig: config,
       storage: {}
