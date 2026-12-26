@@ -1,13 +1,13 @@
 /**
  * Ядро рабочего пространства Flow Workplace (workspace.js)
- * Поддержка вставки блоков в пустые промежутки между широкими блоками (.fw-gap-slot),
- * авто-добавление 4-го столбца и просторный режим просмотра.
+ * Скрытие пустых столбцов, точный расчёт колонок по реальной правой границе блоков,
+ * слоты для пустых промежутков и защищённый режим просмотра.
  */
 
 (function () {
   'use strict';
 
-  const CONFIG_KEY = 'flow_workplace_config_v16';
+  const CONFIG_KEY = 'flow_workplace_config_v17';
 
   const COMPACT_BAR_WIDGETS = new Set(['media-header', 'favorites']);
 
@@ -168,7 +168,7 @@
     expandedId = null;
   }
 
-  // --- 3. Конфигурация колонок и расширения ---
+  // --- 3. Конфигурация колонок и скрытие пустых столбцов ---
   function loadConfig() {
     try {
       const raw = localStorage.getItem(CONFIG_KEY);
@@ -212,28 +212,33 @@
     if ([2, 3, 4].includes(config.colMode)) {
       return config.colMode;
     }
-    let cols = visibleIds.length <= 1 ? 1 : visibleIds.length <= 2 ? 2 : 3;
+    if (visibleIds.length <= 1) return 1;
 
-    if ((config.columns[3] || []).some((id) => config.visible[id] && widgets.has(id))) {
-      cols = 4;
+    // Вычисляем реальный максимальный занятый столбец (1..4) — пустые столбцы справа не создаются
+    let maxUsedCol = visibleIds.length <= 2 ? 2 : 3;
+
+    // Если в 4-м столбце реально лежит видимый обычный блок
+    const hasCol4Narrow = (config.columns[3] || []).some(
+      (id) => config.visible[id] && widgets.has(id) && (Number(config.spans[id]) || 1) === 1
+    );
+    if (hasCol4Narrow) {
+      maxUsedCol = 4;
     }
 
-    let wideCount = 0;
+    // Если какой-то расширенный блок (span > 1) доходит до 4-го столбца (start + span - 1 >= 4)
     visibleIds.forEach((id) => {
       const span = Math.max(1, Number(config.spans[id]) || 1);
       if (span > 1) {
-        wideCount++;
         const loc = findWidgetLocation(id);
         const start = Number(config.spanStarts[id]) || (loc ? loc.colIdx + 1 : 1);
-        if (start + span - 1 >= 4) cols = 4;
+        const rightEdge = Math.min(4, start + span - 1);
+        if (rightEdge > maxUsedCol) {
+          maxUsedCol = rightEdge;
+        }
       }
     });
 
-    if (wideCount >= 2) {
-      cols = 4;
-    }
-
-    return cols;
+    return maxUsedCol;
   }
 
   function getMinHeightForWidget(id) {
@@ -286,10 +291,10 @@
 
     if (span > 1) {
       const visibleIds = [...widgets.keys()].filter((id) => config.visible[id]);
-      const colCount = getEffectiveColumnCount(visibleIds);
-      const clampedSpan = Math.min(colCount, span);
+      const maxAllowedCols = [2, 3, 4].includes(config.colMode) ? config.colMode : 4;
+      const clampedSpan = Math.min(maxAllowedCols, span);
       const desiredStart = forceWideStart !== null ? forceWideStart : (targetColIdx + 1);
-      const newStart = Math.max(1, Math.min(colCount - clampedSpan + 1, desiredStart));
+      const newStart = Math.max(1, Math.min(maxAllowedCols - clampedSpan + 1, desiredStart));
       config.spans[widgetId] = clampedSpan;
       config.spanStarts[widgetId] = newStart;
     } else {
@@ -602,8 +607,7 @@
     return zone;
   }
 
-  // Явный приёмник для пустых промежутков между широкими блоками в верхних рядах
-  function createGapSlot(row1Based, col1Based) {
+  function createGapSlot(row1Based, col1Based, realColIdx) {
     const slot = document.createElement('div');
     slot.className = 'fw-gap-slot';
     slot.textContent = 'Поставить сюда';
@@ -625,17 +629,16 @@
       e.preventDefault();
       e.stopPropagation();
       clearDragFeedback();
-      // Ставим перетаскиваемый блок в начало этого столбца (0-я позиция)
-      moveWidgetTo(draggedId, col1Based - 1, 0);
+      moveWidgetTo(draggedId, realColIdx, 0);
     });
 
     return slot;
   }
 
-  function prepareCard(id, colCount, wideMeta) {
+  function prepareCard(id, visibleColCount, wideMeta) {
     const def = widgets.get(id);
     const rawSpan = Math.max(1, Number(config.spans[id]) || 1);
-    const effectiveSpan = Math.min(colCount, rawSpan);
+    const effectiveSpan = wideMeta ? wideMeta.mappedSpan : Math.min(visibleColCount, rawSpan);
 
     let card = mountedCards.get(id);
     const isNew = !card;
@@ -648,8 +651,8 @@
     card.classList.toggle('is-wide-card', Boolean(wideMeta));
 
     if (wideMeta) {
-      card.style.setProperty('--wide-start', String(wideMeta.start));
-      card.style.setProperty('--wide-span', String(wideMeta.span));
+      card.style.setProperty('--wide-start', String(wideMeta.mappedStart));
+      card.style.setProperty('--wide-span', String(wideMeta.mappedSpan));
       card.style.setProperty('--wide-row', String(wideMeta.row));
     } else {
       card.style.removeProperty('--wide-start');
@@ -658,7 +661,7 @@
     }
 
     const badge = card.querySelector('[data-role="span-badge"]');
-    if (badge) badge.textContent = `${effectiveSpan}/${colCount}`;
+    if (badge) badge.textContent = `${effectiveSpan}/${visibleColCount}`;
 
     const maxAllowedCols = [2, 3, 4].includes(config.colMode) ? config.colMode : 4;
     const decBtn = card.querySelector('[data-act="dec-w"]');
@@ -676,14 +679,8 @@
     collapseExpandedWidget();
 
     const visibleIds = [...widgets.keys()].filter((id) => config.visible[id]);
-    const colCount = getEffectiveColumnCount(visibleIds);
-    ensureColumnCapacity(colCount);
-
-    board.classList.toggle('is-locked', config.locked);
-    board.dataset.cols = String(colCount);
-    board.style.setProperty('--cols', String(colCount));
-
-    updateToolbarUI();
+    const rawColCount = getEffectiveColumnCount(visibleIds);
+    ensureColumnCapacity(rawColCount);
 
     for (const [id, cardEl] of mountedCards.entries()) {
       if (!config.visible[id] || !widgets.has(id)) {
@@ -693,41 +690,83 @@
       }
     }
 
-    board.innerHTML = '';
-
+    // 1. Собираем все широкие блоки (span > 1) и обычные блоки по исходным столбцам
     const wideEntries = [];
     const seenWide = new Set();
 
     for (let c = 0; c < config.columns.length; c++) {
       (config.columns[c] || []).forEach((id) => {
         if (config.visible[id] && widgets.has(id) && !seenWide.has(id)) {
-          const eff = Math.min(colCount, Math.max(1, Number(config.spans[id]) || 1));
+          const eff = Math.min(rawColCount, Math.max(1, Number(config.spans[id]) || 1));
           if (eff > 1) {
             seenWide.add(id);
-            const homeStart = Math.min(colCount, c + 1);
-            const start = Math.max(1, Math.min(colCount - eff + 1, Number(config.spanStarts[id]) || homeStart));
-            wideEntries.push({ id, start, span: eff, row: 1 });
+            const homeStart = Math.min(rawColCount, c + 1);
+            const start = Math.max(1, Math.min(rawColCount - eff + 1, Number(config.spanStarts[id]) || homeStart));
+            wideEntries.push({ id, start, span: eff, row: 1, mappedStart: start, mappedSpan: eff });
           }
         }
       });
     }
 
+    const bucketItems = Array.from({ length: rawColCount }, () => []);
+    for (let c = 0; c < config.columns.length; c++) {
+      const targetBucket = Math.min(c, rawColCount - 1);
+      (config.columns[c] || []).forEach((id) => {
+        if (config.visible[id] && widgets.has(id) && !seenWide.has(id)) {
+          bucketItems[targetBucket].push(id);
+        }
+      });
+    }
+
+    // 2. Определяем, какие столбцы реально заняты, и СКРЫВАЕМ полностью пустые столбцы
+    const nonEmptyCols = []; // массив исходных 1-based индексов непустых столбцов
+    for (let c1 = 1; c1 <= rawColCount; c1++) {
+      const hasNarrow = bucketItems[c1 - 1].length > 0;
+      const hasWideCover = wideEntries.some((w) => c1 >= w.start && c1 < w.start + w.span);
+      if (hasNarrow || hasWideCover) {
+        nonEmptyCols.push(c1);
+      }
+    }
+    if (nonEmptyCols.length === 0 && rawColCount > 0) {
+      nonEmptyCols.push(1);
+    }
+
+    const colMap = new Map(); // исходный 1-based столбец -> плотный 1-based столбец без пустых колонок
+    nonEmptyCols.forEach((origC1, idx) => colMap.set(origC1, idx + 1));
+
+    const visibleColCount = nonEmptyCols.length;
+
+    board.classList.toggle('is-locked', config.locked);
+    board.dataset.cols = String(visibleColCount);
+    board.style.setProperty('--cols', String(visibleColCount));
+
+    updateToolbarUI();
+    board.innerHTML = '';
+
+    // 3. Укладываем широкие блоки по строкам с учётом уплотнённых столбцов
     const rowOccupiedCols = [];
-    const maxRowPerCol = new Array(colCount + 1).fill(0);
+    const maxRowPerCol = new Array(visibleColCount + 1).fill(0);
 
     wideEntries.forEach((entry) => {
+      const coveredMapped = [];
+      for (let k = entry.start; k < entry.start + entry.span; k++) {
+        if (colMap.has(k)) coveredMapped.push(colMap.get(k));
+      }
+      entry.mappedStart = coveredMapped.length ? Math.min(...coveredMapped) : 1;
+      entry.mappedSpan = Math.max(1, coveredMapped.length);
+
       let r = 0;
       while (true) {
         if (!rowOccupiedCols[r]) rowOccupiedCols[r] = new Set();
         let conflict = false;
-        for (let k = entry.start; k < entry.start + entry.span; k++) {
+        for (let k = entry.mappedStart; k < entry.mappedStart + entry.mappedSpan; k++) {
           if (rowOccupiedCols[r].has(k)) {
             conflict = true;
             break;
           }
         }
         if (!conflict) {
-          for (let k = entry.start; k < entry.start + entry.span; k++) {
+          for (let k = entry.mappedStart; k < entry.mappedStart + entry.mappedSpan; k++) {
             rowOccupiedCols[r].add(k);
             if (r + 1 > maxRowPerCol[k]) maxRowPerCol[k] = r + 1;
           }
@@ -738,19 +777,9 @@
       }
     });
 
-    const bucketItems = Array.from({ length: colCount }, () => []);
-    for (let c = 0; c < config.columns.length; c++) {
-      const targetBucket = Math.min(c, colCount - 1);
-      (config.columns[c] || []).forEach((id) => {
-        if (config.visible[id] && widgets.has(id) && !seenWide.has(id)) {
-          bucketItems[targetBucket].push(id);
-        }
-      });
-    }
-
     const wideRowCount = rowOccupiedCols.length;
     const totalRows = wideRowCount + 1;
-    const anyNarrowWidgets = bucketItems.some((arr) => arr.length > 0);
+    const anyNarrowWidgets = nonEmptyCols.some((origC1) => bucketItems[origC1 - 1].length > 0);
 
     if (wideRowCount > 0 && !anyNarrowWidgets) {
       board.style.gridTemplateRows = Array(wideRowCount).fill('minmax(0, 1fr)').join(' ');
@@ -761,34 +790,36 @@
     }
 
     wideEntries.forEach((entry) => {
-      const { card, isNew, def } = prepareCard(entry.id, colCount, entry);
+      const { card, isNew, def } = prepareCard(entry.id, visibleColCount, entry);
       board.appendChild(card);
       if (isNew) {
         def.mount(card.querySelector('.fw-w-body'), card);
       }
     });
 
-    // Создаём явные слоты-приёмники для свободных промежутков в рядах широких блоков
+    // 4. Явные слоты-приёмники для свободных промежутков в рядах широких блоков
     for (let r = 0; r < wideRowCount; r++) {
       const occ = rowOccupiedCols[r] || new Set();
-      for (let c1 = 1; c1 <= colCount; c1++) {
-        // Если клетка (r+1, c1) не занята широким блоком И над ней не начался обычный столбец
-        const colStartsAtRow = maxRowPerCol[c1] + 1;
-        if (!occ.has(c1) && colStartsAtRow > r + 1) {
-          board.appendChild(createGapSlot(r + 1, c1));
+      nonEmptyCols.forEach((origC1, idx) => {
+        const mappedC1 = idx + 1;
+        const colStartsAtRow = maxRowPerCol[mappedC1] + 1;
+        if (!occ.has(mappedC1) && colStartsAtRow > r + 1) {
+          board.appendChild(createGapSlot(r + 1, mappedC1, origC1 - 1));
         }
-      }
+      });
     }
 
-    for (let c = 0; c < colCount; c++) {
-      const col1Based = c + 1;
-      const startRow = maxRowPerCol[col1Based] + 1;
+    // 5. Отрисовываем только непустые вертикальные столбцы
+    nonEmptyCols.forEach((origC1, idx) => {
+      const mappedC1 = idx + 1;
+      const realColIdx = origC1 - 1;
+      const startRow = maxRowPerCol[mappedC1] + 1;
       const spanRows = Math.max(1, totalRows - startRow + 1);
 
       const colEl = document.createElement('div');
       colEl.className = 'fw-col';
-      colEl.dataset.colIdx = String(c);
-      colEl.style.gridColumn = `${col1Based} / span 1`;
+      colEl.dataset.colIdx = String(realColIdx);
+      colEl.style.gridColumn = `${mappedC1} / span 1`;
       colEl.style.gridRow = `${startRow} / span ${spanRows}`;
 
       colEl.addEventListener('dragover', (e) => {
@@ -801,15 +832,15 @@
         if (e.target.closest('.fw-widget') || e.target.closest('.fw-drop-zone') || e.target.closest('.fw-gap-slot')) return;
         e.preventDefault();
         clearDragFeedback();
-        moveWidgetTo(draggedId, c, null);
+        moveWidgetTo(draggedId, realColIdx, null);
       });
 
-      const items = bucketItems[c];
+      const items = bucketItems[realColIdx];
       colEl.dataset.items = String(items.length);
 
       let hasFlex = false;
       items.forEach((id) => {
-        const { card, isNew, def } = prepareCard(id, colCount, null);
+        const { card, isNew, def } = prepareCard(id, visibleColCount, null);
         if (!def.isCompactBar) hasFlex = true;
         colEl.appendChild(card);
         if (isNew) {
@@ -818,9 +849,9 @@
       });
 
       colEl.classList.toggle('has-flex-widget', hasFlex);
-      colEl.appendChild(createDropZone(c));
+      colEl.appendChild(createDropZone(realColIdx));
       board.appendChild(colEl);
-    }
+    });
   }
 
   // --- 5. Верхняя панель, модальное окно и JSON-бэкап ---
@@ -893,7 +924,7 @@
   function exportJson() {
     const payload = {
       app: 'Flow Workplace',
-      version: 16,
+      version: 17,
       exportedAt: new Date().toISOString(),
       workspaceConfig: config,
       storage: {}
