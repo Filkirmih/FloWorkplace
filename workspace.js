@@ -1,17 +1,17 @@
 /**
  * Ядро рабочего пространства Flow Workplace (workspace.js)
- * Режим пульта (is-condensed) включается только на пределе сжатия,
- * а раскрытое окно переносится в document.body поверх размытого фона.
+ * Развёрнутое окно всегда без редактирования сетки (безопасное закрытие),
+ * поддержка нескольких расширенных блоков друг под другом без перекрытия,
+ * режим пульта (is-condensed) и JSON-бэкап.
  */
 
 (function () {
   'use strict';
 
-  const CONFIG_KEY = 'flow_workplace_config_v11';
+  const CONFIG_KEY = 'flow_workplace_config_v12';
 
   const COMPACT_BAR_WIDGETS = new Set(['media-header', 'favorites']);
 
-  // Минимально допустимая высота (в режиме пульта)
   const MIN_WIDGET_HEIGHTS = {
     'timer': 135,
     'media-header': 64,
@@ -20,7 +20,6 @@
     'player': 130
   };
 
-  // Порог, ниже которого блок переходит в режим пульта (только когда сжиматься уже некуда)
   const CONDENSE_HEIGHTS = {
     'timer': 335,
     'media-header': 68,
@@ -109,7 +108,7 @@
     });
   }
 
-  // --- 2. Раскрытие сжатого блока поверх фона (с возвратом на место при закрытии) ---
+  // --- 2. Раскрытие блока поверх фона (всегда в режиме просмотра, без кнопок редактирования) ---
   function expandWidget(id) {
     if (expandedId === id) {
       collapseExpandedWidget();
@@ -124,13 +123,17 @@
     expandedPlaceholder = document.createComment('fw-expanded-slot');
     card.parentNode.insertBefore(expandedPlaceholder, card);
 
+    card.draggable = false;
     card.classList.remove('is-condensed');
     card.classList.add('is-expanded-overlay');
     document.body.appendChild(card);
     backdrop.classList.add('open');
 
     const expBtn = card.querySelector('[data-act="expand"]');
-    if (expBtn) expBtn.textContent = '⤡';
+    if (expBtn) {
+      expBtn.textContent = '✕ Свернуть';
+      expBtn.title = 'Закрыть окно просмотра';
+    }
   }
 
   function collapseExpandedWidget() {
@@ -139,12 +142,16 @@
     const backdrop = document.getElementById('fw-card-backdrop');
     if (card) {
       card.classList.remove('is-expanded-overlay');
+      card.draggable = !config.locked;
       if (expandedPlaceholder && expandedPlaceholder.parentNode) {
         expandedPlaceholder.parentNode.insertBefore(card, expandedPlaceholder);
         expandedPlaceholder.remove();
       }
       const expBtn = card.querySelector('[data-act="expand"]');
-      if (expBtn) expBtn.textContent = '⤢';
+      if (expBtn) {
+        expBtn.textContent = '⤢';
+        expBtn.title = 'Раскрыть / свернуть окно';
+      }
       const def = widgets.get(expandedId);
       const threshold = (def && def.condenseHeight) || CONDENSE_HEIGHTS[expandedId] || 175;
       card.classList.toggle('is-condensed', card.offsetHeight > 0 && card.offsetHeight < threshold);
@@ -536,11 +543,8 @@
     return zone;
   }
 
-  function prepareCard(id, colCount, isWide) {
+  function prepareCard(id, colCount, wideMeta) {
     const def = widgets.get(id);
-    const loc = findWidgetLocation(id);
-    const homeStart = loc ? Math.min(colCount, loc.colIdx + 1) : 1;
-
     const rawSpan = Math.max(1, Number(config.spans[id]) || 1);
     const effectiveSpan = Math.min(colCount, rawSpan);
 
@@ -552,16 +556,16 @@
     }
 
     card.draggable = !config.locked;
-    card.classList.toggle('is-wide-card', isWide);
+    card.classList.toggle('is-wide-card', Boolean(wideMeta));
 
-    if (isWide) {
-      const savedStart = Number(config.spanStarts[id]) || homeStart;
-      const clampedStart = Math.max(1, Math.min(colCount - effectiveSpan + 1, savedStart));
-      card.style.setProperty('--wide-start', String(clampedStart));
-      card.style.setProperty('--wide-span', String(effectiveSpan));
+    if (wideMeta) {
+      card.style.setProperty('--wide-start', String(wideMeta.start));
+      card.style.setProperty('--wide-span', String(wideMeta.span));
+      card.style.setProperty('--wide-row', String(wideMeta.row));
     } else {
       card.style.removeProperty('--wide-start');
       card.style.removeProperty('--wide-span');
+      card.style.removeProperty('--wide-row');
     }
 
     const badge = card.querySelector('[data-role="span-badge"]');
@@ -602,41 +606,75 @@
 
     board.innerHTML = '';
 
-    const wideIds = [];
-    const coveredCols = new Set();
+    // 1. Распределяем расширенные блоки (span > 1) по строкам сетки без перекрытия друг друга
+    const wideEntries = [];
+    const seenWide = new Set();
 
     for (let c = 0; c < config.columns.length; c++) {
       (config.columns[c] || []).forEach((id) => {
-        if (config.visible[id] && widgets.has(id)) {
+        if (config.visible[id] && widgets.has(id) && !seenWide.has(id)) {
           const eff = Math.min(colCount, Math.max(1, Number(config.spans[id]) || 1));
-          if (eff > 1 && !wideIds.includes(id)) {
-            wideIds.push(id);
+          if (eff > 1) {
+            seenWide.add(id);
             const homeStart = Math.min(colCount, c + 1);
             const start = Math.max(1, Math.min(colCount - eff + 1, Number(config.spanStarts[id]) || homeStart));
-            for (let k = start; k < start + eff; k++) {
-              coveredCols.add(k);
-            }
+            wideEntries.push({ id, start, span: eff, row: 1 });
           }
         }
       });
     }
 
-    const hasWide = wideIds.length > 0;
-    board.style.gridTemplateRows = hasWide ? 'auto minmax(0, 1fr)' : 'minmax(0, 1fr)';
+    // Выделяем каждому расширенному блоку первую свободную строку, где его столбцы не заняты
+    const rowOccupiedCols = []; // [ Set(1..colCount), ... ]
+    const maxRowPerCol = new Array(colCount + 1).fill(0);
 
-    wideIds.forEach((id) => {
-      const { card, isNew, def } = prepareCard(id, colCount, true);
+    wideEntries.forEach((entry) => {
+      let r = 0;
+      while (true) {
+        if (!rowOccupiedCols[r]) rowOccupiedCols[r] = new Set();
+        let conflict = false;
+        for (let k = entry.start; k < entry.start + entry.span; k++) {
+          if (rowOccupiedCols[r].has(k)) {
+            conflict = true;
+            break;
+          }
+        }
+        if (!conflict) {
+          for (let k = entry.start; k < entry.start + entry.span; k++) {
+            rowOccupiedCols[r].add(k);
+            if (r + 1 > maxRowPerCol[k]) maxRowPerCol[k] = r + 1;
+          }
+          entry.row = r + 1;
+          break;
+        }
+        r++;
+      }
+    });
+
+    const wideRowCount = rowOccupiedCols.length;
+    const totalRows = wideRowCount + 1;
+
+    if (wideRowCount > 0) {
+      const rowDefs = Array(wideRowCount).fill('auto').join(' ') + ' minmax(0, 1fr)';
+      board.style.gridTemplateRows = rowDefs;
+    } else {
+      board.style.gridTemplateRows = 'minmax(0, 1fr)';
+    }
+
+    wideEntries.forEach((entry) => {
+      const { card, isNew, def } = prepareCard(entry.id, colCount, entry);
       board.appendChild(card);
       if (isNew) {
         def.mount(card.querySelector('.fw-w-body'), card);
       }
     });
 
+    // 2. Вертикальные столбцы начинаются строго под последним широким блоком, накрывшим данный столбец
     const bucketItems = Array.from({ length: colCount }, () => []);
     for (let c = 0; c < config.columns.length; c++) {
       const targetBucket = Math.min(c, colCount - 1);
       (config.columns[c] || []).forEach((id) => {
-        if (config.visible[id] && widgets.has(id) && !wideIds.includes(id)) {
+        if (config.visible[id] && widgets.has(id) && !seenWide.has(id)) {
           bucketItems[targetBucket].push(id);
         }
       });
@@ -644,17 +682,14 @@
 
     for (let c = 0; c < colCount; c++) {
       const col1Based = c + 1;
-      const isCovered = hasWide && coveredCols.has(col1Based);
+      const startRow = maxRowPerCol[col1Based] + 1;
+      const spanRows = Math.max(1, totalRows - startRow + 1);
 
       const colEl = document.createElement('div');
       colEl.className = 'fw-col';
       colEl.dataset.colIdx = String(c);
       colEl.style.gridColumn = `${col1Based} / span 1`;
-      if (hasWide) {
-        colEl.style.gridRow = isCovered ? '2 / span 1' : '1 / span 2';
-      } else {
-        colEl.style.gridRow = '1 / span 1';
-      }
+      colEl.style.gridRow = `${startRow} / span ${spanRows}`;
 
       colEl.addEventListener('dragover', (e) => {
         if (config.locked || !draggedId) return;
@@ -674,7 +709,7 @@
 
       let hasFlex = false;
       items.forEach((id) => {
-        const { card, isNew, def } = prepareCard(id, colCount, false);
+        const { card, isNew, def } = prepareCard(id, colCount, null);
         if (!def.isCompactBar) hasFlex = true;
         colEl.appendChild(card);
         if (isNew) {
@@ -758,7 +793,7 @@
   function exportJson() {
     const payload = {
       app: 'Flow Workplace',
-      version: 11,
+      version: 12,
       exportedAt: new Date().toISOString(),
       workspaceConfig: config,
       storage: {}
