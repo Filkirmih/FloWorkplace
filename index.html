@@ -416,12 +416,17 @@
       background: rgba(255, 255, 255, .08);
     }
 
-    .fw-board.is-locked .fw-drag-handle,
+        .fw-board.is-locked .fw-drag-handle,
     .fw-board.is-locked .fw-w-actions [data-act="dec-w"],
     .fw-board.is-locked .fw-w-actions [data-act="inc-w"],
     .fw-board.is-locked .fw-w-actions [data-act="hide"],
-    .fw-board.is-locked .fw-span-badge {
-      display: none;
+    .fw-board.is-locked .fw-span-badge,
+    .fw-widget.is-expanded-overlay .fw-drag-handle,
+    .fw-widget.is-expanded-overlay .fw-w-actions [data-act="dec-w"],
+    .fw-widget.is-expanded-overlay .fw-w-actions [data-act="inc-w"],
+    .fw-widget.is-expanded-overlay .fw-w-actions [data-act="hide"],
+    .fw-widget.is-expanded-overlay .fw-span-badge {
+      display: none !important;
     }
 
     .fw-w-title {
