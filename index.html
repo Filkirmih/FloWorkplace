@@ -211,7 +211,7 @@
       color: #eaf8f0;
     }
 
-    /* Рабочая область: верхняя полоса (для широких блоков span > 1) + колонки снизу */
+    /* Рабочая область */
     .fw-workspace-area {
       flex: 1 1 0;
       min-height: 0;
@@ -231,7 +231,7 @@
       margin: 0 auto;
     }
 
-    /* Зона широких блоков (занимают 2, 3 или 4 колонки в ширину) */
+    /* Полоса широких блоков (span > 1) */
     .fw-wide-row {
       display: grid;
       grid-template-columns: repeat(var(--cols, 3), minmax(0, 1fr));
@@ -244,7 +244,13 @@
       display: none;
     }
 
-    /* Независимые вертикальные колонки БЕЗ overflow:hidden (никаких острых углов!) */
+    /* Если в широкую полосу поставили высокий блок (Таймер/Радио/Музыка) — даём ему нормальную высоту */
+    .fw-wide-row .fw-widget.is-flex-panel {
+      min-height: 320px;
+      max-height: 46vh;
+    }
+
+    /* Независимые вертикальные колонки */
     .fw-cols {
       display: flex;
       align-items: stretch;
@@ -256,16 +262,22 @@
 
     .fw-col {
       flex: 1 1 0;
-      min-width: 0;
+      min-width: 260px;
       height: 100%;
       min-height: 0;
       display: flex;
       flex-direction: column;
       gap: 12px;
-      overflow: visible;
+      overflow-y: auto;
+      overflow-x: hidden;
+      padding: 2px; /* Защита скруглённых углов и теней */
     }
 
-    /* Свободная зона сброса в каждой колонке (позволяет перенести блок в любую колонку) */
+    .fw-col::-webkit-scrollbar {
+      width: 0px;
+    }
+
+    /* Свободная зона сброса в каждой колонке */
     .fw-drop-zone {
       flex: 0 0 0px;
       min-height: 0px;
@@ -282,7 +294,6 @@
       transition: all .18s ease;
     }
 
-    /* Если в колонке нет ни одного блока со списком — пустая зона заполняет оставшееся место */
     .fw-col:not(.has-flex-widget) .fw-drop-zone {
       flex: 1 1 36px;
       min-height: 36px;
@@ -293,8 +304,8 @@
     }
 
     body.is-dragging-widget .fw-cols:not(.is-locked) .fw-drop-zone {
-      flex: 0 0 52px !important;
-      min-height: 52px !important;
+      flex: 0 0 48px !important;
+      min-height: 48px !important;
       opacity: 1 !important;
       pointer-events: auto;
       border-color: rgba(91, 155, 213, .55);
@@ -316,27 +327,31 @@
       -webkit-backdrop-filter: blur(14px);
       border: 1px solid var(--brd);
       border-radius: 20px;
-      box-shadow: 0 10px 26px rgba(0, 0, 0, .34);
+      box-shadow: 0 8px 22px rgba(0, 0, 0, .3);
       display: flex;
       flex-direction: column;
       min-width: 0;
-      min-height: 0;
       overflow: hidden;
       isolation: isolate;
       transition: border-color .3s, box-shadow .3s, opacity .2s;
       position: relative;
     }
 
-    /* Узкие блоки без растущего списка (Медиацентр, Избранное) — строго минимальная высота */
+    /* Узкие блоки без списков — строго минимальная высота по контенту */
     .fw-widget.is-compact-bar {
       flex: 0 0 auto !important;
       height: auto !important;
     }
 
-    /* Блоки со списками (Таймер, Радио, Музыка) — тянутся до низа экрана или уступают место соседу */
+    /* Гибкие блоки со списками тянутся до низа и не сжимаются ниже читаемого порога */
     .fw-widget.is-flex-panel {
-      flex: 1 1 150px;
-      min-height: 140px;
+      flex: 1 1 220px;
+      min-height: 220px;
+    }
+
+    /* Жёсткий минимальный порог читаемости для Таймера (меньше стать не может) */
+    .fw-widget[data-widget-id="timer"] {
+      min-height: 415px !important;
     }
 
     .fw-widget.is-dragging {
@@ -345,21 +360,21 @@
 
     .fw-widget.is-drag-over {
       border-color: var(--work);
-      box-shadow: 0 0 0 2px rgba(91, 155, 213, .45), 0 10px 26px rgba(0, 0, 0, .4);
+      box-shadow: 0 0 0 2px rgba(91, 155, 213, .45), 0 8px 22px rgba(0, 0, 0, .35);
     }
 
     /* Состояния переработки таймера */
     .fw-widget.overtime-1 {
       border-color: var(--w1);
-      box-shadow: 0 10px 26px rgba(0, 0, 0, .4), 0 0 18px rgba(229, 192, 91, .22);
+      box-shadow: 0 8px 22px rgba(0, 0, 0, .35), 0 0 18px rgba(229, 192, 91, .22);
     }
     .fw-widget.overtime-2 {
       border-color: var(--w2);
-      box-shadow: 0 10px 26px rgba(0, 0, 0, .4), 0 0 20px rgba(224, 159, 90, .26);
+      box-shadow: 0 8px 22px rgba(0, 0, 0, .35), 0 0 20px rgba(224, 159, 90, .26);
     }
     .fw-widget.overtime-3 {
       border-color: var(--w3);
-      box-shadow: 0 10px 26px rgba(0, 0, 0, .4), 0 0 24px rgba(224, 90, 90, .32);
+      box-shadow: 0 8px 22px rgba(0, 0, 0, .35), 0 0 24px rgba(224, 90, 90, .32);
     }
 
     .fw-w-hdr {
@@ -459,7 +474,50 @@
       overflow: hidden;
     }
 
-    /* Убираем любые двойные рамки/тени у внутренних контейнеров модулей */
+    /* Умное пропорциональное сжатие элементов Таймера при нехватке высоты */
+    .fw-t-wrap {
+      height: 100%;
+      min-height: 0;
+      gap: clamp(4px, 0.8vh, 8px) !important;
+    }
+
+    .fw-t-disp-wrap {
+      margin: 0 !important;
+      flex-shrink: 1;
+      min-height: 54px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .fw-t-svg {
+      max-height: clamp(58px, 10.5vh, 108px) !important;
+      width: auto !important;
+      max-width: 100% !important;
+    }
+
+    .fw-t-ctrls button {
+      padding: clamp(7px, 1.1vh, 11px) 14px !important;
+      font-size: clamp(12.5px, 1.5vh, 14.5px) !important;
+    }
+
+    .fw-t-box {
+      padding: clamp(5px, 0.8vh, 8px) 10px !important;
+      flex-shrink: 0;
+    }
+
+    .fw-t-vol {
+      padding: clamp(4px, 0.6vh, 7px) 10px !important;
+      flex-shrink: 0;
+    }
+
+    .fw-t-log {
+      flex: 1 1 64px !important;
+      min-height: 64px !important;
+      max-height: none !important;
+    }
+
+    /* Убираем любые двойные рамки у внутренних контейнеров модулей */
     .pc-pane {
       min-height: 0 !important;
       max-height: none !important;
@@ -471,38 +529,13 @@
     }
 
     .pc-fav-top {
-      height: 112px !important;
+      height: 108px !important;
       min-height: 92px !important;
     }
 
     .pc-fcol {
-      max-height: 112px !important;
+      max-height: 108px !important;
       height: 100% !important;
-    }
-
-    .fw-t-wrap {
-      height: 100%;
-      min-height: 0;
-    }
-
-    .fw-t-log {
-      flex: 1 1 70px !important;
-      min-height: 68px !important;
-      max-height: none !important;
-    }
-
-    /* Авто-уплотнение, если в одной колонке 3+ блоков */
-    .fw-col[data-items="3"] .fw-w-body,
-    .fw-col[data-items="4"] .fw-w-body {
-      padding: 6px 10px 7px;
-    }
-    .fw-col[data-items="3"] .pc-fav-top,
-    .fw-col[data-items="4"] .pc-fav-top {
-      height: 94px !important;
-    }
-    .fw-col[data-items="3"] .fw-t-svg,
-    .fw-col[data-items="4"] .fw-t-svg {
-      max-height: 76px !important;
     }
 
     /* Общие элементы управления */
@@ -653,6 +686,7 @@
       }
       .fw-col {
         height: auto;
+        overflow: visible;
       }
       .fw-brand-sub {
         display: none;
@@ -683,6 +717,7 @@
         <span class="fw-brand-sub">Рабочее пространство плавного потока</span>
       </div>
       <div class="fw-top-actions">
+        <button type="button" id="fw-home-btn" class="fw-top-btn" title="Вернуть все блоки на штатные места">🏠 Штатные места</button>
         <button type="button" id="fw-cols-btn" class="fw-top-btn" title="Переключить число колонок">📐 Колонки: Авто</button>
         <button type="button" id="fw-lock-btn" class="fw-top-btn">🔓 Сетка открыта</button>
         <button type="button" id="fw-settings-btn" class="fw-top-btn">⚙️ Модули и JSON</button>
