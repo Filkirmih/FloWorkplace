@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no,viewport-fit=cover">
+  <meta name="theme-color" content="#0d1015">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>Flow Workplace</title>
+  <link id="initFav" rel="icon" type="image/svg+xml">
+  <script>
+    document.getElementById('initFav').href = 'data:image/svg+xml,' +
+      encodeURIComponent('<svg xmlns="http://w3.org" viewBox="0 0 64 64">' +
+      '<defs><linearGradient id="g" x1="0%" y1="100%" x2="100%" y2="0%">' +
+      '<stop offset="0%" stop-color="#6d5dfc"/>' +
+      '<stop offset="55%" stop-color="#a29bfe"/>' +
+      '<stop offset="100%" stop-color="#ffffff"/></linearGradient></defs>' +
+      '<rect width="64" height="64" rx="16" fill="#181a1f"/>' +
+      '<g fill="none" stroke="url(#g)">' +
+      '<circle cx="32" cy="32" r="23" stroke-width="2.6" opacity=".85"/>' +
+      '<circle cx="32" cy="32" r="17" stroke-width="3"/>' +
+      '<circle cx="32" cy="32" r="11.5" stroke-width="2.4" opacity=".8"/>' +
+      '</g></svg>');
+  </script>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- Анимированный фон -->
+  <div id="ambient-bg">
+    <div class="bg-glow"></div>
+    <div class="flow-waves wave-back">
+      <svg viewBox="0 0 2880 320" preserveAspectRatio="none">
+        <path fill="#38bdf8" fill-opacity=".14" d="M0,160 C360,90 360,230 720,160 C1080,90 1080,230 1440,160 C1800,90 1800,230 2160,160 C2520,90 2520,230 2880,160 L2880,320 L0,320 Z"/>
+      </svg>
+    </div>
+    <div class="flow-waves">
+      <svg viewBox="0 0 2880 320" preserveAspectRatio="none">
+        <path fill="#00d2ff" fill-opacity=".2" d="M0,175 C360,245 360,105 720,175 C1080,245 1080,105 1440,175 C1800,245 1800,105 2160,175 C2520,245 2520,105 2880,175 L2880,320 L0,320 Z"/>
+      </svg>
+    </div>
+  </div>
+
+  <!-- Уровень 1: Верхняя панель статуса и навигации -->
+  <header class="wp-topbar" id="wpTopbar"></header>
+
+  <!-- Уровень 2: Основная рабочая сетка (Drag-and-Drop Grid) -->
+  <main class="wp-main">
+    <div class="wp-grid" id="wpGrid"></div>
+  </main>
+
+  <!-- Уровень 3: Зона тостов и модальное окно настроек -->
+  <div class="wp-toast-stack" id="wpToasts"></div>
+  <div class="wp-modal-backdrop" id="wpModalBackdrop"></div>
+
+  <!-- Подключение ядра и модулей -->
+  <script src="workspace.js"></script>
+  <script src="timer.js"></script>
+  <script src="media.js"></script>
+  <script>
+    window.FlowCore.boot();
+  </script>
+</body>
+</html>
