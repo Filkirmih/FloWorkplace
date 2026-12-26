@@ -1,13 +1,23 @@
 /**
  * Ядро рабочего пространства Flow Workplace (workspace.js)
- * Скрытие пустых столбцов, точный расчёт колонок по реальной правой границе блоков,
- * слоты для пустых промежутков и защищённый режим просмотра.
+ * Постоянное сохранение раскладки блоков (с авто-миграцией и резервной копией),
+ * история изменений Undo ("Шаг назад" / Ctrl+Z) и подсветка перемещённого блока.
  */
 
 (function () {
   'use strict';
 
-  const CONFIG_KEY = 'flow_workplace_config_v17';
+  // Единый постоянный ключ — больше не сбрасывается при обновлениях скриптов
+  const STORAGE_KEY = 'flow_workplace_layout_permanent';
+  const BACKUP_KEY = 'flow_workplace_layout_backup';
+  const LEGACY_KEYS = [
+    'flow_workplace_config_v17',
+    'flow_workplace_config_v16',
+    'flow_workplace_config_v15',
+    'flow_workplace_config_v14',
+    'flow_workplace_config_v13',
+    'flow_workplace_config_v12'
+  ];
 
   const COMPACT_BAR_WIDGETS = new Set(['media-header', 'favorites']);
 
@@ -67,9 +77,13 @@
   const widgets = new Map();
   const mountedCards = new Map();
   const bus = new Map();
+  const historyStack = [];
+  const MAX_HISTORY = 30;
+
   let draggedId = null;
   let expandedId = null;
   let expandedPlaceholder = null;
+  let lastMovedId = null;
 
   const resizeObserver = typeof ResizeObserver !== 'undefined'
     ? new ResizeObserver((entries) => {
@@ -107,7 +121,78 @@
     });
   }
 
-  // --- 2. Раскрытие блока поверх фона ---
+  // --- 2. История шагов (Undo / Шаг назад) ---
+  function pushHistory() {
+    const snapshot = JSON.stringify(config);
+    if (historyStack.length && historyStack[historyStack.length - 1] === snapshot) {
+      return;
+    }
+    historyStack.push(snapshot);
+    if (historyStack.length > MAX_HISTORY) {
+      historyStack.shift();
+    }
+    updateToolbarUI();
+  }
+
+  function undoLayout() {
+    if (!historyStack.length) return;
+    collapseExpandedWidget();
+    const prevRaw = historyStack.pop();
+    try {
+      const parsed = JSON.parse(prevRaw);
+      config = sanitizeConfig(parsed);
+      saveConfig();
+      renderWorkspace();
+    } catch (e) {}
+    updateToolbarUI();
+  }
+
+  // --- 3. Постоянное сохранение и восстановление конфигурации ---
+  function sanitizeConfig(parsed) {
+    const base = buildHomeConfig();
+    if (!parsed || typeof parsed !== 'object') return base;
+    return {
+      locked: Boolean(parsed.locked),
+      colMode: [2, 3, 4].includes(parsed.colMode) ? parsed.colMode : 'auto',
+      columns: Array.isArray(parsed.columns) && parsed.columns.length >= 3
+        ? parsed.columns.map((c) => (Array.isArray(c) ? [...c] : []))
+        : base.columns,
+      spans: { ...base.spans, ...(parsed.spans || {}) },
+      spanStarts: parsed.spanStarts && typeof parsed.spanStarts === 'object' ? { ...parsed.spanStarts } : {},
+      visible: { ...base.visible, ...(parsed.visible || {}) }
+    };
+  }
+
+  function loadConfig() {
+    try {
+      let raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(BACKUP_KEY);
+      if (!raw) {
+        for (const legacyKey of LEGACY_KEYS) {
+          const legacyRaw = localStorage.getItem(legacyKey);
+          if (legacyRaw) {
+            raw = legacyRaw;
+            break;
+          }
+        }
+      }
+      if (!raw) return buildHomeConfig();
+      const cfg = sanitizeConfig(JSON.parse(raw));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(cfg));
+      return cfg;
+    } catch (e) {
+      return buildHomeConfig();
+    }
+  }
+
+  function saveConfig() {
+    try {
+      const serialized = JSON.stringify(config);
+      localStorage.setItem(STORAGE_KEY, serialized);
+      localStorage.setItem(BACKUP_KEY, serialized);
+    } catch (e) {}
+  }
+
+  // --- 4. Раскрытие блока поверх фона ---
   function expandWidget(id) {
     if (expandedId === id) {
       collapseExpandedWidget();
@@ -168,34 +253,7 @@
     expandedId = null;
   }
 
-  // --- 3. Конфигурация колонок и скрытие пустых столбцов ---
-  function loadConfig() {
-    try {
-      const raw = localStorage.getItem(CONFIG_KEY);
-      if (!raw) return buildHomeConfig();
-      const parsed = JSON.parse(raw);
-      const base = buildHomeConfig();
-      return {
-        locked: Boolean(parsed.locked),
-        colMode: [2, 3, 4].includes(parsed.colMode) ? parsed.colMode : 'auto',
-        columns: Array.isArray(parsed.columns) && parsed.columns.length >= 3
-          ? parsed.columns.map((c) => (Array.isArray(c) ? [...c] : []))
-          : base.columns,
-        spans: { ...base.spans, ...(parsed.spans || {}) },
-        spanStarts: parsed.spanStarts && typeof parsed.spanStarts === 'object' ? { ...parsed.spanStarts } : {},
-        visible: { ...base.visible, ...(parsed.visible || {}) }
-      };
-    } catch (e) {
-      return buildHomeConfig();
-    }
-  }
-
-  function saveConfig() {
-    try {
-      localStorage.setItem(CONFIG_KEY, JSON.stringify(config));
-    } catch (e) {}
-  }
-
+  // --- 5. Управление сеткой и перемещениями ---
   function findWidgetLocation(id) {
     for (let c = 0; c < config.columns.length; c++) {
       const idx = config.columns[c].indexOf(id);
@@ -214,10 +272,8 @@
     }
     if (visibleIds.length <= 1) return 1;
 
-    // Вычисляем реальный максимальный занятый столбец (1..4) — пустые столбцы справа не создаются
     let maxUsedCol = visibleIds.length <= 2 ? 2 : 3;
 
-    // Если в 4-м столбце реально лежит видимый обычный блок
     const hasCol4Narrow = (config.columns[3] || []).some(
       (id) => config.visible[id] && widgets.has(id) && (Number(config.spans[id]) || 1) === 1
     );
@@ -225,7 +281,6 @@
       maxUsedCol = 4;
     }
 
-    // Если какой-то расширенный блок (span > 1) доходит до 4-го столбца (start + span - 1 >= 4)
     visibleIds.forEach((id) => {
       const span = Math.max(1, Number(config.spans[id]) || 1);
       if (span > 1) {
@@ -276,6 +331,8 @@
       return false;
     }
 
+    pushHistory();
+
     if (loc) {
       config.columns[loc.colIdx].splice(loc.itemIdx, 1);
       if (loc.colIdx === targetColIdx && targetItemIdx !== null && loc.itemIdx < targetItemIdx) {
@@ -290,7 +347,6 @@
     }
 
     if (span > 1) {
-      const visibleIds = [...widgets.keys()].filter((id) => config.visible[id]);
       const maxAllowedCols = [2, 3, 4].includes(config.colMode) ? config.colMode : 4;
       const clampedSpan = Math.min(maxAllowedCols, span);
       const desiredStart = forceWideStart !== null ? forceWideStart : (targetColIdx + 1);
@@ -301,6 +357,7 @@
       delete config.spanStarts[widgetId];
     }
 
+    lastMovedId = widgetId;
     saveConfig();
     renderWorkspace();
     return true;
@@ -322,6 +379,7 @@
     if (delta > 0) {
       const nextSpan = Math.min(maxAllowedCols, currentSpan + 1);
       if (nextSpan === currentSpan) return;
+      pushHistory();
 
       const desiredEnd = currentStart + nextSpan - 1;
       if (desiredEnd <= maxAllowedCols) {
@@ -334,6 +392,7 @@
     } else if (delta < 0) {
       const nextSpan = Math.max(1, currentSpan - 1);
       if (nextSpan === currentSpan) return;
+      pushHistory();
 
       config.spans[widgetId] = nextSpan;
       if (nextSpan === 1) {
@@ -344,12 +403,14 @@
       }
     }
 
+    lastMovedId = widgetId;
     saveConfig();
     renderWorkspace();
   }
 
   function restoreHomeLayout() {
     collapseExpandedWidget();
+    pushHistory();
     const currentVisible = { ...config.visible };
     const currentLocked = config.locked;
     config = buildHomeConfig();
@@ -370,7 +431,7 @@
     saveConfig();
     renderWorkspace();
   }
-  // --- 4. Регистрация и создание карточек виджетов ---
+  // --- 6. Регистрация и создание карточек виджетов ---
   function registerWidget(def) {
     if (!def || !def.id || typeof def.mount !== 'function') return;
 
@@ -464,6 +525,7 @@
     card.querySelector('[data-act="hide"]').addEventListener('click', (e) => {
       e.stopPropagation();
       if (expandedId === id) collapseExpandedWidget();
+      pushHistory();
       config.visible[id] = false;
       config.spans[id] = 1;
       delete config.spanStarts[id];
@@ -538,6 +600,7 @@
           moveWidgetTo(draggedId, rightStart - 1, null, rightStart);
           return;
         } else {
+          pushHistory();
           config.spanStarts[id] = targetStart + draggedSpan;
           moveWidgetTo(draggedId, 0, null, 1);
           return;
@@ -550,6 +613,7 @@
           moveWidgetTo(draggedId, targetStart - 2, null);
           return;
         } else if (targetSpan < 4) {
+          pushHistory();
           config.spanStarts[id] = 2;
           moveWidgetTo(draggedId, 0, null);
           return;
@@ -650,6 +714,12 @@
     card.draggable = !config.locked;
     card.classList.toggle('is-wide-card', Boolean(wideMeta));
 
+    if (lastMovedId === id) {
+      card.classList.remove('is-just-moved');
+      void card.offsetWidth;
+      card.classList.add('is-just-moved');
+    }
+
     if (wideMeta) {
       card.style.setProperty('--wide-start', String(wideMeta.mappedStart));
       card.style.setProperty('--wide-span', String(wideMeta.mappedSpan));
@@ -690,7 +760,6 @@
       }
     }
 
-    // 1. Собираем все широкие блоки (span > 1) и обычные блоки по исходным столбцам
     const wideEntries = [];
     const seenWide = new Set();
 
@@ -718,8 +787,7 @@
       });
     }
 
-    // 2. Определяем, какие столбцы реально заняты, и СКРЫВАЕМ полностью пустые столбцы
-    const nonEmptyCols = []; // массив исходных 1-based индексов непустых столбцов
+    const nonEmptyCols = [];
     for (let c1 = 1; c1 <= rawColCount; c1++) {
       const hasNarrow = bucketItems[c1 - 1].length > 0;
       const hasWideCover = wideEntries.some((w) => c1 >= w.start && c1 < w.start + w.span);
@@ -731,7 +799,7 @@
       nonEmptyCols.push(1);
     }
 
-    const colMap = new Map(); // исходный 1-based столбец -> плотный 1-based столбец без пустых колонок
+    const colMap = new Map();
     nonEmptyCols.forEach((origC1, idx) => colMap.set(origC1, idx + 1));
 
     const visibleColCount = nonEmptyCols.length;
@@ -743,7 +811,6 @@
     updateToolbarUI();
     board.innerHTML = '';
 
-    // 3. Укладываем широкие блоки по строкам с учётом уплотнённых столбцов
     const rowOccupiedCols = [];
     const maxRowPerCol = new Array(visibleColCount + 1).fill(0);
 
@@ -797,7 +864,6 @@
       }
     });
 
-    // 4. Явные слоты-приёмники для свободных промежутков в рядах широких блоков
     for (let r = 0; r < wideRowCount; r++) {
       const occ = rowOccupiedCols[r] || new Set();
       nonEmptyCols.forEach((origC1, idx) => {
@@ -809,7 +875,6 @@
       });
     }
 
-    // 5. Отрисовываем только непустые вертикальные столбцы
     nonEmptyCols.forEach((origC1, idx) => {
       const mappedC1 = idx + 1;
       const realColIdx = origC1 - 1;
@@ -852,10 +917,20 @@
       colEl.appendChild(createDropZone(realColIdx));
       board.appendChild(colEl);
     });
+
+    lastMovedId = null;
   }
 
-  // --- 5. Верхняя панель, модальное окно и JSON-бэкап ---
+  // --- 7. Верхняя панель, модальное окно и JSON-бэкап ---
   function updateToolbarUI() {
+    const undoBtn = document.getElementById('fw-undo-btn');
+    if (undoBtn) {
+      undoBtn.disabled = historyStack.length === 0;
+      undoBtn.title = historyStack.length > 0
+        ? `Отменить последнее действие (доступно шагов: ${historyStack.length})`
+        : 'Нет действий для отмены';
+    }
+
     const lockBtn = document.getElementById('fw-lock-btn');
     if (lockBtn) {
       lockBtn.textContent = config.locked ? '🔒 Сетка закрыта' : '🔓 Сетка открыта';
@@ -870,6 +945,7 @@
   }
 
   function cycleColumnMode() {
+    pushHistory();
     const order = ['auto', 2, 3, 4];
     const next = order[(order.indexOf(config.colMode) + 1) % order.length];
     config.colMode = next;
@@ -902,6 +978,7 @@
         <span class="fw-modal-col-badge">${info}</span>
       `;
       row.querySelector('input').addEventListener('change', (e) => {
+        pushHistory();
         config.visible[def.id] = e.target.checked;
         if (!e.target.checked) {
           config.spans[def.id] = 1;
@@ -924,7 +1001,7 @@
   function exportJson() {
     const payload = {
       app: 'Flow Workplace',
-      version: 17,
+      version: 18,
       exportedAt: new Date().toISOString(),
       workspaceConfig: config,
       storage: {}
@@ -960,7 +1037,9 @@
           });
         }
         if (data && data.workspaceConfig) {
-          localStorage.setItem(CONFIG_KEY, JSON.stringify(data.workspaceConfig));
+          const sanitized = sanitizeConfig(data.workspaceConfig);
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(sanitized));
+          localStorage.setItem(BACKUP_KEY, JSON.stringify(sanitized));
         }
         window.location.reload();
       } catch (err) {
@@ -981,6 +1060,7 @@
   }
 
   function init() {
+    const undoBtn = document.getElementById('fw-undo-btn');
     const homeBtn = document.getElementById('fw-home-btn');
     const colsBtn = document.getElementById('fw-cols-btn');
     const lockBtn = document.getElementById('fw-lock-btn');
@@ -993,6 +1073,7 @@
     const importFile = document.getElementById('fw-import-file');
     const resetBtn = document.getElementById('fw-reset-layout');
 
+    if (undoBtn) undoBtn.addEventListener('click', undoLayout);
     if (homeBtn) homeBtn.addEventListener('click', restoreHomeLayout);
     if (colsBtn) colsBtn.addEventListener('click', cycleColumnMode);
     if (lockBtn) {
@@ -1016,6 +1097,12 @@
       if (e.key === 'Escape' && expandedId) {
         collapseExpandedWidget();
       }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.target.closest('input, textarea')) {
+        if (historyStack.length > 0) {
+          e.preventDefault();
+          undoLayout();
+        }
+      }
     });
     if (exportBtn) exportBtn.addEventListener('click', exportJson);
     if (importBtn && importFile) {
@@ -1028,6 +1115,7 @@
     if (resetBtn) {
       resetBtn.addEventListener('click', () => {
         collapseExpandedWidget();
+        pushHistory();
         config = buildHomeConfig();
         saveConfig();
         for (const card of mountedCards.values()) {
@@ -1058,6 +1146,7 @@
   window.FlowWorkspace = {
     registerWidget,
     restoreHomeLayout,
+    undoLayout,
     expandWidget,
     collapseExpandedWidget,
     getCardElement: (id) => mountedCards.get(id) || null,
