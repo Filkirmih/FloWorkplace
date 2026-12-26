@@ -654,8 +654,8 @@
     const wideRowCount = rowOccupiedCols.length;
     const totalRows = wideRowCount + 1;
 
-    if (wideRowCount > 0) {
-      const rowDefs = Array(wideRowCount).fill('auto').join(' ') + ' minmax(0, 1fr)';
+        if (wideRowCount > 0) {
+      const rowDefs = Array(wideRowCount).fill('minmax(min-content, auto)').join(' ') + ' minmax(0, 1fr)';
       board.style.gridTemplateRows = rowDefs;
     } else {
       board.style.gridTemplateRows = 'minmax(0, 1fr)';
@@ -678,6 +678,15 @@
           bucketItems[targetBucket].push(id);
         }
       });
+    }
+
+    const anyNarrowWidgets = bucketItems.some((arr) => arr.length > 0);
+    if (wideRowCount > 0 && !anyNarrowWidgets) {
+      board.style.gridTemplateRows = Array(wideRowCount).fill('minmax(0, 1fr)').join(' ');
+    } else if (wideRowCount > 0) {
+      board.style.gridTemplateRows = Array(wideRowCount).fill('minmax(min-content, auto)').join(' ') + ' minmax(0, 1fr)';
+    } else {
+      board.style.gridTemplateRows = 'minmax(0, 1fr)';
     }
 
     for (let c = 0; c < colCount; c++) {
