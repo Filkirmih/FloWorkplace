@@ -320,8 +320,8 @@
     }
 
     /* Карточка виджета */
-    .fw-widget {
-      grid-column: span var(--span, 1);
+        .fw-widget {
+      grid-column: var(--col-start, auto) / span var(--span, 1);
       background: var(--card);
       backdrop-filter: blur(14px);
       -webkit-backdrop-filter: blur(14px);
