@@ -1,13 +1,13 @@
 /**
  * Ядро рабочего пространства Flow Workplace (workspace.js)
- * Авто-добавление 4-го столбца при двух двойных блоках рядом,
- * вставка перед широким блоком со сдвигом вправо и просторный режим просмотра.
+ * Поддержка вставки блоков в пустые промежутки между широкими блоками (.fw-gap-slot),
+ * авто-добавление 4-го столбца и просторный режим просмотра.
  */
 
 (function () {
   'use strict';
 
-  const CONFIG_KEY = 'flow_workplace_config_v15';
+  const CONFIG_KEY = 'flow_workplace_config_v16';
 
   const COMPACT_BAR_WIDGETS = new Set(['media-header', 'favorites']);
 
@@ -107,7 +107,7 @@
     });
   }
 
-  // --- 2. Раскрытие блока поверх фона (с отменой уплотнения) ---
+  // --- 2. Раскрытие блока поверх фона ---
   function expandWidget(id) {
     if (expandedId === id) {
       collapseExpandedWidget();
@@ -602,6 +602,36 @@
     return zone;
   }
 
+  // Явный приёмник для пустых промежутков между широкими блоками в верхних рядах
+  function createGapSlot(row1Based, col1Based) {
+    const slot = document.createElement('div');
+    slot.className = 'fw-gap-slot';
+    slot.textContent = 'Поставить сюда';
+    slot.style.gridRow = `${row1Based} / span 1`;
+    slot.style.gridColumn = `${col1Based} / span 1`;
+
+    slot.addEventListener('dragover', (e) => {
+      if (config.locked || !draggedId) return;
+      e.preventDefault();
+      slot.classList.add('is-over');
+    });
+
+    slot.addEventListener('dragleave', () => {
+      slot.classList.remove('is-over');
+    });
+
+    slot.addEventListener('drop', (e) => {
+      if (config.locked || !draggedId) return;
+      e.preventDefault();
+      e.stopPropagation();
+      clearDragFeedback();
+      // Ставим перетаскиваемый блок в начало этого столбца (0-я позиция)
+      moveWidgetTo(draggedId, col1Based - 1, 0);
+    });
+
+    return slot;
+  }
+
   function prepareCard(id, colCount, wideMeta) {
     const def = widgets.get(id);
     const rawSpan = Math.max(1, Number(config.spans[id]) || 1);
@@ -738,6 +768,18 @@
       }
     });
 
+    // Создаём явные слоты-приёмники для свободных промежутков в рядах широких блоков
+    for (let r = 0; r < wideRowCount; r++) {
+      const occ = rowOccupiedCols[r] || new Set();
+      for (let c1 = 1; c1 <= colCount; c1++) {
+        // Если клетка (r+1, c1) не занята широким блоком И над ней не начался обычный столбец
+        const colStartsAtRow = maxRowPerCol[c1] + 1;
+        if (!occ.has(c1) && colStartsAtRow > r + 1) {
+          board.appendChild(createGapSlot(r + 1, c1));
+        }
+      }
+    }
+
     for (let c = 0; c < colCount; c++) {
       const col1Based = c + 1;
       const startRow = maxRowPerCol[col1Based] + 1;
@@ -756,7 +798,7 @@
 
       colEl.addEventListener('drop', (e) => {
         if (config.locked || !draggedId) return;
-        if (e.target.closest('.fw-widget') || e.target.closest('.fw-drop-zone')) return;
+        if (e.target.closest('.fw-widget') || e.target.closest('.fw-drop-zone') || e.target.closest('.fw-gap-slot')) return;
         e.preventDefault();
         clearDragFeedback();
         moveWidgetTo(draggedId, c, null);
@@ -851,7 +893,7 @@
   function exportJson() {
     const payload = {
       app: 'Flow Workplace',
-      version: 15,
+      version: 16,
       exportedAt: new Date().toISOString(),
       workspaceConfig: config,
       storage: {}
