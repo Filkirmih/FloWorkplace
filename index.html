@@ -193,16 +193,21 @@
       display: inline-flex;
       align-items: center;
       gap: 5px;
-      transition: background .2s, border-color .2s, transform .12s;
+      transition: background .2s, border-color .2s, transform .12s, opacity .2s;
     }
 
-    .fw-top-btn:hover {
+    .fw-top-btn:hover:not(:disabled) {
       background: rgba(255, 255, 255, .1);
       border-color: rgba(255, 255, 255, .22);
     }
 
-    .fw-top-btn:active {
+    .fw-top-btn:active:not(:disabled) {
       transform: scale(.97);
+    }
+
+    .fw-top-btn:disabled {
+      opacity: .38;
+      cursor: default;
     }
 
     .fw-top-btn.is-locked {
@@ -284,7 +289,7 @@
       color: #eaf8f0 !important;
     }
 
-        /* Слот для вставки карточки в пустой промежуток между широкими блоками */
+    /* Слот для вставки карточки в пустой промежуток между широкими блоками */
     .fw-gap-slot {
       display: none;
       border-radius: 20px;
@@ -413,6 +418,21 @@
     .fw-widget.is-drag-over {
       border-color: var(--work);
       box-shadow: 0 0 0 2px rgba(91, 155, 213, .45), 0 8px 22px rgba(0, 0, 0, .35);
+    }
+
+    .fw-widget.is-just-moved {
+      animation: fwHighlightDrop 1.2s ease-out;
+    }
+
+    @keyframes fwHighlightDrop {
+      0% {
+        border-color: var(--rest);
+        box-shadow: 0 0 0 3px rgba(104, 184, 142, .55), 0 12px 28px rgba(0, 0, 0, .45);
+      }
+      100% {
+        border-color: var(--brd);
+        box-shadow: 0 8px 22px rgba(0, 0, 0, .3);
+      }
     }
 
     .fw-widget.overtime-1 {
@@ -908,6 +928,7 @@
         <span class="fw-brand-sub">Рабочее пространство плавного потока</span>
       </div>
       <div class="fw-top-actions">
+        <button type="button" id="fw-undo-btn" class="fw-top-btn" title="Отменить последнее изменение сетки (Ctrl+Z)" disabled>↶ Шаг назад</button>
         <button type="button" id="fw-home-btn" class="fw-top-btn" title="Вернуть все блоки на штатные места">🏠 Штатные места</button>
         <button type="button" id="fw-cols-btn" class="fw-top-btn" title="Переключить число колонок">📐 Колонки: Авто</button>
         <button type="button" id="fw-lock-btn" class="fw-top-btn">🔓 Сетка открыта</button>
