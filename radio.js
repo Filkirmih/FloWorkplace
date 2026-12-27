@@ -7,7 +7,7 @@
 
   const STORAGE_KEY = 'flow_radio_state_v1';
 
-  const DEFAULT_STATIONS = [
+    const DEFAULT_STATIONS = [
     { id: 'def_1', name: 'Lofi Hip Hop Radio',   tag: 'Chill · Beats', url: 'https://ilovemusic.de' },
     { id: 'def_2', name: 'Deep House Lounge',    tag: 'Deep · Club',   url: 'https://ilovemusic.de' },
     { id: 'def_3', name: 'Chillout & Ambient',   tag: 'Space · Relax', url: 'https://somafm.com' },
