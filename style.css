@@ -31,6 +31,8 @@
   --btn-sm-h: 27px;
   --radius-card: 18px;
   --radius-btn: 10px;
+  --sw-h: 54px;
+  --sw-bottom: 10px;
 }
 
 @media (max-height: 860px) {
@@ -50,6 +52,8 @@
     --btn-h: 28px;
     --btn-sm-h: 24px;
     --radius-card: 15px;
+    --sw-h: 44px;
+    --sw-bottom: 6px;
   }
 }
 
@@ -157,6 +161,10 @@ body.bg-sleep * {
   flex-direction: column;
   gap: var(--gap-shell);
   min-height: 0;
+}
+
+body.has-shift-walk .fw-shell {
+  height: calc(100% - var(--sw-h) - var(--sw-bottom));
 }
 
 /* Верхняя панель управления */
@@ -686,985 +694,514 @@ input[type="range"].rest-slider::-moz-range-thumb { background: var(--rest); }
   .fw-col { height: auto; }
   .fw-brand-sub { display: none; }
 }
-(() => {
-  'use strict';
-
-  const STORAGE_KEY = 'flow_shift_walk_v1';
-
-  const DEFAULT_STATE = {
-    visible: true,
-    voiceEnabled: true,
-    gender: 'male',
-    workDays: [1, 2, 3, 4, 5],
-    start: '09:00',
-    lunch: '13:00',
-    lunchNote: 'Обеденный перерыв — время подкрепиться и отвлечься от экрана',
-    end: '18:00',
-    events: []
-  };
-
-  let state = loadState();
-  let rootEl = null;
-  let canvasEl = null;
-  let ctx = null;
-  let activePopover = null;
-  let tickTimer = null;
-  let rafId = null;
-  let lastFrameTime = 0;
-
-  let lastSpokenKey = '';
-  let cachedVoices = [];
-  let acCtx = null;
-
-  const NON_HUMAN_LEXICON = {
-    start:   { urgent: false, word: 'Бэ-лло! Ла-бу-да!' },
-    lunch:   { urgent: true,  word: 'Па-па-я-я! Ням-ба-на-на!' },
-    meeting: { urgent: true,  word: 'Би-до! Би-до! Ту-лу-ла!' },
-    end:     { urgent: true,  word: 'Уи-и-и-ха! Чао-ба-мби-но!' },
-    poke:    { urgent: false, word: 'Пу-па-йе? Хи-хи!' }
-  };
-
-  function loadVoices() {
-    if ('speechSynthesis' in window) {
-      cachedVoices = window.speechSynthesis.getVoices() || [];
-    }
-  }
-  if ('speechSynthesis' in window) {
-    loadVoices();
-    window.speechSynthesis.onvoiceschanged = loadVoices;
-  }
-
-  function pickVoiceForGender(gender) {
-    if (!cachedVoices.length) loadVoices();
-    const ru = cachedVoices.filter(v => /ru/i.test(v.lang));
-    const pool = ru.length ? ru : cachedVoices;
-    if (!pool.length) return null;
-
-    const femaleRx = /(irina|svetlana|milena|elena|anna|katya|female|woman|zira|victoria|samantha|google русский)/i;
-    const maleRx = /(dmitry|pavel|maxim|yuri|ivan|alex|male|man|david|mark|daniel)/i;
-
-    if (gender === 'female') {
-      return pool.find(v => femaleRx.test(v.name)) || pool[0];
-    }
-    return pool.find(v => maleRx.test(v.name)) || pool.find(v => !femaleRx.test(v.name)) || pool[0];
-  }
-
-  function speakFallbackSynth(word, isUrgent) {
-    const Ctx = window.AudioContext || window.webkitAudioContext;
-    if (!Ctx) return;
-    if (!acCtx) acCtx = new Ctx();
-    if (acCtx.state === 'suspended') acCtx.resume().catch(() => {});
-
-    const isF = state.gender === 'female';
-    const baseFreq = isF ? 310 : 145;
-    const chars = word.replace(/[^а-яА-Яa-zA-Z]/g, '').slice(0, isUrgent ? 15 : 9);
-    let t = acCtx.currentTime + 0.02;
-
-    for (let i = 0; i < chars.length; i++) {
-      const ch = chars[i].toLowerCase();
-      const isVowel = /[аеёиоуыэюяaeiouy]/.test(ch);
-      const dur = isVowel ? 0.072 : 0.038;
-      const osc = acCtx.createOscillator();
-      const lp = acCtx.createBiquadFilter();
-      const gain = acCtx.createGain();
-
-      osc.type = 'triangle';
-      const pitchShift = isUrgent && i >= chars.length - 3
-        ? 1.26
-        : (0.94 + ((ch.charCodeAt(0) % 7) * 0.035));
-      osc.frequency.setValueAtTime(baseFreq * pitchShift, t);
-      osc.frequency.linearRampToValueAtTime(baseFreq * pitchShift * 1.07, t + dur);
-
-      lp.type = 'lowpass';
-      lp.frequency.setValueAtTime(isF ? 1120 : 680, t);
-
-      gain.gain.setValueAtTime(0.0001, t);
-      gain.gain.linearRampToValueAtTime(isUrgent ? 0.28 : 0.20, t + 0.012);
-      gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-
-      osc.connect(lp);
-      lp.connect(gain);
-      gain.connect(acCtx.destination);
-      osc.start(t);
-      osc.stop(t + dur + 0.01);
-      t += dur + 0.016;
-    }
-  }
-
-  function speakNonHuman(kind = 'poke', force = false) {
-    const entry = NON_HUMAN_LEXICON[kind] || NON_HUMAN_LEXICON.poke;
-
-    phys.lookHold = Math.max(phys.lookHold, entry.urgent ? 3.2 : 1.8);
-    phys.mouthTalkTimer = entry.urgent ? 2.0 : 1.0;
-
-    if (!state.voiceEnabled && !force) return;
-
-    window.FlowWorkspace?.emit('media:duck', { hold: 2200 });
-    window.FlowMedia?.duck?.(2200);
-
-    if ('speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-      const utter = new SpeechSynthesisUtterance(entry.word);
-      const voice = pickVoiceForGender(state.gender);
-      if (voice) utter.voice = voice;
-      utter.lang = 'ru-RU';
-      utter.pitch = state.gender === 'female' ? 1.58 : 0.96;
-      utter.rate = entry.urgent ? 1.16 : 1.10;
-      utter.volume = 1.0;
-      utter.onend = () => { phys.mouthTalkTimer = 0; };
-      utter.onerror = () => speakFallbackSynth(entry.word, entry.urgent);
-      window.speechSynthesis.speak(utter);
-    } else {
-      speakFallbackSynth(entry.word, entry.urgent);
-    }
-  }
-
-  const NOTIF_THEMES = {
-    lunch:   { bg1: '#2a1f10', bg2: '#181410', accent: '#e5c05b', glow: 'rgba(229,192,91,.38)', tag: 'ОБЕДЕННЫЙ ПЕРЕРЫВ' },
-    meeting: { bg1: '#102236', bg2: '#0f1622', accent: '#5b9bd5', glow: 'rgba(91,155,213,.40)', tag: 'ВСТРЕЧА ПО РАСПИСАНИЮ' },
-    end:     { bg1: '#10291e', bg2: '#0e1714', accent: '#68b88e', glow: 'rgba(104,184,142,.40)', tag: 'КОНЕЦ РАБОЧЕГО ДНЯ' }
-  };
-
-  function makeNotifBanner(kind, iconEmoji, title, timeStr) {
-    const th = NOTIF_THEMES[kind] || NOTIF_THEMES.meeting;
-    const c = document.createElement('canvas');
-    c.width = 360;
-    c.height = 180;
-    const x = c.getContext('2d');
-
-    const bg = x.createLinearGradient(0, 0, 360, 180);
-    bg.addColorStop(0, th.bg1);
-    bg.addColorStop(1, th.bg2);
-    x.fillStyle = bg;
-    x.fillRect(0, 0, 360, 180);
-
-    const rad = x.createRadialGradient(290, 50, 10, 290, 50, 140);
-    rad.addColorStop(0, th.glow);
-    rad.addColorStop(1, 'rgba(0,0,0,0)');
-    x.fillStyle = rad;
-    x.fillRect(0, 0, 360, 180);
-
-    x.fillStyle = th.accent;
-    x.fillRect(0, 0, 8, 180);
-
-    x.strokeStyle = th.accent;
-    x.lineWidth = 2;
-    x.globalAlpha = 0.35;
-    x.beginPath();
-    x.moveTo(24, 146);
-    x.quadraticCurveTo(180, 122, 336, 146);
-    x.stroke();
-    x.globalAlpha = 1;
-
-    x.font = 'bold 11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-    x.fillStyle = th.accent;
-    x.fillText(th.tag, 26, 38);
-
-    x.font = 'bold 24px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-    x.fillStyle = '#f4f7fb';
-    x.fillText(`${iconEmoji} ${title}`.slice(0, 22), 26, 76);
-
-    x.font = '600 18px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-    x.fillStyle = th.accent;
-    x.fillText(`🕒 ${timeStr}`, 26, 110);
-
-    return c.toDataURL('image/png');
-  }
-
-  function sendSystemCallNotif(kind, iconEmoji, title, timeStr, body) {
-    if (!('Notification' in window) || Notification.permission !== 'granted') return;
-    try {
-      const bannerUrl = makeNotifBanner(kind, iconEmoji, title, timeStr);
-      const n = new Notification(`${iconEmoji} ${title} (${timeStr})`, {
-        body,
-        icon: bannerUrl,
-        image: bannerUrl,
-        tag: `flow-shift-${kind}-${timeStr}`,
-        renotify: true,
-        requireInteraction: true
-      });
-      n.onclick = () => { window.focus(); n.close(); };
-    } catch (e) {}
-  }
-
-  function checkMilestoneVoiceTriggers(metrics) {
-    if (!state.visible || !metrics || metrics.isDayOff) return;
-    const now = new Date();
-    const todayTag = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}`;
-
-    for (const ms of metrics.milestones) {
-      if (ms.diffMin === 0) {
-        const triggerKey = `${todayTag}_${ms.id}_${ms.time}`;
-        if (lastSpokenKey !== triggerKey) {
-          lastSpokenKey = triggerKey;
-          const kind = ms.id === 'sys_end' ? 'end'
-            : ms.id === 'sys_lunch' ? 'lunch'
-            : ms.id === 'sys_start' ? 'start' : 'meeting';
-          speakNonHuman(kind, false);
-          if (kind === 'lunch' || kind === 'meeting' || kind === 'end') {
-            sendSystemCallNotif(kind, ms.icon, ms.title, ms.time, ms.desc);
-          }
-        }
-        break;
-      }
-    }
-  }
-
-  const EGG_TYPES = ['ufo', 'superman', 'banana', 'dance', 'moonwalk', 'butterfly', 'sleep'];
-  const EGG_DURS = { ufo: 6.2, superman: 4.8, banana: 3.4, dance: 4.4, moonwalk: 4.6, butterfly: 4.8, sleep: 4.4 };
-
-  const phys = {
-    walkPhase: 0,
-    hairAngle: 0,
-    hairVel: 0,
-    tieAngle: 0,
-    tieVel: 0,
-    breath: 0,
-    lookAtUser: 0,
-    lookTimer: 2.5,
-    lookHold: 0,
-    mouthTalkTimer: 0,
-    egg: null,
-    eggTime: 0,
-    eggDur: 0,
-    nextEggTimer: 160 + Math.random() * 120
-  };
-
-  function startEasterEgg(type = null) {
-    const chosen = type || EGG_TYPES[Math.floor(Math.random() * EGG_TYPES.length)];
-    phys.egg = chosen;
-    phys.eggTime = 0;
-    phys.eggDur = EGG_DURS[chosen] || 4.6;
-  }
-
-  function loadState() {
-    try {
-      const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
-      if (!raw || typeof raw !== 'object') return structuredClone(DEFAULT_STATE);
-      return {
-        visible: raw.visible !== false,
-        voiceEnabled: raw.voiceEnabled !== false,
-        gender: raw.gender === 'female' ? 'female' : 'male',
-        workDays: Array.isArray(raw.workDays)
-          ? raw.workDays.map(Number).filter(d => d >= 0 && d <= 6)
-          : [1, 2, 3, 4, 5],
-        start: isValidTime(raw.start) ? raw.start : '09:00',
-        lunch: isValidTime(raw.lunch) ? raw.lunch : '13:00',
-        lunchNote: typeof raw.lunchNote === 'string' ? raw.lunchNote : DEFAULT_STATE.lunchNote,
-        end: isValidTime(raw.end) ? raw.end : '18:00',
-        events: Array.isArray(raw.events)
-          ? raw.events.filter(e => e && isValidTime(e.time) && typeof e.title === 'string').slice(0, 12)
-          : []
-      };
-    } catch (e) {
-      return structuredClone(DEFAULT_STATE);
-    }
-  }
-  function saveState() {
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
-  }
-
-  function isValidTime(str) { return typeof str === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(str); }
-  function timeToMin(str) { const [h, m] = String(str || '00:00').split(':').map(Number); return (h || 0) * 60 + (m || 0); }
-  function formatDurationMin(totalMin) {
-    const abs = Math.abs(Math.round(totalMin)), h = Math.floor(abs / 60), m = abs % 60;
-    if (h > 0 && m > 0) return `${h} ч ${m} мин`;
-    return h > 0 ? `${h} ч` : `${m} мин`;
-  }
-  function esc(str) {
-    return String(str || '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
-  }
-  function lerp(a, b, t) { return a + (b - a) * Math.max(0, Math.min(1, t)); }
-  function smoothstep(e0, e1, x) { const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t); }
-/**
- * Ядро модуля «Офисное здоровье» (health-core.js)
- * Стили вынесены в style.css. Поддерживает 3-зонный каркас карточки (Header / Viewport / Footer).
- */
-(() => {
-  'use strict';
-
-  const STORAGE_KEY = 'flow_health_core_v1';
-
-  const DEFAULT_PREFS = {
-    activeTab: 'water',
-    deferDuringFocus: true,
-    soundEnabled: true,
-    notifEnabled: true,
-    disabledTabs: []
-  };
-
-  let prefs = loadPrefs();
-  const tabs = new Map();
-  const tabStatus = new Map();
-  const deferredQueue = new Map();
-  let dom = {};
-  let cfgOpen = false;
-  let focusWatcherTimer = null;
-  let wasInFocus = false;
-  let currentMode = 'normal';
-
-  function loadPrefs() {
-    try {
-      const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
-      if (!raw || typeof raw !== 'object') return { ...DEFAULT_PREFS, disabledTabs: [] };
-      return {
-        activeTab: typeof raw.activeTab === 'string' ? raw.activeTab : 'water',
-        deferDuringFocus: raw.deferDuringFocus !== false,
-        soundEnabled: raw.soundEnabled !== false,
-        notifEnabled: raw.notifEnabled !== false,
-        disabledTabs: Array.isArray(raw.disabledTabs) ? raw.disabledTabs.filter((x) => typeof x === 'string') : []
-      };
-    } catch (e) {
-      return { ...DEFAULT_PREFS, disabledTabs: [] };
-    }
-  }
-
-  function savePrefs() {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
-    } catch (e) {}
-  }
-
-  function isTabEnabled(id) {
-    return !prefs.disabledTabs.includes(id);
-  }
-
-  function isUserInDeepFocus() {
-    const modeEl = document.querySelector('.fw-t-mode');
-    if (!modeEl || modeEl.offsetParent === null) return false;
-    return modeEl.classList.contains('work') || modeEl.classList.contains('pomo');
-  }
-
-  function playSoftCue() {
-    if (!prefs.soundEnabled) return;
-    window.FlowWorkspace?.emit('media:duck', { hold: 2000 });
-    window.FlowMedia?.duck?.(2000);
-    if (window.FlowTimerCore?.playSignal) {
-      window.FlowTimerCore.playSignal(0, false);
-    }
-  }
-
-  function makeHealthBanner(accentHex, bgHex, tagText, titleText, subText) {
-    const c = document.createElement('canvas');
-    c.width = 360;
-    c.height = 180;
-    const x = c.getContext('2d');
-    x.fillStyle = bgHex;
-    x.fillRect(0, 0, 360, 180);
-    x.fillStyle = accentHex;
-    x.fillRect(0, 0, 8, 180);
-    x.font = 'bold 11px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif';
-    x.fillStyle = accentHex;
-    x.fillText(tagText, 26, 40);
-    x.font = 'bold 21px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif';
-    x.fillStyle = '#f4f7fb';
-    x.fillText(String(titleText || '').slice(0, 26), 26, 80);
-    x.font = '500 14px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif';
-    x.fillStyle = '#9aa1b0';
-    x.fillText(String(subText || 'Flow Workplace · Офисное здоровье').slice(0, 38), 26, 118);
-    return c.toDataURL('image/png');
-  }
-
-  function deliverReminder(payload) {
-    const { tabId, title, body, accent = '#5b9bd5', bg = '#102236', tagLabel = 'ОФИСНОЕ ЗДОРОВЬЕ' } = payload;
-    if (!isTabEnabled(tabId)) return;
-    setTabAlert(tabId, true);
-    playSoftCue();
-
-    if (prefs.notifEnabled && 'Notification' in window && Notification.permission === 'granted') {
-      const image = makeHealthBanner(accent, bg, tagLabel, title, body);
-      try {
-        const n = new Notification(title, {
-          body,
-          icon: image,
-          image,
-          tag: `flow-health-${tabId}`,
-          renotify: true,
-          requireInteraction: true
-        });
-        n.onclick = () => {
-          window.focus();
-          switchTab(tabId);
-          n.close();
-        };
-      } catch (e) {}
-    }
-  }
-
-  function notify(payload) {
-    if (!payload || !payload.tabId || !isTabEnabled(payload.tabId)) return;
-    if (prefs.deferDuringFocus && isUserInDeepFocus()) {
-      deferredQueue.set(payload.tabId, payload);
-      setTabAlert(payload.tabId, true);
-      return;
-    }
-    deliverReminder(payload);
-  }
-
-  function flushDeferredQueue() {
-    if (!deferredQueue.size) return;
-    const items = [...deferredQueue.values()];
-    deferredQueue.clear();
-    items.forEach((item, idx) => {
-      setTimeout(() => deliverReminder(item), idx * 600);
-    });
-  }
-
-  function getOrderedTabs() {
-    const order = ['water', 'eyes', 'posture', 'exercises'];
-    return [
-      ...order.map((id) => tabs.get(id)).filter(Boolean),
-      ...[...tabs.values()].filter((t) => !order.includes(t.id))
-    ];
-  }
-
-  function toggleTabEnabled(id) {
-    const idx = prefs.disabledTabs.indexOf(id);
-    if (idx >= 0) {
-      prefs.disabledTabs.splice(idx, 1);
-      prefs.activeTab = id;
-    } else {
-      prefs.disabledTabs.push(id);
-      deferredQueue.delete(id);
-      if (prefs.activeTab === id) {
-        const nextEnabled = getOrderedTabs().find((t) => isTabEnabled(t.id));
-        if (nextEnabled) prefs.activeTab = nextEnabled.id;
-      }
-    }
-    savePrefs();
-    renderNav();
-    renderTopBar();
-    showActivePane();
-    if (isTabEnabled(prefs.activeTab)) {
-      tabs.get(prefs.activeTab)?.onActivate?.();
-    }
-    window.FlowWorkspace?.solveLayout?.();
-  }
-
-  function renderNav() {
-    if (!dom.nav) return;
-    const enabledTabs = getOrderedTabs().filter((t) => isTabEnabled(t.id));
-
-    if (!enabledTabs.length) {
-      dom.nav.innerHTML = `<button type="button" class="fw-h-tab active" id="fw-h-open-cfg">
-        <span class="fw-h-trow"><span>⚙️</span><span>Все активности отключены — нажмите, чтобы включить</span></span>
-      </button>`;
-      dom.nav.querySelector('#fw-h-open-cfg').onclick = () => {
-        cfgOpen = true;
-        renderTopBar();
-      };
-      return;
-    }
-
-    dom.nav.innerHTML = enabledTabs.map((t) => {
-      const st = tabStatus.get(t.id) || { sub: t.defaultSub || 'Готов', alert: false };
-      const act = t.id === prefs.activeTab ? 'active' : '';
-      const al = st.alert ? 'has-alert' : '';
-      return `<button type="button" class="fw-h-tab ${act} ${al}" data-htab="${t.id}" title="Клик — открыть вкладку · Двойной клик — раскрыть карточку">
-        <span class="fw-h-dot"></span>
-        <span class="fw-h-trow"><span>${t.icon}</span><span>${t.label}</span></span>
-        <span class="fw-h-tsub" data-hsub="${t.id}">${st.sub}</span>
-      </button>`;
-    }).join('');
-
-    dom.nav.querySelectorAll('[data-htab]').forEach((btn) => {
-      btn.onclick = () => switchTab(btn.dataset.htab);
-      btn.ondblclick = (e) => {
-        e.stopPropagation();
-        switchTab(btn.dataset.htab);
-        window.FlowWorkspace?.expandWidget?.('health');
-      };
-    });
-  }
-
-  function renderTopBar() {
-    if (!dom.bar) return;
-    dom.bar.innerHTML = `
-      <button type="button" class="fw-h-pill-btn ${cfgOpen ? 'on' : ''}" id="fw-h-cfg-btn" title="Включить или отключить отдельные активности">
-        ⚙ Активности
-      </button>
-      <div style="display:flex;gap:5px;align-items:center">
-        <button type="button" class="fw-h-pill-btn ${prefs.deferDuringFocus ? 'on' : ''}" id="fw-h-defer" title="Откладывать напоминания, пока идёт сессия Потока или Помидоро">
-          ${prefs.deferDuringFocus ? '🛡 Пауза в фокусе' : '⏰ Всегда вовремя'}
-        </button>
-        <button type="button" class="fw-h-pill-btn ${prefs.soundEnabled ? 'on' : ''}" id="fw-h-snd" title="Звуковые сигналы здоровья">
-          ${prefs.soundEnabled ? '🔔' : '🔕'}
-        </button>
-      </div>
-    `;
-
-    dom.bar.querySelector('#fw-h-cfg-btn').onclick = () => {
-      cfgOpen = !cfgOpen;
-      renderTopBar();
-    };
-
-    dom.bar.querySelector('#fw-h-defer').onclick = () => {
-      prefs.deferDuringFocus = !prefs.deferDuringFocus;
-      savePrefs();
-      renderTopBar();
-      if (!prefs.deferDuringFocus) flushDeferredQueue();
-    };
-
-    dom.bar.querySelector('#fw-h-snd').onclick = () => {
-      prefs.soundEnabled = !prefs.soundEnabled;
-      savePrefs();
-      renderTopBar();
-    };
-
-    if (dom.toggles) {
-      if (!cfgOpen) {
-        dom.toggles.style.display = 'none';
-        dom.toggles.innerHTML = '';
-      } else {
-        dom.toggles.style.display = 'grid';
-        dom.toggles.innerHTML = getOrderedTabs().map((t) => {
-          const on = isTabEnabled(t.id);
-          return `<label class="fw-h-tog-item ${on ? '' : 'off'}">
-            <span>${t.icon} ${t.label}</span>
-            <input type="checkbox" data-tog-tab="${t.id}" ${on ? 'checked' : ''}>
-          </label>`;
-        }).join('');
-        dom.toggles.querySelectorAll('[data-tog-tab]').forEach((chk) => {
-          chk.onchange = () => toggleTabEnabled(chk.dataset.togTab);
-        });
-      }
-    }
-  }
-
-  function syncFooterForActiveTab() {
-    if (!dom.foot) return;
-    const anyEnabled = getOrderedTabs().some((t) => isTabEnabled(t.id));
-    if (!anyEnabled || currentMode === 'mini') {
-      dom.foot.innerHTML = '';
-      return;
-    }
-    const activeDef = tabs.get(prefs.activeTab);
-    if (activeDef && typeof activeDef.renderFooter === 'function') {
-      activeDef.renderFooter(dom.foot, currentMode);
-    } else {
-      dom.foot.innerHTML = '';
-    }
-  }
-
-  function showActivePane() {
-    const anyEnabled = getOrderedTabs().some((t) => isTabEnabled(t.id));
-    if (dom.emptyMsg) {
-      dom.emptyMsg.style.display = anyEnabled ? 'none' : 'flex';
-    }
-    tabs.forEach((t) => {
-      if (t.paneEl) {
-        const isOpen = anyEnabled && isTabEnabled(t.id) && t.id === prefs.activeTab;
-        t.paneEl.classList.toggle('open', isOpen);
-      }
-    });
-    syncFooterForActiveTab();
-  }
-
-  function switchTab(id) {
-    if (!tabs.has(id) || !isTabEnabled(id)) return;
-    prefs.activeTab = id;
-    savePrefs();
-    setTabAlert(id, false);
-    renderNav();
-    showActivePane();
-    tabs.get(id)?.onActivate?.();
-    tabs.get(id)?.onModeChange?.(currentMode);
-  }
-
-  function setTabSub(id, text) {
-    const prev = tabStatus.get(id) || { sub: '', alert: false };
-    prev.sub = text;
-    tabStatus.set(id, prev);
-    const el = dom.nav?.querySelector(`[data-hsub="${id}"]`);
-    if (el) el.textContent = text;
-  }
-
-  function setTabAlert(id, isAlert) {
-    const prev = tabStatus.get(id) || { sub: '', alert: false };
-    prev.alert = Boolean(isAlert) && isTabEnabled(id);
-    tabStatus.set(id, prev);
-    const btn = dom.nav?.querySelector(`[data-htab="${id}"]`);
-    if (btn) btn.classList.toggle('has-alert', prev.alert);
-  }
-
-  function mountTabPane(def) {
-    if (!dom.body || def.mounted) return;
-    def.mounted = true;
-    const isOpen = isTabEnabled(def.id) && def.id === prefs.activeTab;
-    const pane = document.createElement('div');
-    pane.className = 'fw-h-pane' + (isOpen ? ' open' : '');
-    dom.body.appendChild(pane);
-    def.paneEl = pane;
-    def.mount(pane, dom.foot);
-  }
-
-  function registerTab(def) {
-    if (!def || !def.id || typeof def.mount !== 'function') return;
-    tabs.set(def.id, def);
-    if (!tabStatus.has(def.id)) {
-      tabStatus.set(def.id, { sub: def.defaultSub || 'Готов', alert: false });
-    }
-    if (dom.body) {
-      mountTabPane(def);
-      if (!isTabEnabled(prefs.activeTab)) {
-        const firstOn = getOrderedTabs().find((t) => isTabEnabled(t.id));
-        if (firstOn) prefs.activeTab = firstOn.id;
-      }
-      renderNav();
-      renderTopBar();
-      showActivePane();
-      if (isTabEnabled(prefs.activeTab) && def.id === prefs.activeTab) {
-        def.onActivate?.();
-        def.onModeChange?.(currentMode);
-      }
-    }
-  }
-
-  function mount(container, card, foot) {
-    dom.container = container;
-    dom.foot = foot || null;
-    currentMode = window.FlowWorkspace?.getWidgetMode?.('health') || 'normal';
-
-    container.innerHTML = `
-      <div class="fw-h-shell">
-        <div class="fw-h-nav" data-role="nav"></div>
-        <div class="fw-h-bar" data-role="bar"></div>
-        <div class="fw-h-toggles" data-role="toggles" style="display:none"></div>
-        <div class="fw-h-body" data-role="body">
-          <div class="fw-h-empty-all" data-role="empty" style="display:none">Все активности выключены.<br>Нажмите «⚙ Активности» выше, чтобы выбрать нужные.</div>
-        </div>
-      </div>
-    `;
-
-    dom.nav = container.querySelector('[data-role="nav"]');
-    dom.bar = container.querySelector('[data-role="bar"]');
-    dom.toggles = container.querySelector('[data-role="toggles"]');
-    dom.body = container.querySelector('[data-role="body"]');
-    dom.emptyMsg = container.querySelector('[data-role="empty"]');
-
-    tabs.forEach(mountTabPane);
-    if (!isTabEnabled(prefs.activeTab) || !tabs.has(prefs.activeTab)) {
-      const firstOn = getOrderedTabs().find((t) => isTabEnabled(t.id));
-      if (firstOn) prefs.activeTab = firstOn.id;
-    }
-    renderNav();
-    renderTopBar();
-    showActivePane();
-    if (isTabEnabled(prefs.activeTab)) {
-      tabs.get(prefs.activeTab)?.onActivate?.();
-      tabs.get(prefs.activeTab)?.onModeChange?.(currentMode);
-    }
-
-    if (!focusWatcherTimer) {
-      focusWatcherTimer = setInterval(() => {
-        if (!deferredQueue.size) {
-          wasInFocus = isUserInDeepFocus();
-          return;
-        }
-        const inFocus = isUserInDeepFocus();
-        if (wasInFocus && !inFocus) {
-          flushDeferredQueue();
-        }
-        wasInFocus = inFocus;
-      }, 2000);
-    }
-  }
-
-  window.FlowWorkspace?.registerWidget({
-    id: 'health',
-    title: 'Офисное здоровье',
-    defaultSpan: 1,
-    defaultVisible: true,
-    minHeight: 124,
-    mount,
-    onResize(mode) {
-      currentMode = mode;
-      syncFooterForActiveTab();
-      const activeDef = tabs.get(prefs.activeTab);
-      if (activeDef && isTabEnabled(activeDef.id)) {
-        activeDef.onModeChange?.(mode);
-      }
-    }
-  });
-
-  window.FlowHealthCore = {
-    registerTab,
-    switchTab,
-    isTabEnabled,
-    setTabSub,
-    setTabAlert,
-    notify,
-    playSoftCue,
-    isUserInDeepFocus,
-    getMode: () => currentMode,
-    refreshFooter: syncFooterForActiveTab,
-    getPrefs: () => ({ ...prefs })
-  };
-})();
-/**
- * Вкладка «Водный баланс» (health-water.js)
- * Стили вынесены в style.css. Кнопки приёма воды закреплены в нижнем футере карточки.
- */
-(() => {
-  'use strict';
-
-  const STORAGE_KEY = 'flow_health_water_v1';
-
-  function getTodayTag() {
-    const d = new Date();
-    return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
-  }
-
-  function loadState() {
-    const today = getTodayTag();
-    const fallback = {
-      date: today,
-      goalMl: 2000,
-      intervalMin: 60,
-      drunkMl: 0,
-      coffeeCount: 0,
-      lastDrinkAt: Date.now(),
-      lastRemindAt: 0,
-      logs: []
-    };
-    try {
-      const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
-      if (!raw || typeof raw !== 'object') return fallback;
-      const goalMl = Math.min(4500, Math.max(1000, Number(raw.goalMl) || 2000));
-      const intervalMin = Math.min(180, Math.max(20, Number(raw.intervalMin) || 60));
-      if (raw.date !== today) {
-        return { ...fallback, goalMl, intervalMin };
-      }
-      return {
-        date: today,
-        goalMl,
-        intervalMin,
-        drunkMl: Math.max(0, Number(raw.drunkMl) || 0),
-        coffeeCount: Math.max(0, Number(raw.coffeeCount) || 0),
-        lastDrinkAt: Number(raw.lastDrinkAt) || Date.now(),
-        lastRemindAt: Number(raw.lastRemindAt) || 0,
-        logs: Array.isArray(raw.logs) ? raw.logs.slice(0, 40) : []
-      };
-    } catch (e) {
-      return fallback;
-    }
-  }
-
-  let state = loadState();
-  let paneEl = null;
-  let cfgExpanded = false;
-  let currentMode = 'normal';
-
-  function saveState() {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    } catch (e) {}
-  }
-
-  function ensureFreshDay() {
-    const today = getTodayTag();
-    if (state.date !== today) {
-      state.date = today;
-      state.drunkMl = 0;
-      state.coffeeCount = 0;
-      state.lastDrinkAt = Date.now();
-      state.lastRemindAt = 0;
-      state.logs = [];
-      saveState();
-    }
-  }
-
-  function updateTabBadge() {
-    const pct = Math.min(999, Math.round((state.drunkMl / Math.max(1, state.goalMl)) * 100));
-    window.FlowHealthCore?.setTabSub('water', `${state.drunkMl} мл · ${pct}%`);
-  }
-
-  function addDrink(ml, isCoffee = false) {
-    ensureFreshDay();
-    const now = new Date();
-    const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-    if (isCoffee) {
-      state.coffeeCount++;
-      state.goalMl = Math.min(4500, state.goalMl + 150);
-      state.logs.unshift({ time: timeStr, label: '☕ Кофе / чай (+150 мл к норме)', ml: 0, coffee: true });
-    } else {
-      state.drunkMl = Math.max(0, state.drunkMl + ml);
-      state.lastDrinkAt = Date.now();
-      state.logs.unshift({ time: timeStr, label: `💧 Чистая вода (+${ml} мл)`, ml, coffee: false });
-    }
-    if (state.logs.length > 40) state.logs.length = 40;
-    saveState();
-    window.FlowHealthCore?.setTabAlert('water', false);
-    updateTabBadge();
-    render();
-    window.FlowHealthCore?.refreshFooter?.();
-  }
-
-  function undoLastDrink() {
-    ensureFreshDay();
-    const last = state.logs.shift();
-    if (!last) return;
-    if (last.coffee) {
-      state.coffeeCount = Math.max(0, state.coffeeCount - 1);
-      state.goalMl = Math.max(1000, state.goalMl - 150);
-    } else {
-      state.drunkMl = Math.max(0, state.drunkMl - (Number(last.ml) || 0));
-    }
-    saveState();
-    updateTabBadge();
-    render();
-    window.FlowHealthCore?.refreshFooter?.();
-  }
-
-  function paintTrack(el, pct, color) {
-    if (!el) return;
-    el.style.setProperty('--track-bg', `linear-gradient(to right,${color} 0%,${color} ${pct}%,rgba(255,255,255,.35) ${pct}%,rgba(255,255,255,.35) 100%)`);
-  }
-
-  function renderFooter(footEl) {
-    if (!footEl) return;
-    const hasUndo = state.logs.length > 0;
-    footEl.innerHTML = `
-      <button type="button" class="fw-btn-prim hw-foot-btn" data-wml="150">+150</button>
-      <button type="button" class="fw-btn-prim hw-foot-btn" data-wml="250">+250 мл</button>
-      <button type="button" class="fw-btn-prim hw-foot-btn" data-wml="350">+350</button>
-      <button type="button" class="fw-btn-warn hw-foot-btn" id="hw-coffee-btn" title="Кофеин обезвоживает (+150 мл к цели)">☕ Кофе</button>
-      <button type="button" class="fw-btn-sec hw-foot-undo" id="hw-undo-btn" ${hasUndo ? '' : 'disabled'} title="Отменить последнюю запись">↶</button>
-    `;
-
-    footEl.querySelectorAll('[data-wml]').forEach((btn) => {
-      btn.onclick = () => addDrink(Number(btn.dataset.wml), false);
-    });
-    footEl.querySelector('#hw-coffee-btn').onclick = () => addDrink(0, true);
-    footEl.querySelector('#hw-undo-btn').onclick = undoLastDrink;
-  }
-
-  function render() {
-    if (!paneEl) return;
-    ensureFreshDay();
-    const pct = Math.min(100, Math.round((state.drunkMl / Math.max(1, state.goalMl)) * 100));
-    const remMl = Math.max(0, state.goalMl - state.drunkMl);
-    const minSince = Math.max(0, Math.floor((Date.now() - state.lastDrinkAt) / 60000));
-    const showLogs = currentMode === 'full';
-
-    const logsHtml = state.logs.length
-      ? state.logs.map((l) => `<div class="hw-litem ${l.coffee ? 'coffee' : ''}"><span>${l.label}</span><span>${l.time}</span></div>`).join('')
-      : '<div class="hw-litem" style="justify-content:center;opacity:.65">Сегодня записей пока нет</div>';
-
-    paneEl.innerHTML = `
-      <div class="hw-hero">
-        <div class="hw-glass">
-          <div class="hw-fill" style="height:${pct}%"><div class="hw-wave"></div></div>
-        </div>
-        <div class="hw-stats">
-          <div class="hw-big">${state.drunkMl} <span>/ ${state.goalMl} мл (${pct}%)</span></div>
-          <div class="hw-pbar"><div class="hw-pfill" style="width:${pct}%"></div></div>
-          <div class="hw-muted">${remMl > 0 ? `Осталось: ${remMl} мл` : 'Дневная норма выполнена!'} · пили ${minSince} мин назад</div>
-        </div>
-      </div>
-
-      <div class="hw-cfg-row">
-        <span>Напоминание: каждые <strong>${state.intervalMin} мин</strong></span>
-        <button type="button" class="hw-cfg-toggle" id="hw-cfg-btn">${cfgExpanded ? '▲ Скрыть' : '⚙ Норма'}</button>
-      </div>
-
-      ${cfgExpanded ? `
-        <div class="hw-cfg-panel">
-          <div class="hw-srow">
-            <span>Цель в день</span>
-            <input type="range" id="hw-goal-rng" min="1000" max="4000" step="100" value="${state.goalMl}">
-            <strong id="hw-goal-lbl">${state.goalMl} мл</strong>
-          </div>
-          <div class="hw-srow">
-            <span>Интервал</span>
-            <input type="range" id="hw-int-rng" class="rest-slider" min="20" max="150" step="5" value="${state.intervalMin}">
-            <strong id="hw-int-lbl">${state.intervalMin} мин</strong>
-          </div>
-        </div>
-      ` : ''}
-
-      ${showLogs ? `<div class="hw-logs">${logsHtml}</div>` : ''}
-    `;
-
-    paneEl.querySelector('#hw-cfg-btn').onclick = () => {
-      cfgExpanded = !cfgExpanded;
-      render();
-    };
-
-    if (cfgExpanded) {
-      const gRng = paneEl.querySelector('#hw-goal-rng');
-      const gLbl = paneEl.querySelector('#hw-goal-lbl');
-      const iRng = paneEl.querySelector('#hw-int-rng');
-      const iLbl = paneEl.querySelector('#hw-int-lbl');
-
-      paintTrack(gRng, ((state.goalMl - 1000) / 3000) * 100, 'rgba(56,189,248,.85)');
-      paintTrack(iRng, ((state.intervalMin - 20) / 130) * 100, 'rgba(104,184,142,.85)');
-
-      gRng.oninput = (e) => {
-        state.goalMl = Number(e.target.value) || 2000;
-        gLbl.textContent = `${state.goalMl} мл`;
-        paintTrack(gRng, ((state.goalMl - 1000) / 3000) * 100, 'rgba(56,189,248,.85)');
-        saveState();
-        updateTabBadge();
-      };
-      gRng.onchange = render;
-
-      iRng.oninput = (e) => {
-        state.intervalMin = Number(e.target.value) || 60;
-        iLbl.textContent = `${state.intervalMin} мин`;
-        paintTrack(iRng, ((state.intervalMin - 20) / 130) * 100, 'rgba(104,184,142,.85)');
-        saveState();
-      };
-      iRng.onchange = render;
-    }
-  }
-
-  function checkWaterReminder() {
-    if (window.FlowShiftWalk?.isWorkingNow && !window.FlowShiftWalk.isWorkingNow()) return;
-    if (!window.FlowHealthCore?.isTabEnabled?.('water')) return;
-    ensureFreshDay();
-    if (state.drunkMl >= state.goalMl) return;
-    const now = Date.now();
-    const elapsedMin = (now - state.lastDrinkAt) / 60000;
-    const sinceLastRemindMin = (now - state.lastRemindAt) / 60000;
-    if (elapsedMin >= state.intervalMin && sinceLastRemindMin >= state.intervalMin) {
-      state.lastRemindAt = now;
-      saveState();
-      window.FlowHealthCore?.notify({
-        tabId: 'water',
-        title: '💧 Пора выпить стакан воды',
-        body: `Выпито ${state.drunkMl} из ${state.goalMl} мл. Сделайте пару глотков чистой воды.`,
-        accent: '#38bdf8',
-        bg: '#0f2236',
-        tagLabel: 'ВОДНЫЙ БАЛАНС'
-      });
-    }
-  }
-
-  window.FlowHealthCore?.registerTab({
-    id: 'water',
-    icon: '💧',
-    label: 'Вода',
-    defaultSub: '0 мл · 0%',
-    mount(pane) {
-      paneEl = pane;
-      currentMode = window.FlowHealthCore?.getMode?.() || 'normal';
-      updateTabBadge();
-      render();
-      setInterval(() => {
-        checkWaterReminder();
-        if (paneEl && paneEl.classList.contains('open')) render();
-      }, 30000);
-    },
-    renderFooter,
-    onModeChange(mode) {
-      currentMode = mode;
-      render();
-    },
-    onActivate() {
-      updateTabBadge();
-      render();
-    }
-  });
-})();
-
+/* =========================================================================
+   НИЖНЯЯ ШКАЛА РАБОЧЕГО ДНЯ (SHIFT-WALK)
+   ========================================================================= */
+.sw-dock {
+  position: fixed;
+  left: var(--pad-shell-x);
+  right: var(--pad-shell-x);
+  bottom: var(--sw-bottom);
+  height: var(--sw-h);
+  z-index: 1200;
+  max-width: 1920px;
+  margin: 0 auto;
+  background: var(--card);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid var(--brd);
+  border-radius: 15px;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, .35);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 0 12px;
+  user-select: none;
+}
+
+.sw-dock.is-hidden { display: none; }
+
+.sw-info {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex-shrink: 0;
+  min-width: 180px;
+}
+
+.sw-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  text-align: left;
+}
+
+.sw-stat-main {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sw-pct {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: rgba(91, 155, 213, .2);
+  color: #9ac6ee;
+}
+
+.sw-pct.done {
+  background: rgba(104, 184, 142, .22);
+  color: #8ce0b3;
+}
+
+.sw-stat-sub {
+  font-size: 10.5px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+@media (max-height: 860px) {
+  .sw-stat-sub { display: none; }
+  .sw-info { min-width: auto; }
+}
+
+.sw-cfg-btn {
+  height: var(--btn-sm-h);
+  padding: 0 9px;
+  font-size: 11px;
+  font-weight: 500;
+  background: rgba(255, 255, 255, .06);
+  border: 1px solid var(--brd);
+  color: var(--text);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.sw-cfg-btn:hover {
+  background: rgba(255, 255, 255, .12);
+  border-color: rgba(255, 255, 255, .22);
+}
+
+.sw-track-wrap {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  padding: 0 22px 7px;
+}
+
+.sw-road {
+  position: relative;
+  width: 100%;
+  height: 3px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, .12);
+}
+
+.sw-road-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  border-radius: 3px;
+  background: linear-gradient(90deg, var(--work), #7dd3fc 65%, var(--rest));
+  transition: width .6s ease;
+}
+
+.sw-posts-layer { position: absolute; inset: 0; pointer-events: none; }
+
+.sw-post {
+  position: absolute;
+  bottom: 2px;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  cursor: pointer;
+  z-index: 3;
+  padding: 2px 4px 0;
+  pointer-events: auto;
+}
+
+.sw-post:hover .sw-sign {
+  border-color: rgba(255, 255, 255, .45);
+  transform: translateY(-2px);
+  background: rgba(30, 38, 52, .95);
+}
+
+.sw-sign {
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(18, 23, 34, .92);
+  border: 1px solid rgba(255, 255, 255, .16);
+  font-size: 9.5px;
+  line-height: 1.2;
+  color: var(--text);
+  white-space: nowrap;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  transition: transform .18s, border-color .18s, background .18s;
+}
+
+.sw-post.is-passed .sw-sign { opacity: .62; border-color: rgba(104, 184, 142, .4); }
+.sw-post.is-next .sw-sign { border-color: var(--w1); }
+.sw-post.is-home .sw-sign { border-color: rgba(104, 184, 142, .55); color: #aef0cc; }
+
+.sw-pole {
+  width: 2px;
+  height: 11px;
+  background: rgba(255, 255, 255, .28);
+  border-radius: 1px;
+}
+
+@media (max-height: 860px) { .sw-pole { height: 7px; } }
+.sw-post.is-passed .sw-pole { background: rgba(104, 184, 142, .55); }
+
+.sw-walker {
+  position: absolute;
+  bottom: 1px;
+  transform: translateX(-50%);
+  z-index: 5;
+  pointer-events: auto;
+  cursor: pointer;
+  transition: left .8s linear;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.sw-walker canvas { display: block; pointer-events: none; overflow: visible; }
+
+@media (max-height: 860px) {
+  .sw-walker canvas { transform: scale(.84); transform-origin: bottom center; }
+}
+
+.sw-pop {
+  position: fixed;
+  bottom: calc(var(--sw-h) + var(--sw-bottom) + 10px);
+  z-index: 9600;
+  width: 330px;
+  max-width: calc(100vw - 28px);
+  background: rgba(19, 24, 35, .98);
+  backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 255, 255, .18);
+  border-radius: 18px;
+  padding: 14px 16px;
+  box-shadow: 0 18px 46px rgba(0, 0, 0, .72);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  color: var(--text);
+  font-size: 12px;
+}
+
+.sw-pop-hdr { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13.5px; font-weight: 600; }
+.sw-pop-close { width: 26px; height: 26px; border-radius: 8px; background: rgba(255, 255, 255, .06); border: 1px solid var(--brd); color: var(--muted); font-size: 13px; display: flex; align-items: center; justify-content: center; }
+.sw-pop-close:hover { color: var(--text); background: rgba(255, 255, 255, .12); }
+
+.sw-pop-pill {
+  display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px; border-radius: 8px;
+  font-size: 11.5px; font-weight: 600; background: rgba(91, 155, 213, .18); border: 1px solid rgba(91, 155, 213, .45); color: #a7d0f5; align-self: flex-start;
+}
+.sw-pop-pill.past { background: rgba(104, 184, 142, .18); border-color: rgba(104, 184, 142, .45); color: #9be6be; }
+.sw-pop-desc { color: var(--muted); line-height: 1.45; font-size: 12px; text-align: left; }
+.sw-form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.sw-field { display: flex; flex-direction: column; gap: 4px; text-align: left; font-size: 11px; color: var(--muted); }
+.sw-inp { height: 30px; background: rgba(0, 0, 0, .38); border: 1px solid var(--brd); border-radius: 8px; padding: 0 8px; color: var(--text); font-size: 12px; outline: none; color-scheme: dark; }
+.sw-inp:focus { border-color: var(--work); }
+.sw-seg { display: flex; gap: 5px; }
+.sw-seg button { flex: 1; height: 28px; font-size: 11px; font-weight: 500; background: rgba(255, 255, 255, .05); border: 1px solid var(--brd); color: var(--muted); }
+.sw-seg button.active { background: linear-gradient(180deg, rgba(91, 155, 213, .34), rgba(91, 155, 213, .18)); border-color: rgba(91, 155, 213, .6); color: #eef5fc; font-weight: 600; }
+.sw-ev-list { display: flex; flex-direction: column; gap: 4px; max-height: 120px; overflow-y: auto; }
+.sw-ev-item { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 5px 8px; border-radius: 8px; background: rgba(255, 255, 255, .04); border: 1px solid rgba(255, 255, 255, .06); font-size: 11.5px; }
+.sw-ev-del { padding: 2px 6px; border-radius: 6px; background: rgba(224, 90, 90, .2); border: 1px solid rgba(224, 90, 90, .45); color: #ffcccc; font-size: 10.5px; }
+.sw-pop-foot { display: flex; gap: 8px; padding-top: 6px; border-top: 1px solid var(--brd); }
+.sw-btn-save { flex: 1; height: 30px; background: linear-gradient(180deg, rgba(104, 184, 142, .34), rgba(104, 184, 142, .18)); border: 1px solid rgba(104, 184, 142, .62); color: #eaf8f0; font-size: 12px; }
+.sw-btn-hide { height: 30px; padding: 0 10px; background: rgba(255, 255, 255, .06); border: 1px solid var(--brd); color: var(--muted); font-weight: 500; font-size: 11.5px; }
+
+@media (max-width: 820px) {
+  body.has-shift-walk .fw-shell { height: auto; padding-bottom: 66px; }
+  .sw-info { min-width: auto; }
+  .sw-stat-sub { display: none; }
+}
+
+/* =========================================================================
+   МОДУЛЬ «ОФИСНОЕ ЗДОРОВЬЕ» (ОБОЛОЧКА И ОБЩИЕ ЭЛЕМЕНТЫ)
+   ========================================================================= */
+.fw-h-shell { display: flex; flex-direction: column; height: 100%; min-height: 0; gap: 6px; }
+.fw-h-nav { display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); gap: 5px; flex-shrink: 0; }
+.fw-h-tab { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 5px 4px; background: rgba(10, 14, 22, .52); border: 1px solid var(--brd); color: var(--muted); position: relative; min-width: 0; }
+.fw-h-tab:hover { background: rgba(255, 255, 255, .07); color: var(--text); }
+.fw-h-tab[data-htab="water"].active { background: linear-gradient(180deg, rgba(91, 155, 213, .34), rgba(91, 155, 213, .18)); border-color: rgba(91, 155, 213, .6); color: #eef5fc; }
+.fw-h-tab[data-htab="eyes"].active { background: linear-gradient(180deg, rgba(104, 184, 142, .34), rgba(104, 184, 142, .18)); border-color: rgba(104, 184, 142, .62); color: #eaf8f0; }
+.fw-h-tab[data-htab="posture"].active { background: linear-gradient(180deg, rgba(229, 192, 91, .34), rgba(229, 192, 91, .18)); border-color: rgba(229, 192, 91, .62); color: #fdf6df; }
+.fw-h-tab[data-htab="exercises"].active { background: linear-gradient(180deg, rgba(167, 139, 250, .34), rgba(167, 139, 250, .18)); border-color: rgba(167, 139, 250, .62); color: #f3e8ff; }
+.fw-h-trow { display: flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 600; white-space: nowrap; }
+.fw-h-tsub { font-size: 9.5px; font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.fw-h-tab.active .fw-h-tsub { color: inherit; opacity: .9; }
+.fw-h-dot { position: absolute; top: 4px; right: 4px; width: 6px; height: 6px; border-radius: 50%; background: var(--w1); display: none; }
+.fw-h-tab.has-alert .fw-h-dot { display: block; }
+.fw-h-bar { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 3px 7px; border-radius: 10px; background: rgba(10, 14, 22, .42); border: 1px solid rgba(255, 255, 255, .06); flex-shrink: 0; }
+.fw-h-pill-btn { padding: 2px 7px; font-size: 10.5px; font-weight: 500; background: rgba(255, 255, 255, .05); border: 1px solid var(--brd); color: var(--muted); display: inline-flex; align-items: center; gap: 4px; }
+.fw-h-pill-btn.on { background: linear-gradient(180deg, rgba(104, 184, 142, .34), rgba(104, 184, 142, .18)); border-color: rgba(104, 184, 142, .62); color: #eaf8f0; }
+.fw-h-toggles { display: grid; grid-template-columns: repeat(2, 1fr); gap: 5px; padding: 6px 8px; border-radius: 11px; background: rgba(10, 14, 22, .65); border: 1px solid rgba(91, 155, 213, .35); flex-shrink: 0; }
+.fw-h-tog-item { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 4px 8px; border-radius: 8px; background: rgba(255, 255, 255, .04); border: 1px solid var(--brd); font-size: 11px; color: var(--text); cursor: pointer; }
+.fw-h-tog-item.off { opacity: .5; }
+.fw-h-body { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.fw-h-pane { display: none; flex: 1 1 0; min-height: 0; flex-direction: column; gap: 6px; overflow-y: auto; overflow-x: hidden; padding-right: 2px; }
+.fw-h-pane.open { display: flex; }
+.fw-h-card { background: rgba(10, 14, 22, .44); border: 1px solid var(--brd); border-radius: 13px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
+.fw-h-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.fw-h-title { font-size: 12px; font-weight: 600; color: var(--text); }
+.fw-h-muted { font-size: 11px; color: var(--muted); line-height: 1.35; }
+.fw-h-btn { height: var(--btn-h); padding: 0 10px; font-size: 11.5px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; }
+.fw-h-empty-all { flex: 1; display: flex; align-items: center; justify-content: center; text-align: center; font-size: 12px; color: var(--muted); padding: 12px; }
+.fw-widget[data-widget-id="health"][data-size="mini"] .fw-h-bar,
+.fw-widget[data-widget-id="health"][data-size="mini"] .fw-h-toggles,
+.fw-widget[data-widget-id="health"][data-size="mini"] .fw-h-body { display: none; }
+.fw-widget[data-widget-id="health"][data-size="mini"] .fw-h-shell { justify-content: center; }
+.fw-widget[data-widget-id="health"][data-size="mini"] .fw-h-nav { gap: 4px; }
+.fw-widget[data-widget-id="health"][data-size="mini"] .fw-h-tab { padding: 4px 2px; }
+
+/* =========================================================================
+   ВКЛАДКА «ВОДА» (HEALTH-WATER)
+   ========================================================================= */
+.hw-hero {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 8px 10px;
+  border-radius: 13px;
+  background: rgba(10, 14, 22, .46);
+  border: 1px solid var(--brd);
+  flex-shrink: 0;
+}
+
+.hw-glass {
+  position: relative;
+  width: 44px;
+  height: 62px;
+  border: 2px solid rgba(125, 211, 252, .55);
+  border-top: none;
+  border-radius: 3px 3px 11px 11px;
+  overflow: hidden;
+  background: rgba(15, 23, 42, .65);
+  flex-shrink: 0;
+}
+
+.hw-fill {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: linear-gradient(180deg, #38bdf8 0%, #0284c7 100%);
+  transition: height .55s cubic-bezier(.2, .8, .2, 1);
+}
+
+.hw-wave {
+  position: absolute;
+  top: -5px;
+  left: -50%;
+  width: 200%;
+  height: 10px;
+  background: rgba(186, 230, 253, .45);
+  border-radius: 40%;
+  animation: hwWave 3.2s infinite linear;
+}
+
+@keyframes hwWave {
+  0% { transform: translateX(0); }
+  100% { transform: translateX(25%); }
+}
+
+.hw-stats { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; text-align: left; }
+.hw-big { font-size: 16px; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
+.hw-big span { font-size: 11.5px; font-weight: 500; color: var(--muted); }
+.hw-pbar { width: 100%; height: 5px; border-radius: 5px; background: rgba(255, 255, 255, .08); overflow: hidden; }
+.hw-pfill { height: 100%; border-radius: 5px; background: linear-gradient(90deg, #38bdf8, #68b88e); transition: width .5s ease; }
+
+.hw-cfg-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  padding: 5px 8px; border-radius: 10px; background: rgba(10, 14, 22, .42); border: 1px solid rgba(255, 255, 255, .06);
+  font-size: 11px; color: var(--muted); flex-shrink: 0;
+}
+
+.hw-cfg-toggle {
+  height: var(--btn-sm-h); padding: 0 8px; font-size: 10.5px; font-weight: 500;
+  background: rgba(255, 255, 255, .06); border: 1px solid var(--brd); color: var(--text); flex-shrink: 0;
+}
+
+.hw-cfg-panel {
+  display: flex; flex-direction: column; gap: 7px; padding: 8px 10px;
+  border-radius: 11px; background: rgba(10, 14, 22, .56); border: 1px solid rgba(91, 155, 213, .32); flex-shrink: 0;
+}
+
+.hw-srow { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--muted); }
+.hw-srow span:first-child { min-width: 72px; }
+.hw-srow strong { min-width: 52px; text-align: right; color: var(--text); font-variant-numeric: tabular-nums; }
+
+.hw-logs {
+  flex: 1 1 60px; min-height: 56px; overflow-y: auto; display: flex; flex-direction: column; gap: 3px;
+  padding: 5px 7px; border-radius: 10px; background: rgba(10, 14, 22, .35); border: 1px solid rgba(255, 255, 255, .05);
+}
+
+.hw-litem { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); padding: 2px 3px; }
+.hw-litem.coffee { color: #f3d27a; }
+.hw-foot-btn { flex: 1; min-width: 0; height: var(--btn-h); padding: 0 6px; font-size: 11.5px; display: inline-flex; align-items: center; justify-content: center; gap: 4px; white-space: nowrap; }
+.hw-foot-undo { width: 30px; height: var(--btn-h); padding: 0; font-size: 12px; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; }
+/* =========================================================================
+   ВКЛАДКА «ГЛАЗА» (HEALTH-EYES)
+   ========================================================================= */
+.he-modes {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.he-mbtn {
+  height: var(--btn-sm-h);
+  padding: 0 8px;
+  font-size: 11px;
+  font-weight: 500;
+  background: rgba(255, 255, 255, .05);
+  border: 1px solid var(--brd);
+  color: var(--muted);
+}
+
+.he-mbtn.active {
+  background: linear-gradient(180deg, rgba(104, 184, 142, .34), rgba(104, 184, 142, .18));
+  border-color: rgba(104, 184, 142, .62);
+  color: #eaf8f0;
+  font-weight: 600;
+}
+
+.he-stage {
+  position: relative;
+  width: 100%;
+  flex: 1 1 92px;
+  min-height: 86px;
+  max-height: 150px;
+  border-radius: 13px;
+  background: radial-gradient(circle at 50% 50%, rgba(16, 36, 30, .75), rgba(10, 14, 22, .88));
+  border: 1px solid rgba(104, 184, 142, .25);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+}
+
+.he-grid-lines {
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, .04) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, .04) 1px, transparent 1px);
+  background-size: 24px 24px;
+  pointer-events: none;
+}
+
+.he-dot {
+  position: absolute;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #bbf7d0, #22c55e);
+  box-shadow: 0 0 14px rgba(74, 222, 128, .75);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.he-step-title {
+  position: relative;
+  z-index: 2;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+  text-shadow: 0 2px 8px rgba(0, 0, 0, .85);
+}
+
+.he-step-timer {
+  position: relative;
+  z-index: 2;
+  font-size: 19px;
+  font-weight: 700;
+  color: #8ce0b3;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, .85);
+}
+
+.he-desc {
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.35;
+  text-align: center;
+  padding: 0 4px;
+  flex-shrink: 0;
+}
+
+.he-foot-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.he-seg {
+  display: flex;
+  gap: 3px;
+}
+
+.he-seg button {
+  padding: 2px 6px;
+  font-size: 10px;
+  font-weight: 500;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, .05);
+  border: 1px solid var(--brd);
+  color: var(--muted);
+}
+
+.he-seg button.active {
+  background: linear-gradient(180deg, rgba(104, 184, 142, .34), rgba(104, 184, 142, .18));
+  border-color: rgba(104, 184, 142, .62);
+  color: #eaf8f0;
+  font-weight: 600;
+}
+
+.he-act-btn {
+  flex: 1;
+  min-width: 0;
+  height: var(--btn-h);
+  padding: 0 10px;
+  font-size: 11.5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+
+.he-rst-btn {
+  height: var(--btn-h);
+  padding: 0 10px;
+  font-size: 11.5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
