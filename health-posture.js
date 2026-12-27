@@ -105,7 +105,7 @@
     document.head.appendChild(st);
   }
 
-    const POSTURE_SVG = `
+  const POSTURE_SVG = `
     <svg viewBox="0 0 120 96" width="116" height="92" xmlns="http://w3.org">
       <line x1="8" y1="86" x2="112" y2="86" stroke="rgba(255,255,255,.16)" stroke-width="1.5" stroke-linecap="round"/>
       <g opacity="0.62">
@@ -140,6 +140,7 @@
   }
 
   function checkPostureReminder() {
+    if (window.FlowHealthCore?.isTabEnabled?.('posture') === false) return;
     ensureToday();
     if (holdLeftSec <= 0) syncNavSub();
     if (state.remindMin <= 0 || !state.nextRemindAt) return;
