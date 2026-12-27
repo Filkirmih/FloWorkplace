@@ -7,14 +7,18 @@
 
   const STORAGE_KEY = 'flow_radio_state_v1';
 
-    const DEFAULT_STATIONS = [
-    { id: 'def_1', name: 'Lofi Hip Hop Radio',   tag: 'Chill · Beats', url: 'https://ilovemusic.de' },
-    { id: 'def_2', name: 'Deep House Lounge',    tag: 'Deep · Club',   url: 'https://ilovemusic.de' },
-    { id: 'def_3', name: 'Chillout & Ambient',   tag: 'Space · Relax', url: 'https://somafm.com' },
-    { id: 'def_4', name: 'Drone Zone Ambient',   tag: 'Deep Focus',    url: 'https://somafm.com' },
-    { id: 'def_5', name: 'Synthwave 80s',        tag: 'Retro · Synth', url: 'https://somafm.com' },
-    { id: 'def_6', name: 'Jazz & Coffee',        tag: 'Smooth Jazz',   url: 'https://somafm.com' }
+    const ILOVE = 'https://www.streams.ilovemusic.de/';
+  const SOMA = 'https://www.somafm.com';
+
+  const DEFAULT_STATIONS = [
+    { id: 'def_1', name: 'Lofi Hip Hop Radio',   tag: 'Chill · Beats', url: ILOVE + 'iloveradio17.mp3' },
+    { id: 'def_2', name: 'Deep House Lounge',    tag: 'Deep · Club',   url: ILOVE + 'iloveradio2.mp3' },
+    { id: 'def_3', name: 'Chillout & Ambient',   tag: 'Space · Relax', url: SOMA + 'groovesalad-128-mp3' },
+    { id: 'def_4', name: 'Drone Zone Ambient',   tag: 'Deep Focus',    url: SOMA + 'dronezone-128-mp3' },
+    { id: 'def_5', name: 'Synthwave 80s',        tag: 'Retro · Synth', url: SOMA + 'seventies-128-mp3' },
+    { id: 'def_6', name: 'Jazz & Coffee',        tag: 'Smooth Jazz',   url: SOMA + 'sonicuniverse-128-mp3' }
   ];
+
 
   function loadState() {
     try {
