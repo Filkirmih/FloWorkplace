@@ -6,12 +6,12 @@
   const DEFAULT_STATE = {
     visible: true,
     voiceEnabled: true,
-    gender: 'male', // 'male' | 'female'
+    gender: 'male',
     start: '09:00',
     lunch: '13:00',
     lunchNote: 'Обеденный перерыв — время подкрепиться и отвлечься от экрана',
     end: '18:00',
-    events: [] // { id, time: 'HH:MM', title, desc }
+    events: []
   };
 
   let state = loadState();
@@ -101,7 +101,6 @@
       t += dur + 0.016;
     }
   }
-
   function speakNonHuman(kind = 'poke', force = false) {
     const entry = NON_HUMAN_LEXICON[kind] || NON_HUMAN_LEXICON.poke;
 
@@ -162,7 +161,7 @@
   }
 
   const EGG_TYPES = ['ufo', 'superman', 'banana', 'dance', 'moonwalk', 'butterfly', 'sleep'];
-  const EGG_DURS = { ufo: 4.2, superman: 3.4, banana: 3.4, dance: 3.0, moonwalk: 3.2, butterfly: 3.4, sleep: 3.0 };
+  const EGG_DURS = { ufo: 6.2, superman: 4.8, banana: 4.8, dance: 4.4, moonwalk: 4.6, butterfly: 4.8, sleep: 4.4 };
 
   const phys = {
     walkPhase: 0,
@@ -186,9 +185,8 @@
     const chosen = type || EGG_TYPES[Math.floor(Math.random() * EGG_TYPES.length)];
     phys.egg = chosen;
     phys.eggTime = 0;
-    phys.eggDur = EGG_DURS[chosen] || 3.0;
+    phys.eggDur = EGG_DURS[chosen] || 4.6;
   }
-
   function loadState() {
     try {
       const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
@@ -280,7 +278,6 @@
     ].join('');
     document.head.appendChild(st);
   }
-
   function drawContinuousLimb(c, x1, y1, xm, ym, x2, y2, r1, rm, r2, colMain, colLight) {
     const a1 = Math.atan2(ym - y1, xm - x1);
     const a2 = Math.atan2(y2 - ym, x2 - xm);
@@ -356,6 +353,7 @@
     c.bezierCurveTo(6.5 + spread, hairBottom * 0.65, 6.5 + spread, 4, 3.5 + spread * 0.3, -3);
     c.closePath();
     c.fill();
+
     c.strokeStyle = hairMain;
     c.lineCap = 'round';
     if (stage1 > 0.1) {
@@ -383,7 +381,6 @@
     }
     c.restore();
   }
-
   function drawHead(c, hx, hy, tilt, ratio, isF, rest, crawl) {
     const skin = '#f5cbb4', skinShadow = '#dfa78c';
     const hairMain = isF ? '#b85335' : '#4a3728';
@@ -664,24 +661,24 @@
     const egg = phys.egg;
     const ep = egg ? Math.min(1, phys.eggTime / phys.eggDur) : 0;
 
-    let ufoLiftY = 0, ufoHidden = false, ufoActive = false, ufoHatchY = 12;
+    let ufoLiftY = 0, ufoHidden = false, ufoActive = false, ufoHatchY = 8;
     if (egg === 'ufo') {
       ufoActive = true;
-      const ufoY = 8;
+      const ufoY = 4;
       ufoHatchY = ufoY + 4;
       let beamPower = 0;
 
       if (ep < 0.34) {
         const k = ep / 0.34;
         beamPower = Math.sin(Math.min(1, k * 2) * Math.PI * 0.5);
-        ufoLiftY = -k * 52;
+        ufoLiftY = -k * 74;
       } else if (ep < 0.66) {
         beamPower = 0.28 + Math.sin((ep - 0.34) * 26) * 0.14;
         ufoHidden = true;
       } else {
         const k = (ep - 0.66) / 0.34;
         beamPower = Math.cos(Math.max(0, (k - 0.5) * 2) * Math.PI * 0.5);
-        ufoLiftY = -(1 - k) * 52;
+        ufoLiftY = -(1 - k) * 74;
       }
 
       if (beamPower > 0.02) {
@@ -697,7 +694,7 @@
     }
 
     if (egg === 'superman') {
-      const lift = Math.sin(Math.min(1, ep * 5) * Math.PI * 0.5) * Math.sin(Math.min(1, (1 - ep) * 5) * Math.PI * 0.5) * 14;
+      const lift = Math.sin(Math.min(1, ep * 5) * Math.PI * 0.5) * Math.sin(Math.min(1, (1 - ep) * 5) * Math.PI * 0.5) * 16;
       const flyY = groundY - 18 - lift;
       const flyX = centerX + Math.sin(ep * Math.PI) * 10;
 
@@ -709,7 +706,7 @@
       const angle = Math.sin(Math.min(1, ep * 4) * Math.PI * 0.5) * Math.sin(Math.min(1, (1 - ep) * 4) * Math.PI * 0.5) * 1.48;
       c.rotate(angle);
 
-      const capeWave = Math.sin(ep * 38) * 3.0;
+      const capeWave = Math.sin(ep * 32) * 3.0;
       c.fillStyle = '#dc2626';
       c.beginPath();
       c.moveTo(-4, -14);
@@ -732,13 +729,13 @@
 
     const drawUfoSaucer = () => {
       if (!ufoActive) return;
-      const ufoY = 8;
+      const ufoY = 4;
       c.fillStyle = '#94a3b8';
       c.beginPath(); c.ellipse(centerX, ufoY + 3, 16, 4.5, 0, 0, Math.PI * 2); c.fill();
       c.fillStyle = '#38bdf8';
       c.beginPath(); c.arc(centerX, ufoY + 1.5, 7, Math.PI, 0); c.fill();
       [-9, 0, 9].forEach((ox, idx) => {
-        c.fillStyle = Math.sin(ep * 30 + idx) > 0 ? '#facc15' : '#4ade80';
+        c.fillStyle = Math.sin(ep * 26 + idx) > 0 ? '#facc15' : '#4ade80';
         c.beginPath(); c.arc(centerX + ox, ufoY + 3.5, 1.4, 0, Math.PI * 2); c.fill();
       });
     };
@@ -748,16 +745,16 @@
       return;
     }
     if (egg === 'banana') {
-      const bx = centerX - 5 + ep * 28;
+      const bx = centerX - 4 + ep * 32;
       const by = groundY - 2 - Math.sin(Math.min(1, ep * 1.4) * Math.PI) * 14;
-      c.save(); c.translate(bx, by); c.rotate(ep * 11);
+      c.save(); c.translate(bx, by); c.rotate(ep * 10);
       c.strokeStyle = '#facc15'; c.lineWidth = 2.2; c.lineCap = 'round';
       c.beginPath(); c.arc(0, 0, 4.5, 0.2, Math.PI - 0.2); c.stroke();
       c.restore();
 
       let fallAngle = 0, fallLift = 0, standEffort = 0;
-      if (ep < 0.18) {
-        const k = ep / 0.18;
+      if (ep < 0.20) {
+        const k = ep / 0.20;
         fallAngle = -(k * k) * (Math.PI * 0.48);
         fallLift = -Math.sin(k * Math.PI) * 5;
       } else if (ep < 0.58) {
@@ -771,13 +768,13 @@
 
       c.fillStyle = 'rgba(0,0,0,0.42)';
       c.beginPath();
-      c.ellipse(centerX - Math.abs(fallAngle) * 8, groundY, 10 + Math.abs(fallAngle) * 7, 2.4, 0, 0, Math.PI * 2);
+      c.ellipse(centerX - Math.abs(fallAngle) * 10, groundY, 10 + Math.abs(fallAngle) * 8, 2.4, 0, 0, Math.PI * 2);
       c.fill();
 
-      if (ep >= 0.18 && ep < 0.62) {
+      if (ep >= 0.20 && ep < 0.62) {
         for (let s = 0; s < 3; s++) {
-          const sa = ep * 14 + (s * Math.PI * 2) / 3;
-          const sx = centerX - 28 + Math.cos(sa) * 6;
+          const sa = ep * 12 + (s * Math.PI * 2) / 3;
+          const sx = centerX - 30 + Math.cos(sa) * 6;
           const sy = groundY - 12 + Math.sin(sa) * 2.5;
           c.fillStyle = '#fde047';
           c.beginPath(); c.arc(sx, sy, 1.3, 0, Math.PI * 2); c.fill();
@@ -785,12 +782,12 @@
       }
 
       c.save();
-      c.translate(centerX, groundY - 3 + fallLift);
+      c.translate(centerX + 6, groundY - 3 + fallLift);
       c.rotate(fallAngle);
 
       const hipY = -17.5;
       const shY = hipY - 16;
-      const legKick = ep < 0.25 ? Math.sin((ep / 0.25) * Math.PI) * 0.55 : 0;
+      const legKick = ep < 0.26 ? Math.sin((ep / 0.26) * Math.PI) * 0.55 : 0;
       drawContinuousLimb(c, 0, hipY, Math.sin(legKick) * 9, hipY + 9, Math.sin(legKick) * 17, 0, rThigh, rKnee, rAnkle, colLeg, colLegHi);
       drawShoe(c, Math.sin(legKick) * 17, 0, legKick, isF);
 
@@ -809,11 +806,11 @@
 
     let extraY = ufoLiftY, dirX = 1, shiftX = 0, extraRot = 0;
     if (egg === 'dance') {
-      extraY = -Math.abs(Math.sin(ep * Math.PI * 8)) * 4.0;
+      extraY = -Math.abs(Math.sin(ep * Math.PI * 6)) * 3.5;
       c.fillStyle = '#38bdf8'; c.font = 'bold 10px sans-serif';
-      c.fillText('♪', centerX - 15, groundY - 32 - ((ep * 32) % 14));
+      c.fillText('♪', centerX - 15, groundY - 32 - ((ep * 28) % 14));
       c.fillStyle = '#f472b6';
-      c.fillText('♫', centerX + 12, groundY - 35 - (((ep + 0.3) * 32) % 14));
+      c.fillText('♫', centerX + 12, groundY - 35 - (((ep + 0.3) * 28) % 14));
     } else if (egg === 'moonwalk') {
       dirX = -1;
       shiftX = Math.sin(ep * Math.PI) * 7;
@@ -824,13 +821,14 @@
         c.fillText('Zzz', centerX + 9, groundY - 38 - ep * 10);
       }
     } else if (egg === 'butterfly') {
-      const bfx = centerX + 15 + Math.sin(ep * 12) * 7;
-      const bfy = groundY - 32 + Math.cos(ep * 9) * 6;
-      const flap = Math.abs(Math.sin(ep * 35)) * 3.5 + 1;
+      const bfx = centerX + 15 + Math.sin(ep * 10) * 7;
+      const bfy = groundY - 32 + Math.cos(ep * 8) * 6;
+      const flap = Math.abs(Math.sin(ep * 30)) * 3.5 + 1;
       c.fillStyle = '#f472b6';
       c.beginPath(); c.ellipse(bfx - 2, bfy, flap, 2.5, -0.3, 0, Math.PI * 2); c.fill();
       c.beginPath(); c.ellipse(bfx + 2, bfy, flap, 2.5, 0.3, 0, Math.PI * 2); c.fill();
     }
+
     if (!ufoActive) {
       c.fillStyle = 'rgba(0,0,0,0.42)';
       c.beginPath();
@@ -891,7 +889,6 @@
       drawUfoSaucer();
       return;
     }
-
     const ph = phys.walkPhase;
     const isDancing = egg === 'dance';
     const stride = isDancing ? 0.15 : lerp(0.62, 0.28, fatigue);
@@ -924,8 +921,9 @@
     };
 
     drawLeg(Math.PI, false);
+
     if (isDancing) {
-      const beat = Math.sin(ep * Math.PI * 8);
+      const beat = Math.sin(ep * Math.PI * 6);
       drawClothedArm(c, shX, shY + 1.5, shX - 6, shY - 3 + beat * 3, shX - 9, shY - 11 - beat * 4, isF, hasJacket, false);
     } else {
       const backSwing = Math.sin(ph + Math.PI) * lerp(0.88, 0.35, fatigue);
@@ -948,7 +946,7 @@
     drawHead(c, headX, headY, slouch * 0.65, isDancing ? 0 : ratio, isF, false, false);
 
     if (isDancing) {
-      const beat = Math.sin(ep * Math.PI * 8);
+      const beat = Math.sin(ep * Math.PI * 6);
       drawClothedArm(c, shX, shY + 1.5, shX + 7, shY - 3 - beat * 3, shX + 11, shY - 11 + beat * 4, isF, hasJacket, true);
     } else if (hasCoffee) {
       const wave = Math.sin(ph * 2) * 0.8;
@@ -960,7 +958,7 @@
       c.fillStyle = '#d97706';
       c.fillRect(handX + 0.2, handY - 5.5, 6.1, 1.8);
     } else if (egg === 'butterfly') {
-      const wave = Math.sin(ep * 26) * 4;
+      const wave = Math.sin(ep * 22) * 4;
       drawClothedArm(c, shX, shY + 1.5, shX + 6, shY - 3, shX + 12, shY - 9 + wave, isF, hasJacket, true);
     } else {
       const fSwing = Math.sin(ph) * lerp(0.92, 0.40, fatigue);
@@ -1027,6 +1025,7 @@
 
     return { clock: `${hh}:${mm}`, pct, clampedRatio, rawRatio, isResting, milestones, subStatus };
   }
+
   function renderDock() {
     if (!rootEl) return;
     const m = getShiftMetrics();
@@ -1044,7 +1043,7 @@
       return `<div class="${cls.join(' ')}" style="left:${ms.pos.toFixed(2)}%" data-ms-id="${esc(ms.id)}" title="${esc(ms.time)} — ${esc(ms.title)}"><div class="sw-sign"><span>${ms.icon}</span><span>${esc(ms.time)}</span></div><div class="sw-pole"></div></div>`;
     }).join('');
 
-    rootEl.innerHTML = `<div class="sw-info"><div class="sw-stat"><div class="sw-stat-main"><span>🕒 ${m.clock}</span><span class="sw-pct ${m.pct >= 100 ? 'done' : ''}">${m.pct}%</span></div><div class="sw-stat-sub">${esc(m.subStatus)}</div></div><button type="button" class="sw-cfg-btn" data-act="open-cfg" title="Настроить смену, героя, голос и встречи">⚙ Смена</button></div><div class="sw-track-wrap"><div class="sw-road"><div class="sw-road-fill" style="width:${fillPct}%"></div>${postsHtml}<div class="sw-walker" style="left:${charLeft}%" data-act="walker-click"><canvas id="sw-walker-cv" width="84" height="68"></canvas></div></div></div>`;
+    rootEl.innerHTML = `<div class="sw-info"><div class="sw-stat"><div class="sw-stat-main"><span>🕒 ${m.clock}</span><span class="sw-pct ${m.pct >= 100 ? 'done' : ''}">${m.pct}%</span></div><div class="sw-stat-sub">${esc(m.subStatus)}</div></div><button type="button" class="sw-cfg-btn" data-act="open-cfg" title="Настроить смену, героя, голос и встречи">⚙ Смена</button></div><div class="sw-track-wrap"><div class="sw-road"><div class="sw-road-fill" style="width:${fillPct}%"></div>${postsHtml}<div class="sw-walker" style="left:${charLeft}%" data-act="walker-click"><canvas id="sw-walker-cv" width="120" height="86"></canvas></div></div></div>`;
 
     canvasEl = rootEl.querySelector('#sw-walker-cv');
     ctx = canvasEl ? canvasEl.getContext('2d') : null;
@@ -1063,9 +1062,9 @@
     lastFrameTime = now;
     const m = latestMetrics || getShiftMetrics();
     const ratio = m.clampedRatio, isRest = m.isResting, fatigue = smoothstep(0.15, 0.90, ratio);
-    const speed = isRest ? 0 : (phys.egg === 'moonwalk' ? -4.2 : lerp(5.8, 2.8, fatigue));
+    const speed = isRest ? 0 : (phys.egg === 'moonwalk' ? -3.6 : lerp(5.2, 2.5, fatigue));
     phys.walkPhase += dt * speed;
-    phys.breath += dt * 2.4;
+    phys.breath += dt * 2.2;
     if (phys.mouthTalkTimer > 0) phys.mouthTalkTimer = Math.max(0, phys.mouthTalkTimer - dt);
     if (phys.egg) {
       phys.eggTime += dt;
@@ -1087,14 +1086,100 @@
       }
     }
     if (phys.wink > 0) phys.wink = Math.max(0, phys.wink - dt);
-    const impulse = isRest ? 0 : Math.sin(phys.walkPhase * 2) * lerp(2.4, 0.8, fatigue);
+    const impulse = isRest ? 0 : Math.sin(phys.walkPhase * 2) * lerp(2.2, 0.7, fatigue);
     const targetHair = isRest ? 0.05 : lerp(0.18, 0.35, fatigue);
-    phys.hairVel += ((targetHair - phys.hairAngle) * 28 - phys.hairVel * 5.5 + impulse) * dt;
+    phys.hairVel += ((targetHair - phys.hairAngle) * 26 - phys.hairVel * 5.5 + impulse) * dt;
     phys.hairAngle += phys.hairVel * dt;
-    phys.tieVel += ((-phys.tieAngle) * 32 - phys.tieVel * 5.0 - impulse * 1.3) * dt;
+    phys.tieVel += ((-phys.tieAngle) * 30 - phys.tieVel * 5.0 - impulse * 1.2) * dt;
     phys.tieAngle += phys.tieVel * dt;
     ctx.clearRect(0, 0, canvasEl.width, canvasEl.height);
-    drawCharacter(ctx, 64, 42, ratio, isRest);
+    drawCharacter(ctx, 82, 60, ratio, isRest);
+  }
+  function openRadialClockPicker(initialTime, allowClear, onApply) {
+    const old = document.getElementById('sw-clock-modal');
+    if (old) old.remove();
+    const parts = isValidTime(initialTime) ? initialTime.split(':').map(Number) : [12, 0];
+    let selH = parts[0], selM = parts[1], mode = 'h', dragging = false;
+
+    const bg = document.createElement('div');
+    bg.id = 'sw-clock-modal';
+    bg.style.cssText = 'position:fixed;inset:0;z-index:99000;background:rgba(6,9,15,.72);backdrop-filter:blur(6px);display:flex;align-items:center;justify-content:center;padding:16px';
+    bg.innerHTML = `<div style="width:276px;background:rgba(19,24,35,.98);border:1px solid rgba(255,255,255,.18);border-radius:22px;padding:16px;box-shadow:0 20px 50px rgba(0,0,0,.8);display:flex;flex-direction:column;align-items:center;gap:12px;color:var(--text)">
+      <div style="font-size:11px;color:var(--muted);width:100%;text-align:left">Выберите время на циферблате</div>
+      <div style="display:flex;align-items:center;gap:6px;font-size:28px;font-weight:700;font-variant-numeric:tabular-nums">
+        <button type="button" id="sw-cp-h" style="padding:4px 10px;border-radius:10px;background:rgba(91,155,213,.28);border:1px solid var(--work);color:var(--text);font-size:26px">${String(selH).padStart(2, '0')}</button>
+        <span>:</span>
+        <button type="button" id="sw-cp-m" style="padding:4px 10px;border-radius:10px;background:rgba(255,255,255,.06);border:1px solid var(--brd);color:var(--muted);font-size:26px">${String(selM).padStart(2, '0')}</button>
+      </div>
+      <div id="sw-cp-dial" style="position:relative;width:220px;height:220px;border-radius:50%;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.12);touch-action:none;cursor:pointer"></div>
+      <div style="display:flex;gap:8px;width:100%">
+        ${allowClear ? '<button type="button" id="sw-cp-clr" class="sw-btn-hide" style="flex:1">Без обеда</button>' : ''}
+        <button type="button" id="sw-cp-ok" class="sw-btn-save" style="flex:1">Готово</button>
+      </div>
+    </div>`;
+
+    const hBtn = bg.querySelector('#sw-cp-h'), mBtn = bg.querySelector('#sw-cp-m'), dial = bg.querySelector('#sw-cp-dial');
+
+    const renderDial = () => {
+      hBtn.textContent = String(selH).padStart(2, '0');
+      mBtn.textContent = String(selM).padStart(2, '0');
+      hBtn.style.background = mode === 'h' ? 'rgba(91,155,213,.28)' : 'rgba(255,255,255,.06)';
+      hBtn.style.borderColor = mode === 'h' ? 'var(--work)' : 'var(--brd)';
+      hBtn.style.color = mode === 'h' ? 'var(--text)' : 'var(--muted)';
+      mBtn.style.background = mode === 'm' ? 'rgba(91,155,213,.28)' : 'rgba(255,255,255,.06)';
+      mBtn.style.borderColor = mode === 'm' ? 'var(--work)' : 'var(--brd)';
+      mBtn.style.color = mode === 'm' ? 'var(--text)' : 'var(--muted)';
+
+      const isInner = mode === 'h' && (selH === 0 || selH > 12);
+      const deg = mode === 'h' ? (selH % 12) * 30 : selM * 6;
+      const len = mode === 'h' ? (isInner ? 56 : 88) : 88;
+      let html = `<div style="position:absolute;left:50%;top:50%;width:6px;height:6px;border-radius:50%;background:var(--work);transform:translate(-50%,-50%)"></div>`;
+      html += `<div style="position:absolute;left:50%;bottom:50%;width:2px;height:${len}px;background:var(--work);transform-origin:bottom center;transform:translateX(-50%) rotate(${deg}deg)"></div>`;
+
+      if (mode === 'h') {
+        for (let i = 1; i <= 12; i++) {
+          const a = (i * 30 - 90) * Math.PI / 180, x = 110 + Math.cos(a) * 88, y = 110 + Math.sin(a) * 88, act = selH === i;
+          html += `<div style="position:absolute;left:${x}px;top:${y}px;width:26px;height:26px;border-radius:50%;transform:translate(-50%,-50%);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:${act ? 700 : 500};background:${act ? 'var(--work)' : 'transparent'};color:${act ? '#081018' : 'var(--text)'}">${i}</div>`;
+        }
+        for (let i = 0; i < 12; i++) {
+          const val = i === 0 ? 0 : i + 12, a = (i * 30 - 90) * Math.PI / 180, x = 110 + Math.cos(a) * 56, y = 110 + Math.sin(a) * 56, act = selH === val;
+          html += `<div style="position:absolute;left:${x}px;top:${y}px;width:22px;height:22px;border-radius:50%;transform:translate(-50%,-50%);display:flex;align-items:center;justify-content:center;font-size:10.5px;font-weight:${act ? 700 : 400};background:${act ? 'var(--work)' : 'transparent'};color:${act ? '#081018' : 'var(--muted)'}">${String(val).padStart(2, '0')}</div>`;
+        }
+      } else {
+        for (let i = 0; i < 60; i += 5) {
+          const a = (i * 6 - 90) * Math.PI / 180, x = 110 + Math.cos(a) * 88, y = 110 + Math.sin(a) * 88, act = selM === i;
+          html += `<div style="position:absolute;left:${x}px;top:${y}px;width:26px;height:26px;border-radius:50%;transform:translate(-50%,-50%);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:${act ? 700 : 500};background:${act ? 'var(--work)' : 'transparent'};color:${act ? '#081018' : 'var(--text)'}">${String(i).padStart(2, '0')}</div>`;
+        }
+      }
+      dial.innerHTML = html;
+    };
+
+    const pickFromPoint = (clientX, clientY, commitHour = false) => {
+      const r = dial.getBoundingClientRect(), dx = clientX - (r.left + r.width / 2), dy = clientY - (r.top + r.height / 2);
+      const dist = Math.hypot(dx, dy);
+      let deg = (Math.atan2(dy, dx) * 180 / Math.PI) + 90;
+      if (deg < 0) deg += 360;
+      if (mode === 'h') {
+        const idx = Math.round(deg / 30) % 12;
+        selH = dist < 72 ? (idx === 0 ? 0 : idx + 12) : (idx === 0 ? 12 : idx);
+        renderDial();
+        if (commitHour) { mode = 'm'; renderDial(); }
+      } else {
+        selM = Math.round(deg / 6) % 60;
+        renderDial();
+      }
+    };
+
+    dial.onpointerdown = e => { dragging = true; dial.setPointerCapture(e.pointerId); pickFromPoint(e.clientX, e.clientY, false); };
+    dial.onpointermove = e => { if (dragging) pickFromPoint(e.clientX, e.clientY, false); };
+    dial.onpointerup = e => { if (dragging) { dragging = false; pickFromPoint(e.clientX, e.clientY, true); } };
+    hBtn.onclick = () => { mode = 'h'; renderDial(); };
+    mBtn.onclick = () => { mode = 'm'; renderDial(); };
+    bg.onclick = e => { if (e.target === bg) bg.remove(); };
+    if (allowClear) bg.querySelector('#sw-cp-clr').onclick = () => { onApply(''); bg.remove(); };
+    bg.querySelector('#sw-cp-ok').onclick = () => { onApply(`${String(selH).padStart(2, '0')}:${String(selM).padStart(2, '0')}`); bg.remove(); };
+    document.body.appendChild(bg);
+    renderDial();
   }
 
   function closePopover() { activePopover = null; const old = document.getElementById('sw-popover'); if (old) old.remove(); }
@@ -1122,15 +1207,22 @@
       const evListHtml = state.events.length
         ? state.events.slice().sort((a, b) => timeToMin(a.time) - timeToMin(b.time)).map(ev => `<div class="sw-ev-item"><span><strong>${esc(ev.time)}</strong> · ${esc(ev.title)}</span><button type="button" class="sw-ev-del" data-del-ev="${esc(ev.id)}">✕</button></div>`).join('')
         : '<div style="font-size:11px;color:var(--muted);text-align:center;padding:4px 0">Пока нет дополнительных встреч</div>';
-      pop.innerHTML = `<div class="sw-pop-hdr"><span>🚶 Настройка пути смены</span><button type="button" class="sw-pop-close" data-act="close">✕</button></div><div class="sw-field"><span>Персонаж на дорожке (и тембр голоса)</span><div class="sw-seg"><button type="button" data-gender="male" class="${state.gender === 'male' ? 'active' : ''}">👨 Мужчина</button><button type="button" data-gender="female" class="${state.gender === 'female' ? 'active' : ''}">👩 Женщина</button></div></div><div class="sw-field"><span>Голосовой зов на нечеловеческом языке</span><div class="sw-seg"><button type="button" id="sw-voice-toggle" class="${state.voiceEnabled ? 'active' : ''}">${state.voiceEnabled ? '🔊 Голос включён' : '🔇 Без звука'}</button><button type="button" id="sw-test-lunch">🍲 Обед</button><button type="button" id="sw-test-meet">📅 Созвон</button></div></div><div class="sw-field"><span>Проверить пасхалку прямо сейчас</span><div class="sw-seg"><button type="button" data-test-egg="ufo">🛸 НЛО</button><button type="button" data-test-egg="superman">🦸 Супер</button><button type="button" data-test-egg="banana">🍌 Банан</button><button type="button" data-test-egg="dance">💃 Танец</button></div></div><div class="sw-form-grid"><label class="sw-field"><span>Начало смены</span><input type="time" class="sw-inp" id="sw-in-start" value="${esc(state.start)}"></label><label class="sw-field"><span>Конец смены</span><input type="time" class="sw-inp" id="sw-in-end" value="${esc(state.end)}"></label></div><div class="sw-form-grid"><label class="sw-field"><span>Время обеда</span><input type="time" class="sw-inp" id="sw-in-lunch" value="${esc(state.lunch)}"></label><label class="sw-field"><span>Заметка к обеду</span><input type="text" class="sw-inp" id="sw-in-lnote" placeholder="Обеденный перерыв" value="${esc(state.lunchNote)}"></label></div><div class="sw-field"><span>Добавить столб-встречу на путь</span><div style="display:flex;gap:5px"><input type="time" class="sw-inp" id="sw-ev-time" value="15:00" style="width:86px;flex-shrink:0"><input type="text" class="sw-inp" id="sw-ev-title" placeholder="Созвон / Дедлайн" style="flex:1;min-width:0"><button type="button" class="sw-cfg-btn" id="sw-ev-add" style="height:30px">+</button></div><input type="text" class="sw-inp" id="sw-ev-desc" placeholder="Подробности (покажутся при клике на столб)"></div><div class="sw-ev-list">${evListHtml}</div><div class="sw-pop-foot"><button type="button" class="sw-btn-hide" id="sw-hide-bar">Отключить модуль</button><button type="button" class="sw-btn-save" id="sw-save-cfg">Сохранить</button></div>`;
+      pop.innerHTML = `<div class="sw-pop-hdr"><span>🚶 Настройка пути смены</span><button type="button" class="sw-pop-close" data-act="close">✕</button></div><div class="sw-field"><span>Персонаж на дорожке (и тембр голоса)</span><div class="sw-seg"><button type="button" data-gender="male" class="${state.gender === 'male' ? 'active' : ''}">👨 Мужчина</button><button type="button" data-gender="female" class="${state.gender === 'female' ? 'active' : ''}">👩 Женщина</button></div></div><div class="sw-field"><span>Голосовой зов на нечеловеческом языке</span><div class="sw-seg"><button type="button" id="sw-voice-toggle" class="${state.voiceEnabled ? 'active' : ''}">${state.voiceEnabled ? '🔊 Голос включён' : '🔇 Без звука'}</button><button type="button" id="sw-test-lunch">🍲 Обед</button><button type="button" id="sw-test-meet">📅 Созвон</button></div></div><div class="sw-field"><span>Проверить пасхалку прямо сейчас</span><div class="sw-seg"><button type="button" data-test-egg="ufo">🛸 НЛО</button><button type="button" data-test-egg="superman">🦸 Супер</button><button type="button" data-test-egg="banana">🍌 Банан</button><button type="button" data-test-egg="dance">💃 Танец</button></div></div><div class="sw-form-grid"><div class="sw-field"><span>Начало смены</span><button type="button" class="sw-inp" id="sw-in-start" style="text-align:left;font-weight:600">🕒 ${esc(state.start)}</button></div><div class="sw-field"><span>Конец смены</span><button type="button" class="sw-inp" id="sw-in-end" style="text-align:left;font-weight:600">🕒 ${esc(state.end)}</button></div></div><div class="sw-form-grid"><div class="sw-field"><span>Время обеда</span><button type="button" class="sw-inp" id="sw-in-lunch" style="text-align:left;font-weight:600">${state.lunch ? '🕒 ' + esc(state.lunch) : 'Без обеда'}</button></div><label class="sw-field"><span>Заметка к обеду</span><input type="text" class="sw-inp" id="sw-in-lnote" placeholder="Обеденный перерыв" value="${esc(state.lunchNote)}"></label></div><div class="sw-field"><span>Добавить столб-встречу на путь</span><div style="display:flex;gap:5px"><button type="button" class="sw-inp" id="sw-ev-time" data-val="15:00" style="width:86px;flex-shrink:0;font-weight:600">🕒 15:00</button><input type="text" class="sw-inp" id="sw-ev-title" placeholder="Созвон / Дедлайн" style="flex:1;min-width:0"><button type="button" class="sw-cfg-btn" id="sw-ev-add" style="height:30px">+</button></div><input type="text" class="sw-inp" id="sw-ev-desc" placeholder="Подробности (покажутся при клике на столб)"></div><div class="sw-ev-list">${evListHtml}</div><div class="sw-pop-foot"><button type="button" class="sw-btn-hide" id="sw-hide-bar">Отключить модуль</button><button type="button" class="sw-btn-save" id="sw-save-cfg">Сохранить</button></div>`;
       pop.querySelector('[data-act="close"]').onclick = closePopover;
       pop.querySelectorAll('[data-gender]').forEach(btn => { btn.onclick = () => { state.gender = btn.dataset.gender === 'female' ? 'female' : 'male'; saveState(); renderDock(); speakNonHuman('poke', false); togglePopover({ type: 'settings' }); }; });
       pop.querySelector('#sw-voice-toggle').onclick = () => { state.voiceEnabled = !state.voiceEnabled; saveState(); if (state.voiceEnabled) speakNonHuman('poke', true); togglePopover({ type: 'settings' }); };
       pop.querySelector('#sw-test-lunch').onclick = () => speakNonHuman('lunch', true);
       pop.querySelector('#sw-test-meet').onclick = () => speakNonHuman('meeting', true);
       pop.querySelectorAll('[data-test-egg]').forEach(btn => { btn.onclick = () => { startEasterEgg(btn.dataset.testEgg); closePopover(); }; });
+
+      const sBtn = pop.querySelector('#sw-in-start'), eBtn = pop.querySelector('#sw-in-end'), lBtn = pop.querySelector('#sw-in-lunch'), evTBtn = pop.querySelector('#sw-ev-time');
+      sBtn.onclick = () => openRadialClockPicker(state.start, false, val => { state.start = val; sBtn.textContent = '🕒 ' + val; });
+      eBtn.onclick = () => openRadialClockPicker(state.end, false, val => { state.end = val; eBtn.textContent = '🕒 ' + val; });
+      lBtn.onclick = () => openRadialClockPicker(state.lunch || '13:00', true, val => { state.lunch = val; lBtn.textContent = val ? '🕒 ' + val : 'Без обеда'; });
+      evTBtn.onclick = () => openRadialClockPicker(evTBtn.dataset.val, false, val => { evTBtn.dataset.val = val; evTBtn.textContent = '🕒 ' + val; });
+
       pop.querySelector('#sw-ev-add').onclick = () => {
-        const t = pop.querySelector('#sw-ev-time').value, title = pop.querySelector('#sw-ev-title').value.trim(), desc = pop.querySelector('#sw-ev-desc').value.trim();
+        const t = evTBtn.dataset.val, title = pop.querySelector('#sw-ev-title').value.trim(), desc = pop.querySelector('#sw-ev-desc').value.trim();
         if (!isValidTime(t) || !title) return;
         state.events.push({ id: 'ev_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5), time: t, title, desc });
         saveState(); renderDock(); togglePopover({ type: 'settings' });
@@ -1138,11 +1230,7 @@
       pop.querySelectorAll('[data-del-ev]').forEach(btn => { btn.onclick = () => { state.events = state.events.filter(x => x.id !== btn.dataset.delEv); saveState(); renderDock(); togglePopover({ type: 'settings' }); }; });
       pop.querySelector('#sw-hide-bar').onclick = () => { setBarVisible(false, true); closePopover(); };
       pop.querySelector('#sw-save-cfg').onclick = () => {
-        const sVal = pop.querySelector('#sw-in-start').value, eVal = pop.querySelector('#sw-in-end').value, lVal = pop.querySelector('#sw-in-lunch').value, lNote = pop.querySelector('#sw-in-lnote').value.trim();
-        if (isValidTime(sVal)) state.start = sVal;
-        if (isValidTime(eVal)) state.end = eVal;
-        state.lunch = isValidTime(lVal) ? lVal : '';
-        state.lunchNote = lNote || DEFAULT_STATE.lunchNote;
+        state.lunchNote = pop.querySelector('#sw-in-lnote').value.trim() || DEFAULT_STATE.lunchNote;
         saveState(); renderDock(); closePopover();
       };
     }
@@ -1166,8 +1254,8 @@
     rootEl = document.createElement('div');
     rootEl.id = 'fw-shift-walk'; rootEl.className = 'sw-dock';
     document.body.appendChild(rootEl);
-    document.addEventListener('click', e => { if (activePopover && !e.target.closest('#sw-popover') && !e.target.closest('#fw-shift-walk')) closePopover(); });
-    document.addEventListener('keydown', e => { if (e.key === 'Escape' && activePopover) closePopover(); });
+    document.addEventListener('click', e => { if (activePopover && !e.target.closest('#sw-popover') && !e.target.closest('#fw-shift-walk') && !e.target.closest('#sw-clock-modal')) closePopover(); });
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') { const cm = document.getElementById('sw-clock-modal'); if (cm) cm.remove(); else if (activePopover) closePopover(); } });
     window.FlowWorkspace?.registerExternalModule?.({ id: 'shift-walk', title: 'Путь смены (Персонаж)', badge: 'Нижняя шкала', visible: state.visible, onToggle(nextVis) { setBarVisible(nextVis, false); } });
     setBarVisible(state.visible, false);
     if (!rafId) rafId = requestAnimationFrame(animLoop);
