@@ -920,247 +920,274 @@ input:-webkit-autofill:focus {
 }
 
 /* =========================================================================
-   4. ЕДИНЫЙ СТАНДАРТ ДИЗАЙНА КНОПОК (КАК В ТАЙМЕРЕ И МЕДИАЦЕНТРЕ)
+   4. ЕДИНЫЙ ФОРМАТ КНОПОК КАК В МЕДИАПЛЕЕРЕ (РАЗНЫЙ ТОЛЬКО ЦВЕТ И РАЗМЕР)
    ========================================================================= */
 
+.fw-top-btn,
+.fw-w-icon-btn,
+.fw-t-ctrls button,
+.fw-t-swbtn,
+.fw-t-chip,
+.fw-t-srow button,
+.fw-t-mini,
+.pch-btn,
+.pch-fav,
+.mp-btn,
+.r-cbtn,
+.r-sbtn,
+.r-ubtn,
+.r-gchip,
 .fw-h-btn,
+.fw-h-pill-btn,
+.fw-h-tab,
 .hw-pbtn,
 .hw-coffee-btn,
-.fw-h-tab.active,
-.he-mbtn.active,
-.hx-tbtn.active {
-  border-radius: 12px !important;
-  font-weight: 500 !important;
-  letter-spacing: .2px;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, .22), inset 0 1px 0 rgba(255, 255, 255, .14) !important;
-  transition: transform .12s, background .2s, border-color .2s, box-shadow .2s !important;
+.hw-undo-btn,
+.hw-cfg-toggle,
+.he-mbtn,
+.he-seg button,
+.hp-chk,
+.hp-seg button,
+.hx-tbtn,
+.hx-fchip,
+.hx-seg button,
+.sw-cfg-btn,
+.sw-seg button,
+.sw-btn-save,
+.sw-btn-hide {
+  border-radius: 10px !important;
+  box-shadow: none !important;
+  font-weight: 600 !important;
+  letter-spacing: .2px !important;
+  transition: background .18s, border-color .18s, color .18s, transform .12s !important;
 }
 
+/* Синий акцент (Старт потока, Играть, Найти, Вода) */
+.fw-btn-prim,
+.pch-btn.play,
+.r-sbtn,
+.mp-btn.sec,
 .fw-h-btn,
 .hw-pbtn,
-.fw-h-tab[data-htab="water"].active {
-  background: linear-gradient(180deg, rgba(56, 189, 248, .30) 0%, rgba(56, 189, 248, .15) 100%) !important;
-  border: 1px solid rgba(56, 189, 248, .58) !important;
-  color: #e0f2fe !important;
+.fw-t-swbtn.active,
+.fw-t-chip.active,
+.fw-t-srow button.active,
+.fw-h-tab[data-htab="water"].active,
+.sw-seg button.active {
+  background: linear-gradient(180deg, rgba(91, 155, 213, .34), rgba(91, 155, 213, .18)) !important;
+  border: 1px solid rgba(91, 155, 213, .6) !important;
+  color: #eef5fc !important;
 }
 
+/* Мятный / зелёный акцент (Отдых, Активный трек, + Файлы, + URL, Глаза) */
+.fw-btn-rest,
+.pch-btn.play.on,
+.pch-btn.on,
+.mp-btn,
+.r-ubtn,
+.r-gchip.active,
+.fw-t-chip.rest-active,
 .fw-h-btn.mint,
+.fw-h-pill-btn.on,
 .he-mbtn.active,
-.fw-h-tab[data-htab="eyes"].active {
-  background: linear-gradient(180deg, rgba(104, 184, 142, .30) 0%, rgba(104, 184, 142, .16) 100%) !important;
-  border: 1px solid rgba(104, 184, 142, .58) !important;
+.he-seg button.active,
+.hp-chk.done,
+.fw-h-tab[data-htab="eyes"].active,
+.sw-btn-save {
+  background: linear-gradient(180deg, rgba(104, 184, 142, .34), rgba(104, 184, 142, .18)) !important;
+  border: 1px solid rgba(104, 184, 142, .62) !important;
   color: #eaf8f0 !important;
 }
 
+/* Коралловый акцент (Помидоро) */
+.fw-btn-pomo,
+.fw-t-swbtn.pomo-active,
+.fw-t-chip.pomo-active,
+.fw-t-srow button.pomo-active {
+  background: linear-gradient(180deg, rgba(224, 108, 117, .34), rgba(224, 108, 117, .18)) !important;
+  border: 1px solid rgba(224, 108, 117, .62) !important;
+  color: #fdebec !important;
+}
+
+/* Янтарный акцент (Осанка, Кофе, Стоп-кран) */
+.fw-btn-warn,
+.fw-t-srow button.warn-active,
 .fw-h-btn.amber,
 .hw-coffee-btn,
+.hp-seg button.active,
 .fw-h-tab[data-htab="posture"].active {
-  background: linear-gradient(180deg, rgba(229, 192, 91, .32) 0%, rgba(229, 192, 91, .16) 100%) !important;
+  background: linear-gradient(180deg, rgba(229, 192, 91, .34), rgba(229, 192, 91, .18)) !important;
   border: 1px solid rgba(229, 192, 91, .62) !important;
   color: #fdf6df !important;
 }
 
+/* Фиолетовый акцент (Разминка) */
 .fw-h-btn.violet,
 .hx-tbtn.active,
+.hx-fchip.active,
+.hx-seg button.active,
 .fw-h-tab[data-htab="exercises"].active {
-  background: linear-gradient(180deg, rgba(167, 139, 250, .32) 0%, rgba(167, 139, 250, .16) 100%) !important;
+  background: linear-gradient(180deg, rgba(167, 139, 250, .34), rgba(167, 139, 250, .18)) !important;
   border: 1px solid rgba(167, 139, 250, .62) !important;
   color: #f3e8ff !important;
 }
 
+/* Нейтральные второстепенные кнопки (как ⏮, ⏭, ☆ в плеере) */
+.fw-top-btn,
+.fw-btn-sec,
+.pch-btn,
+.pch-fav,
+.r-cbtn,
+.mp-btn.clr,
 .fw-h-btn.sec,
+.fw-h-pill-btn,
 .hw-undo-btn,
-.hw-cfg-toggle {
+.hw-cfg-toggle,
+.sw-cfg-btn,
+.sw-btn-hide {
   background: rgba(255, 255, 255, .06) !important;
-  border: 1px solid rgba(255, 255, 255, .14) !important;
+  border: 1px solid var(--brd) !important;
+  color: var(--muted) !important;
+  font-weight: 500 !important;
+}
+
+.fw-top-btn,
+.fw-btn-sec,
+.r-cbtn,
+.fw-h-btn.sec,
+.hw-cfg-toggle,
+.sw-cfg-btn {
   color: var(--text) !important;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .06) !important;
 }
 
 /* =========================================================================
-   5. ЕДИНЫЙ КОМПАКТНЫЙ СТАНДАРТ ДЛЯ ВСЕХ ПУЛЬТОВ ([data-size="mini"])
+   5. МЕДИАЦЕНТР: ПОДНИМАЕМ ГРОМКОСТЬ В 1-Ю СТРОКУ ВО ВСЕХ РЕЖИМАХ
    ========================================================================= */
 
-.fw-widget[data-size="mini"] .fw-w-body {
-  padding: 6px 10px !important;
-  justify-content: center !important;
-  overflow: hidden !important;
-}
-
-.fw-widget[data-size="mini"] .pc-phdr,
-.fw-widget[data-size="mini"] .r-genres,
-.fw-widget[data-size="mini"] .mp-hint {
-  display: none !important;
-}
-
-/* А. МЕДИАЦЕНТР (mini): Обложка + Название + Компактные кнопки + Громкость в 1 строку */
-.fw-widget[data-widget-id="media-header"][data-size="mini"] .pc-header {
-  display: flex !important;
-  flex-wrap: nowrap !important;
+.fw-widget[data-widget-id="media-header"] .pc-header {
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr) auto !important;
   align-items: center !important;
-  gap: 6px !important;
+  gap: 7px 10px !important;
 }
 
-.fw-widget[data-widget-id="media-header"][data-size="mini"] .pch-id {
-  flex: 1 1 80px !important;
+/* 1-я строка слева: Обложка + Название + Звезда */
+.fw-widget[data-widget-id="media-header"] .pch-id {
+  grid-column: 1 / 2 !important;
   min-width: 0 !important;
-  gap: 6px !important;
+  gap: 8px !important;
 }
 
-.fw-widget[data-widget-id="media-header"][data-size="mini"] .pch-cov {
+.fw-widget[data-widget-id="media-header"] .pch-cov {
+  width: 38px !important;
+  height: 38px !important;
+  border-radius: 10px !important;
+  font-size: 18px !important;
+}
+
+.fw-widget[data-widget-id="media-header"] .pch-fav {
   width: 30px !important;
   height: 30px !important;
-  border-radius: 8px !important;
   font-size: 14px !important;
 }
 
-.fw-widget[data-widget-id="media-header"][data-size="mini"] .pch-title {
-  font-size: 12px !important;
+/* 1-я строка справа: Громкость поднята наверх в одну линию с названием */
+.fw-widget[data-widget-id="media-header"] .pch-vol {
+  grid-column: 2 / 3 !important;
+  width: 118px !important;
+  max-width: 118px !important;
+  height: 30px !important;
+  padding: 0 8px !important;
+  gap: 5px !important;
+  border-radius: 10px !important;
+  font-size: 11px !important;
+}
+
+/* 2-я строка на всю ширину: Компактные кнопки плеера + Эквалайзер / Перемотка */
+.fw-widget[data-widget-id="media-header"] .pch-mid {
+  grid-column: 1 / -1 !important;
+  min-width: 0 !important;
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center !important;
+  gap: 8px !important;
+}
+
+.fw-widget[data-widget-id="media-header"] .pch-ctrl {
+  flex-shrink: 0 !important;
+  gap: 4px !important;
+}
+
+.fw-widget[data-widget-id="media-header"] .pch-btn {
+  height: 28px !important;
+  padding: 0 8px !important;
+  font-size: 11.5px !important;
+}
+
+.fw-widget[data-widget-id="media-header"] .pch-btn.play {
+  min-width: 84px !important;
+  padding: 0 10px !important;
+}
+
+.fw-widget[data-widget-id="media-header"] .pch-seek {
+  flex: 1 1 0 !important;
+  min-width: 50px !important;
+  gap: 6px !important;
+  font-size: 10px !important;
+}
+
+/* Если Медиацентр растянут на 2+ столбца — всё выстраивается в 1 широкую строку */
+.fw-widget[data-widget-id="media-header"].is-wide-card .pc-header,
+.fw-widget[data-widget-id="media-header"].is-expanded-overlay .pc-header {
+  display: flex !important;
+  flex-wrap: nowrap !important;
+  gap: 14px !important;
+}
+
+.fw-widget[data-widget-id="media-header"].is-wide-card .pch-mid,
+.fw-widget[data-widget-id="media-header"].is-expanded-overlay .pch-mid {
+  flex-direction: column !important;
+  flex: 2 1 240px !important;
+}
+
+.fw-widget[data-widget-id="media-header"].is-wide-card .pch-vol,
+.fw-widget[data-widget-id="media-header"].is-expanded-overlay .pch-vol {
+  width: auto !important;
+  max-width: 210px !important;
+  height: 32px !important;
+}
+
+/* В режиме MINI (Пульт) оставляем только 1-ю строку с компактными кнопками и громкостью */
+.fw-widget[data-widget-id="media-header"][data-size="mini"] .pc-header {
+  display: flex !important;
+  flex-wrap: nowrap !important;
+  gap: 6px !important;
 }
 
 .fw-widget[data-widget-id="media-header"][data-size="mini"] .pch-sub,
 .fw-widget[data-widget-id="media-header"][data-size="mini"] .pch-fav,
 .fw-widget[data-widget-id="media-header"][data-size="mini"] .pch-seek,
 .fw-widget[data-widget-id="media-header"][data-size="mini"] #uShufBtn,
-.fw-widget[data-widget-id="media-header"][data-size="mini"] #uRepBtn {
+.fw-widget[data-widget-id="media-header"][data-size="mini"] #uRepBtn,
+.fw-widget[data-widget-id="media-header"][data-size="mini"] #rVolLabel {
   display: none !important;
 }
 
 .fw-widget[data-widget-id="media-header"][data-size="mini"] .pch-mid {
   flex: 0 0 auto !important;
-  min-width: auto !important;
-}
-
-.fw-widget[data-widget-id="media-header"][data-size="mini"] .pch-ctrl {
-  gap: 3px !important;
 }
 
 .fw-widget[data-widget-id="media-header"][data-size="mini"] .pch-btn {
   height: 26px !important;
   padding: 0 6px !important;
-  font-size: 11px !important;
-  border-radius: 8px !important;
 }
 
 .fw-widget[data-widget-id="media-header"][data-size="mini"] .pch-btn.play {
   min-width: 64px !important;
-  padding: 0 8px !important;
 }
 
 .fw-widget[data-widget-id="media-header"][data-size="mini"] .pch-vol {
-  display: flex !important;
-  flex: 0 0 88px !important;
-  width: 88px !important;
-  max-width: 88px !important;
+  width: 82px !important;
+  max-width: 82px !important;
   height: 26px !important;
-  padding: 0 6px !important;
-  gap: 4px !important;
-  border-radius: 8px !important;
-  font-size: 10px !important;
-}
-
-.fw-widget[data-widget-id="media-header"][data-size="mini"] #rVolLabel {
-  display: none !important;
-}
-
-/* Б. ИЗБРАННОЕ (mini): 1 станция радио и 1 песня */
-.fw-widget[data-widget-id="favorites"][data-size="mini"] .pc-fav-top {
-  height: 60px !important;
-  min-height: 60px !important;
-  gap: 8px !important;
-}
-
-.fw-widget[data-widget-id="favorites"][data-size="mini"] .pc-fcol {
-  padding: 5px 8px !important;
-  min-height: 0 !important;
-}
-
-.fw-widget[data-widget-id="favorites"][data-size="mini"] .pc-flist {
-  overflow: hidden !important;
-  -webkit-mask-image: none !important;
-  mask-image: none !important;
-}
-
-.fw-widget[data-widget-id="favorites"][data-size="mini"] .pc-flist::after,
-.fw-widget[data-widget-id="favorites"][data-size="mini"] .pc-fitem:nth-child(n+2) {
-  display: none !important;
-}
-
-.fw-widget[data-widget-id="favorites"][data-size="mini"] .pc-fitem {
-  height: 26px !important;
-  min-height: 26px !important;
-}
-
-/* В. ТАЙМЕР ФОКУСА (mini): Режим + Цифры + Кнопка в 1 линию */
-.fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-switch,
-.fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-hint,
-.fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-box,
-.fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-vol,
-.fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-sets,
-.fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-log {
-  display: none !important;
-}
-
-.fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-shell,
-.fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-slot {
-  overflow: hidden !important;
-  justify-content: center !important;
-}
-
-.fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-wrap {
-  flex-direction: row !important;
-  align-items: center !important;
-  justify-content: space-between !important;
-  gap: 8px !important;
-  height: auto !important;
-  min-height: 40px !important;
-}
-
-.fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-disp-wrap {
-  flex: 0 0 auto !important;
-  width: auto !important;
-  height: 34px !important;
-  min-height: 34px !important;
-  margin: 0 !important;
-}
-
-.fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-ctrls button {
-  min-width: auto !important;
-  padding: 5px 10px !important;
-  font-size: 11.5px !important;
-}
-
-/* Г. ОФИСНОЕ ЗДОРОВЬЕ (mini): 4 вкладки в 1 строку */
-.fw-widget[data-widget-id="health"][data-size="mini"] .fw-h-nav {
-  grid-template-columns: repeat(4, 1fr) !important;
-  gap: 4px !important;
-}
-
-.fw-widget[data-widget-id="health"][data-size="mini"] .fw-h-tab {
-  padding: 5px 2px !important;
-}
-
-/* Д. МУЗЫКА И РАДИО (mini): только быстрые кнопки */
-.fw-widget[data-widget-id="player"][data-size="mini"] .pc-list,
-.fw-widget[data-widget-id="player"][data-size="mini"] #mpSearch,
-.fw-widget[data-widget-id="player"][data-size="mini"] #mpSClr,
-.fw-widget[data-widget-id="radio"][data-size="mini"] .pc-list,
-.fw-widget[data-widget-id="radio"][data-size="mini"] .r-ubox {
-  display: none !important;
-}
-
-.fw-widget[data-widget-id="player"][data-size="mini"] .mp-btn {
-  flex: 1 !important;
-  height: 30px !important;
-}
-
-.fw-widget[data-widget-id="radio"][data-size="mini"] .r-genres {
-  display: flex !important;
-  flex-wrap: nowrap !important;
-  overflow: hidden !important;
-  gap: 4px !important;
-}
-
-.fw-widget[data-widget-id="radio"][data-size="mini"] .r-gchip:nth-child(n+5) {
-  display: none !important;
 }
