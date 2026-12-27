@@ -203,7 +203,7 @@ body.bg-sleep * {
   color: #eaf8f0;
 }
 
-/* Рабочая сетка с явными координатами строк и столбцов */
+/* Рабочая сетка */
 .fw-board {
   flex: 1 1 0;
   min-height: 0;
@@ -337,8 +337,8 @@ body.is-dragging-widget .fw-board:not(.is-locked) .fw-gap-slot {
 }
 
 .fw-widget.is-flex-panel {
-  flex: 1 1 130px;
-  min-height: 130px;
+  flex: 1 1 120px;
+  min-height: 120px;
 }
 
 .fw-widget.is-wide-card.is-flex-panel {
@@ -463,12 +463,17 @@ body.is-dragging-widget .fw-board:not(.is-locked) .fw-gap-slot {
   background: rgba(255, 255, 255, .08);
 }
 
+/* В закрытой сетке и в развёрнутом окне скрываем кнопки редактирования размеров/позиции */
 .fw-board.is-locked .fw-drag-handle,
+.fw-board.is-locked .fw-w-actions [data-act="dec-h"],
+.fw-board.is-locked .fw-w-actions [data-act="inc-h"],
 .fw-board.is-locked .fw-w-actions [data-act="dec-w"],
 .fw-board.is-locked .fw-w-actions [data-act="inc-w"],
 .fw-board.is-locked .fw-w-actions [data-act="hide"],
 .fw-board.is-locked .fw-span-badge,
 .fw-widget.is-expanded-overlay .fw-drag-handle,
+.fw-widget.is-expanded-overlay .fw-w-actions [data-act="dec-h"],
+.fw-widget.is-expanded-overlay .fw-w-actions [data-act="inc-h"],
 .fw-widget.is-expanded-overlay .fw-w-actions [data-act="dec-w"],
 .fw-widget.is-expanded-overlay .fw-w-actions [data-act="inc-w"],
 .fw-widget.is-expanded-overlay .fw-w-actions [data-act="hide"],
@@ -497,7 +502,7 @@ body.is-dragging-widget .fw-board:not(.is-locked) .fw-gap-slot {
   white-space: nowrap;
 }
 
-.fw-widget.is-condensed:not(.is-expanded-overlay) .fw-condensed-pill {
+.fw-widget[data-size="mini"]:not(.is-expanded-overlay) .fw-condensed-pill {
   display: inline-block;
 }
 
@@ -546,10 +551,8 @@ body.is-dragging-widget .fw-board:not(.is-locked) .fw-gap-slot {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  padding: clamp(5px, 0.8vh, 8px) clamp(8px, 1vw, 12px) clamp(6px, 0.9vh, 10px);
-  overflow-y: auto;
-  overflow-x: hidden;
-  overscroll-behavior: contain;
+  padding: clamp(5px, 0.8vh, 8px) clamp(8px, 1vw, 12px) clamp(8px, 1vh, 11px);
+  overflow: hidden;
 }
 
 body.is-dragging-widget .fw-w-body {
@@ -561,53 +564,108 @@ body.is-dragging-widget .fw-w-body {
   overflow-y: auto;
 }
 /* =========================================================================
-   УМНОЕ СЖАТИЕ ВНУТРИ БЛОКОВ ДО ОСНОВНЫХ КНОПОК (.is-condensed)
+   3 РЕЖИМА КАРТОЧЕК: MINI (ПУЛЬТ) / NORMAL (РАБОЧИЙ) / FULL (ПОЛНЫЙ)
    ========================================================================= */
 
-.fw-widget[data-widget-id="timer"].is-condensed:not(.is-expanded-overlay) .fw-t-box,
-.fw-widget[data-widget-id="timer"].is-condensed:not(.is-expanded-overlay) .fw-t-vol,
-.fw-widget[data-widget-id="timer"].is-condensed:not(.is-expanded-overlay) .fw-t-sets,
-.fw-widget[data-widget-id="timer"].is-condensed:not(.is-expanded-overlay) .fw-t-log,
-.fw-widget[data-widget-id="timer"].is-condensed:not(.is-expanded-overlay) .fw-t-hint {
+/* 1. РЕЖИМ MINI (ПУЛЬТ): только главные цифры и кнопки запуска */
+.fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-box,
+.fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-vol,
+.fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-sets,
+.fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-log,
+.fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-hint {
   display: none !important;
 }
 
-.fw-widget[data-widget-id="timer"].is-condensed:not(.is-expanded-overlay) .fw-t-wrap {
+.fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-wrap {
   justify-content: center !important;
   gap: 6px !important;
   cursor: pointer;
 }
 
-.fw-widget[data-widget-id="timer"].is-condensed:not(.is-expanded-overlay) .fw-t-disp-wrap {
-  height: 56px !important;
+.fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-disp-wrap {
+  height: 54px !important;
 }
 
-.fw-widget.is-condensed:not(.is-expanded-overlay) .pc-phdr,
-.fw-widget.is-condensed:not(.is-expanded-overlay) .r-genres,
-.fw-widget.is-condensed:not(.is-expanded-overlay) .mp-hint {
+.fw-widget[data-size="mini"] .pc-phdr,
+.fw-widget[data-size="mini"] .r-genres,
+.fw-widget[data-size="mini"] .mp-hint {
   display: none !important;
 }
 
-.fw-widget[data-widget-id="favorites"].is-condensed:not(.is-expanded-overlay) .pc-fav-top {
+.fw-widget[data-widget-id="favorites"][data-size="mini"] .pc-fav-top {
   height: 76px !important;
   min-height: 72px !important;
 }
 
-.fw-widget[data-widget-id="media-header"].is-condensed:not(.is-expanded-overlay) .pch-seek,
-.fw-widget[data-widget-id="media-header"].is-condensed:not(.is-expanded-overlay) .pch-vol,
-.fw-widget[data-widget-id="media-header"].is-condensed:not(.is-expanded-overlay) #uShufBtn,
-.fw-widget[data-widget-id="media-header"].is-condensed:not(.is-expanded-overlay) #uRepBtn {
+.fw-widget[data-widget-id="media-header"][data-size="mini"] .pch-seek,
+.fw-widget[data-widget-id="media-header"][data-size="mini"] .pch-vol,
+.fw-widget[data-widget-id="media-header"][data-size="mini"] #uShufBtn,
+.fw-widget[data-widget-id="media-header"][data-size="mini"] #uRepBtn {
   display: none !important;
 }
 
-/* Плавное пропорциональное сжатие элементов Таймера в обычном режиме */
+/* 2. РЕЖИМ NORMAL (РАБОЧИЙ): сбалансированный вид без перегруза, кнопки закреплены */
+.fw-widget[data-widget-id="timer"][data-size="normal"] .fw-t-vol,
+.fw-widget[data-widget-id="timer"][data-size="normal"] .fw-t-log {
+  display: none !important;
+}
+
+.fw-widget[data-widget-id="timer"][data-size="normal"] .fw-t-wrap {
+  justify-content: space-between !important;
+}
+
+/* 3. КАРКАС «ШАПКА → ПРОКРУЧИВАЕМАЯ СЕРЕДИНА → ЗАКРЕПЛЁННЫЕ КНОПКИ» */
+/* В модуле «Офисное здоровье»: верхние карточки скроллятся, нижние кнопки всегда видны */
+.fw-h-body {
+  flex: 1 1 0 !important;
+  min-height: 0 !important;
+  overflow: hidden !important;
+}
+
+.fw-h-pane {
+  flex: 1 1 0 !important;
+  min-height: 0 !important;
+  height: 100% !important;
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 8px !important;
+  overflow-y: auto !important;
+  overflow-x: hidden !important;
+  padding-right: 2px;
+}
+
+.fw-h-pane > :last-child {
+  position: sticky !important;
+  bottom: 0 !important;
+  z-index: 4 !important;
+  flex-shrink: 0 !important;
+  margin-top: auto !important;
+  padding-top: 6px !important;
+  padding-bottom: 2px !important;
+  background: linear-gradient(to bottom, rgba(21, 26, 36, 0) 0%, var(--card-solid) 26%) !important;
+}
+
+/* Плавное пропорциональное сжатие элементов Таймера */
+.fw-t-shell {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.fw-t-slot {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
 .fw-t-wrap {
   height: 100%;
   min-height: 0;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: clamp(2px, 0.5vh, 7px) !important;
+  gap: clamp(3px, 0.5vh, 7px) !important;
 }
 
 .fw-t-top {
@@ -628,7 +686,7 @@ body.is-dragging-widget .fw-w-body {
 .fw-t-disp-wrap {
   margin: 0 !important;
   flex: 0 1 auto;
-  height: clamp(42px, 8.2vh, 92px) !important;
+  height: clamp(42px, 8vh, 92px) !important;
   min-height: 40px !important;
   display: flex;
   align-items: center;
@@ -899,20 +957,4 @@ input:-webkit-autofill:focus {
   -webkit-box-shadow: 0 0 0 1000px #0d121c inset !important;
   caret-color: var(--text);
   transition: background-color 99999s ease-in-out 0s;
-}
-
-/* =========================================================================
-   ЗАЩИТА НИЖНИХ КНОПОК ОТ ОБРЕЗАНИЯ СКРУГЛЕНИЕМ КАРТОЧКИ ПРИ СКРОЛЛЕ
-   ========================================================================= */
-
-.fw-widget[data-widget-id="health"] .fw-w-body {
-  overflow: hidden !important;
-  padding-bottom: 0 !important;
-}
-
-.fw-h-pane {
-  overflow-y: auto !important;
-  overflow-x: hidden !important;
-  padding-bottom: 0 !important;
-  border-bottom: 12px solid transparent !important;
 }
