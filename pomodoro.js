@@ -203,8 +203,14 @@ function renderUI(){
       dom.ctrls.innerHTML='<button type="button" class="fw-btn-sec" data-act="pause">Пауза</button>'+
         '<button type="button" class="fw-btn-sec" data-act="skip">Завершить шаг</button>';
       dom.ctrls.querySelector('[data-act="pause"]').onclick=pause;
-      dom.ctrls.querySelector('[data-act="skip"]').onclick=()=>completePhase(false);
-    }else if(state==='paused'){
+      dom.ctrls.querySelector('[data-act="skip"]').onclick=()=>{
+  if(phase==='work'){
+    const spent=Math.max(1,workStartedSec-Math.ceil(remMs/1000));
+    workStartedSec=spent;
+    completePhase(true);
+  }else completePhase(false);
+};
+      else if(state==='paused'){
       const cls=isRest?'fw-btn-rest':'fw-btn-pomo';
       dom.ctrls.innerHTML=`<button type="button" class="${cls}" data-act="resume">Продолжить</button>`+
         '<button type="button" class="fw-btn-sec" data-act="reset">Сброс</button>';
