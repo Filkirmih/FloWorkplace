@@ -378,25 +378,26 @@
     }
   }
 
-  function animLoop(nowMs) {
+    function animLoop(nowMs) {
+    if (!running) {
+      rafId = null;
+      return;
+    }
     rafId = requestAnimationFrame(animLoop);
     const dt = Math.min(0.1, (nowMs - (lastFrameMs || nowMs)) / 1000);
     lastFrameMs = nowMs;
 
-    if (running) {
-      elapsedSec += dt;
-      const m = MODES[state.mode];
-      syncNavSub();
-      updateOverlayText();
-      if (elapsedSec >= m.durSec) {
-        stopSession(true);
-        return;
-      }
-      if (fsCanvas && fsCtx) {
-        drawSceneInto(fsCanvas, fsCtx, nowMs, true);
-      }
+    elapsedSec += dt;
+    const m = MODES[state.mode];
+    syncNavSub();
+    updateOverlayText();
+    if (elapsedSec >= m.durSec) {
+      stopSession(true);
+      return;
     }
-
+    if (fsCanvas && fsCtx) {
+      drawSceneInto(fsCanvas, fsCtx, nowMs, true);
+    }
     if (paneEl && paneEl.offsetParent !== null && miniCanvas && miniCtx) {
       drawSceneInto(miniCanvas, miniCtx, nowMs, false);
     }
