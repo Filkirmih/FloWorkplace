@@ -66,6 +66,7 @@ function getTomatoIcon(){
   tomatoIconUrl=c.toDataURL('image/png');
   return tomatoIconUrl;
 }
+
 function fmt(ms){
   const s=Math.max(0,Math.ceil(ms/1000)),m=Math.floor(s/60),sec=s%60;
   return String(m).padStart(2,'0')+':'+String(sec).padStart(2,'0');
@@ -165,6 +166,7 @@ function syncAudioControls(){
   if(dom.sigVol){dom.sigVol.value=sPct;c.paintSlider?.(dom.sigVol,sPct,'rgba(91,155,213,.85)')}
   if(dom.sigVolLbl)dom.sigVolLbl.textContent=sPct+'%';
 }
+
 function updateTab(){
   if(core()?.getActiveMode()!=='pomodoro')return;
   const isRest=phase!=='work';
@@ -336,6 +338,7 @@ function resetAll(){
   state='idle';phase='work';round=1;endAt=0;phaseElapsedMs=0;phaseStartAt=0;remMs=phaseSec('work')*1000;lastSec=-1;
   renderUI();save();core()?.scheduleSleep(1500);
 }
+
 function setPreset(k){
   if(!PRESETS[k])return;
   preset=k;
@@ -449,6 +452,16 @@ window.FlowTimerCore?.registerMode({
   label:'🍅 Помидоро',
   defaultActive:false,
   mount,
+  canDeactivate(){
+    if(state==='running'){
+      return{
+        title:phase==='work'?'🍅 Фокус Помидоро ещё идёт':'☕ Перерыв Помидоро ещё идёт',
+        desc:'Таймер сейчас запущен. При переходе на вкладку «Поток» он будет поставлен на паузу.',
+        okLabel:'Пауза и перейти'
+      };
+    }
+    return null;
+  },
   onActivate(){syncAudioControls();updateTab()},
   onDeactivate(){hideModal();if(state==='running')pause()},
   onVisibility(vis){
