@@ -28,10 +28,10 @@
     'player': 130
   };
 
-  const CONDENSE_HEIGHTS = {
-    'timer': 335,
-    'health': 230,
-    'pomodoro': 300,
+    const CONDENSE_HEIGHTS = {
+    'timer': 440,
+    'health': 240,
+    'pomodoro': 360,
     'media-header': 68,
     'favorites': 92,
     'radio': 175,
