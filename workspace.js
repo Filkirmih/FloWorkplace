@@ -1,6 +1,6 @@
 /**
  * Ядро рабочего пространства Flow Workplace (workspace.js)
- * Часть 1: Состояние, шина событий, история шагов (Undo), JSON и математика сетки.
+ * Часть 1: Состояние, шина событий, история шагов (Undo), внешние модули и математика сетки.
  */
 
 (function () {
@@ -19,7 +19,7 @@
 
   const COMPACT_BAR_WIDGETS = new Set(['media-header', 'favorites']);
 
-    const MIN_WIDGET_HEIGHTS = {
+  const MIN_WIDGET_HEIGHTS = {
     'timer': 135,
     'pomodoro': 135,
     'media-header': 64,
@@ -56,7 +56,7 @@
   function buildHomeConfig() {
     return {
       locked: false,
-      colMode: 'auto', // 'auto' | 2 | 3 | 4
+      colMode: 'auto',
       columns: [
         ['timer'],
         ['media-header', 'radio'],
@@ -84,6 +84,7 @@
 
   let config = loadConfig();
   const widgets = new Map();
+  const externalModules = new Map();
   const mountedCards = new Map();
   const bus = new Map();
   const historyStack = [];
@@ -155,6 +156,16 @@
         }
       }
     });
+    externalModules.forEach((mod, id) => {
+      if (typeof nextVisible[id] === 'boolean' && mod.visible !== nextVisible[id]) {
+        mod.visible = nextVisible[id];
+        if (typeof mod.onToggle === 'function') {
+          try {
+            mod.onToggle(mod.visible);
+          } catch (e) {}
+        }
+      }
+    });
   }
 
   function undoLayout() {
@@ -221,6 +232,42 @@
     } catch (e) {}
   }
 
+  // --- Регистрация внешних панелей (например, нижнего трекера смены) в меню модулей ---
+  function registerExternalModule(def) {
+    if (!def || !def.id) return;
+    const savedVis = typeof config.visible[def.id] === 'boolean'
+      ? config.visible[def.id]
+      : (def.visible !== false);
+
+    externalModules.set(def.id, {
+      id: def.id,
+      title: def.title || def.id,
+      badge: def.badge || 'Модуль',
+      visible: savedVis,
+      onToggle: typeof def.onToggle === 'function' ? def.onToggle : null
+    });
+
+    config.visible[def.id] = savedVis;
+    saveConfig();
+    if (typeof def.onToggle === 'function' && savedVis !== (def.visible !== false)) {
+      def.onToggle(savedVis);
+    }
+  }
+
+  function setExternalModuleVisible(id, isVisible) {
+    const mod = externalModules.get(id);
+    const nextVis = Boolean(isVisible);
+    config.visible[id] = nextVis;
+    saveConfig();
+    if (!mod) return;
+    if (mod.visible === nextVis) return;
+    mod.visible = nextVis;
+    if (typeof mod.onToggle === 'function') {
+      try {
+        mod.onToggle(nextVis);
+      } catch (e) {}
+    }
+  }
   // --- 4. Управление сеткой и перемещениями ---
   function findWidgetLocation(id) {
     for (let c = 0; c < config.columns.length; c++) {
@@ -392,7 +439,7 @@
       }
 
       if ([2, 3].includes(config.colMode)) {
-        const activeCols = config.columns.filter((c) => c.some((id) => config.visible[id])).length;
+        const activeCols = config.columns.filter((c) => c.some((id) => config.visible[id] && widgets.has(id))).length;
         if (activeCols > config.colMode) {
           config.colMode = Math.min(4, activeCols);
         }
@@ -505,10 +552,13 @@
     config = buildHomeConfig();
     config.locked = currentLocked;
 
-    widgets.forEach((def, id) => {
-      if (typeof currentVisible[id] === 'boolean') {
-        config.visible[id] = currentVisible[id];
+    Object.entries(currentVisible).forEach(([id, vis]) => {
+      if (typeof vis === 'boolean') {
+        config.visible[id] = vis;
       }
+    });
+
+    widgets.forEach((def, id) => {
       if (!findWidgetLocation(id)) {
         const home = HOME_SLOTS[id];
         const targetCol = home ? home.col : 2;
@@ -525,6 +575,11 @@
   }
 
   function setWidgetVisible(id, isVisible) {
+    if (externalModules.has(id)) {
+      setExternalModuleVisible(id, isVisible);
+      return;
+    }
+
     const def = widgets.get(id);
     if (!def) return;
     const nextVis = Boolean(isVisible);
@@ -944,7 +999,6 @@
 
     return { card, isNew, def, effectiveSpan };
   }
-
   function renderWorkspace() {
     const board = document.getElementById('fw-grid');
     if (!board) return;
@@ -1000,7 +1054,7 @@
       });
     }
 
-           let highestOccupiedCol = 1;
+    let highestOccupiedCol = 1;
     for (let c1 = 1; c1 <= rawColCount; c1++) {
       const hasNarrow = bucketItems[c1 - 1].length > 0;
       const hasUpperCover = upperEntries.some((w) => c1 >= w.start && c1 < w.start + w.span);
@@ -1217,6 +1271,8 @@
     const colCount = getEffectiveColumnCount(visibleIds);
 
     list.innerHTML = '';
+
+    // 1. Виджеты рабочей сетки
     widgets.forEach((def) => {
       const row = document.createElement('label');
       row.className = 'fw-modal-item';
@@ -1237,6 +1293,24 @@
       list.appendChild(row);
     });
 
+    // 2. Внешние панели (включая трекер «Путь смены»)
+    externalModules.forEach((mod) => {
+      const row = document.createElement('label');
+      row.className = 'fw-modal-item';
+      const isVis = Boolean(config.visible[mod.id]);
+      row.innerHTML = `
+        <span class="fw-modal-left">
+          <input type="checkbox" ${isVis ? 'checked' : ''} />
+          <span>${escapeHtml(mod.title)}</span>
+        </span>
+        <span class="fw-modal-col-badge">${escapeHtml(mod.badge)}</span>
+      `;
+      row.querySelector('input').addEventListener('change', (e) => {
+        setExternalModuleVisible(mod.id, e.target.checked);
+      });
+      list.appendChild(row);
+    });
+
     modal.classList.add('open');
   }
 
@@ -1248,7 +1322,7 @@
   function exportJson(includePersonalData = false) {
     const payload = {
       app: 'Flow Workplace',
-      version: 21,
+      version: 22,
       exportMode: includePersonalData ? 'full-backup' : 'layout-only',
       exportedAt: new Date().toISOString(),
       workspaceConfig: config
@@ -1372,6 +1446,9 @@
         pushHistory();
         const prevVisible = { ...config.visible };
         config = buildHomeConfig();
+        externalModules.forEach((mod, id) => {
+          config.visible[id] = true;
+        });
         saveConfig();
         for (const card of mountedCards.values()) {
           if (resizeObserver) resizeObserver.unobserve(card);
@@ -1401,7 +1478,9 @@
 
   window.FlowWorkspace = {
     registerWidget,
+    registerExternalModule,
     setWidgetVisible,
+    setExternalModuleVisible,
     restoreHomeLayout,
     undoLayout,
     expandWidget,
