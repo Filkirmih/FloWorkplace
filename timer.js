@@ -675,6 +675,20 @@ document.addEventListener('visibilitychange',()=>{
 });
 window.addEventListener('pagehide',()=>{if(state==='work'||state==='rest')saveSessionState()});
 
-window.FlowWorkspace?.registerWidget({id:'timer',title:'Таймер потока (85%)',defaultSpan:4,defaultVisible:true,mount});
+window.FlowWorkspace?.registerWidget({
+  id: 'timer',
+  title: 'Таймер потока (85%)',
+  defaultSpan: 1,
+  defaultVisible: true,
+  mount,
+  onToggle(isVisible) {
+    if (!isVisible && state === 'work') {
+      pauseWork();
+    } else if (!isVisible && state === 'rest') {
+      stopAll(false);
+    }
+  }
+});
+
 window.FlowTimer={startWork,pauseWork,resumeWork,finishToRest,endRest,stopAll,playSignal};
 })();
