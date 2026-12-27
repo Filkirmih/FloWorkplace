@@ -172,6 +172,7 @@
       stealth: 'Мгновенно разгоняет застой крови в стопах без единого лишнего движения корпуса.'
     }
   ];
+
   let state = loadState();
   let paneEl = null;
   let canvasEl = null;
@@ -269,7 +270,6 @@
     saveState();
     render();
   }
-
   function toggleFavorite(id, e) {
     if (e) e.stopPropagation();
     const idx = state.favorites.indexOf(id);
@@ -296,17 +296,10 @@
   }
 
   function isInsideShiftHours() {
-    const sw = window.FlowShiftWalk?.getState?.();
-    if (!sw || !sw.start || !sw.end) return true;
-    const now = new Date();
-    const curMin = now.getHours() * 60 + now.getMinutes();
-    const [sh, sm] = sw.start.split(':').map(Number);
-    const [eh, em] = sw.end.split(':').map(Number);
-    const startMin = (sh || 0) * 60 + (sm || 0);
-    let endMin = (eh || 0) * 60 + (em || 0);
-    if (endMin <= startMin) endMin += 1440;
-    const adjCur = curMin < startMin - 180 && endMin > 1440 ? curMin + 1440 : curMin;
-    return adjCur >= startMin && adjCur <= endMin;
+    if (typeof window.FlowShiftWalk?.isWorkingNow === 'function') {
+      return window.FlowShiftWalk.isWorkingNow();
+    }
+    return true;
   }
 
   function injectStyles() {
@@ -317,7 +310,7 @@
       '.hx-tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:5px;flex-shrink:0}',
       '.hx-tbtn{height:28px;border-radius:9px;background:rgba(255,255,255,.04);border:1px solid var(--brd);color:var(--muted);font-size:10.5px;font-weight:500}',
       '.hx-tbtn.active{background:rgba(167,139,250,.22);border-color:rgba(167,139,250,.62);color:#f3e8ff;font-weight:600}',
-      '.hx-card{background:rgba(10,14,22,.48);border:1px solid rgba(167,139,250,.32);border-radius:15px;padding:9px 10px;display:flex;flex-direction:column;gap:8px}',
+      '.hx-card{background:rgba(10,14,22,.48);border:1px solid rgba(167,139,250,.32);border-radius:15px;padding:9px 10px;display:flex;flex-direction:column;gap:8px;flex-shrink:0}',
       '.hx-top{display:flex;gap:10px;align-items:center}',
       '.hx-anim-box{width:108px;height:96px;border-radius:12px;background:radial-gradient(circle at 50% 45%,rgba(46,35,89,.65),rgba(11,15,25,.95));border:1px solid rgba(167,139,250,.28);flex-shrink:0;overflow:hidden;position:relative}',
       '.hx-anim-box canvas{width:100%;height:100%;display:block}',
@@ -329,20 +322,22 @@
       '.hx-title{font-size:12.5px;font-weight:600;color:var(--text);line-height:1.28}',
       '.hx-stealth{font-size:10.5px;color:#a7f3d0;line-height:1.3}',
       '.hx-steps{font-size:11px;color:var(--muted);line-height:1.38;text-align:left;background:rgba(255,255,255,.03);border-radius:9px;padding:6px 8px}',
-      '.hx-cat-filters{display:flex;gap:4px;flex-wrap:wrap}',
+      '.hx-cat-filters{display:flex;gap:4px;flex-wrap:wrap;flex-shrink:0}',
       '.hx-fchip{padding:3px 7px;border-radius:7px;background:rgba(255,255,255,.04);border:1px solid var(--brd);color:var(--muted);font-size:10px}',
       '.hx-fchip.active{background:rgba(167,139,250,.22);border-color:rgba(167,139,250,.55);color:var(--text);font-weight:600}',
-      '.hx-cat-list{display:flex;flex-direction:column;gap:4px;max-height:195px;overflow-y:auto;padding-right:2px}',
-      '.hx-citem{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 8px;border-radius:9px;background:rgba(255,255,255,.035);border:1px solid rgba(255,255,255,.05);cursor:pointer;text-align:left}',
+      '.hx-cat-list{display:flex;flex-direction:column;gap:4px;flex:1 1 80px;min-height:80px;overflow-y:auto;padding-right:2px}',
+      '.hx-citem{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 8px;border-radius:9px;background:rgba(255,255,255,.035);border:1px solid rgba(255,255,255,.05);cursor:pointer;text-align:left;flex-shrink:0}',
       '.hx-citem:hover{background:rgba(255,255,255,.07)}',
       '.hx-citem.cur{border-color:rgba(167,139,250,.55);background:rgba(167,139,250,.14)}',
-      '.hx-foot{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:11px;color:var(--muted)}',
+      '.hx-foot{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:11px;color:var(--muted);flex-shrink:0}',
       '.hx-seg{display:flex;gap:3px}',
       '.hx-seg button{padding:3px 6px;border-radius:7px;background:rgba(255,255,255,.04);border:1px solid var(--brd);color:var(--muted);font-size:10px}',
-      '.hx-seg button.active{background:rgba(167,139,250,.22);border-color:rgba(167,139,250,.55);color:var(--text);font-weight:600}'
+      '.hx-seg button.active{background:rgba(167,139,250,.22);border-color:rgba(167,139,250,.55);color:var(--text);font-weight:600}',
+      '.fw-widget[data-widget-id="health"][data-size="mini"] .hx-stealth,.fw-widget[data-widget-id="health"][data-size="mini"] .hx-steps,.fw-widget[data-widget-id="health"][data-size="mini"] .hx-foot{display:none}'
     ].join('');
     document.head.appendChild(st);
   }
+
   function drawExerciseAnimation(ex, nowMs) {
     if (!canvasEl || !ctx) return;
     const w = 108, h = 96;
@@ -353,9 +348,8 @@
     ctx.clearRect(0, 0, w, h);
 
     const t = nowMs * 0.0026;
-    const p = (Math.sin(t) + 1) * 0.5; // Плавная фаза 0..1
+    const p = (Math.sin(t) + 1) * 0.5;
 
-    // Пол и офисное кресло (единый стиль Flow Workplace)
     ctx.strokeStyle = 'rgba(255,255,255,.15)';
     ctx.lineWidth = 1.5;
     ctx.beginPath(); ctx.moveTo(12, 86); ctx.lineTo(96, 86); ctx.stroke();
@@ -369,7 +363,6 @@
     ctx.moveTo(38, 85); ctx.lineTo(52, 85);
     ctx.stroke();
 
-    // Подсветка активной зоны тела
     const glowZone = (gx, gy, r) => {
       const g = ctx.createRadialGradient(gx, gy, 1, gx, gy, r);
       g.addColorStop(0, 'rgba(167,139,250,.55)');
@@ -401,14 +394,12 @@
     else if (a === 'legs_ankle') { footY = 80 + Math.sin(t * 2) * 2; footX = 63 + Math.cos(t * 2) * 3; glowZone(footX, footY, 13); }
     else if (a === 'core_vacuum') { glowZone(46, 54, 14 + p * 4); }
 
-    // Ноги
     ctx.strokeStyle = '#5b9bd5';
     ctx.lineWidth = 4;
     ctx.beginPath();
     ctx.moveTo(hipX, hipY); ctx.lineTo(kneeX, kneeY); ctx.lineTo(footX, footY);
     ctx.stroke();
 
-    // Корпус
     ctx.strokeStyle = '#68b88e';
     ctx.lineWidth = 4.6;
     ctx.beginPath();
@@ -416,13 +407,11 @@
     ctx.quadraticCurveTo(44 + (a === 'back_arch' ? (p - 0.5) * 6 : 0), 51, shX, shY);
     ctx.stroke();
 
-    // Голова
     ctx.fillStyle = '#f5cbb4';
     ctx.beginPath(); ctx.arc(headX, headY, 6.2, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = '#4a3728';
     ctx.beginPath(); ctx.arc(headX - 1, headY - 1.5, 5.8, Math.PI * 0.85, Math.PI * 2.05); ctx.fill();
 
-    // Рука
     ctx.strokeStyle = '#e2e8f0';
     ctx.lineWidth = 3;
     ctx.beginPath();
@@ -431,7 +420,6 @@
     ctx.lineTo(handX, handY);
     ctx.stroke();
 
-    // Кисть
     ctx.fillStyle = '#f5cbb4';
     ctx.beginPath(); ctx.arc(handX, handY, 2.6 + (a === 'wrist_fan' ? p * 1.4 : 0), 0, Math.PI * 2); ctx.fill();
   }
@@ -498,7 +486,7 @@
     render();
   }
 
-    function animLoop(nowMs) {
+  function animLoop(nowMs) {
     rafId = requestAnimationFrame(animLoop);
     if (!paneEl || paneEl.offsetParent === null || document.visibilityState !== 'visible') {
       lastFrameMs = nowMs;
