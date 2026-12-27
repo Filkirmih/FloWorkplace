@@ -115,7 +115,6 @@
     x.fillText(String(subText || 'Flow Workplace · Офисное здоровье').slice(0, 38), 26, 118);
     return c.toDataURL('image/png');
   }
-
   function deliverReminder(payload) {
     const { tabId, title, body, accent = '#5b9bd5', bg = '#102236', tagLabel = 'ОФИСНОЕ ЗДОРОВЬЕ' } = payload;
     setTabAlert(tabId, true);
@@ -123,30 +122,21 @@
 
     if (prefs.notifEnabled && 'Notification' in window && Notification.permission === 'granted') {
       const image = makeHealthBanner(accent, bg, tagLabel, title, body);
-      if (window.FlowTimerCore?.showPersistentSystemNotif) {
-        window.FlowTimerCore.showPersistentSystemNotif(title, {
+      try {
+        const n = new Notification(title, {
           body,
           icon: image,
           image,
-          tag: `flow-health-${tabId}`
+          tag: `flow-health-${tabId}`,
+          renotify: true,
+          requireInteraction: true
         });
-      } else {
-        try {
-          const n = new Notification(title, {
-            body,
-            icon: image,
-            image,
-            tag: `flow-health-${tabId}`,
-            renotify: true,
-            requireInteraction: true
-          });
-          n.onclick = () => {
-            window.focus();
-            switchTab(tabId);
-            n.close();
-          };
-        } catch (e) {}
-      }
+        n.onclick = () => {
+          window.focus();
+          switchTab(tabId);
+          n.close();
+        };
+      } catch (e) {}
     }
   }
 
@@ -306,6 +296,10 @@
 
     if (!focusWatcherTimer) {
       focusWatcherTimer = setInterval(() => {
+        if (!deferredQueue.size) {
+          wasInFocus = isUserInDeepFocus();
+          return;
+        }
         const inFocus = isUserInDeepFocus();
         if (wasInFocus && !inFocus) {
           flushDeferredQueue();
