@@ -1,3 +1,7 @@
+/**
+ * Нижняя шкала рабочего дня с анимированным персонажем (shift-walk.js) — Часть 1/2
+ * Стили вынесены в style.css. Интегрирован с FlowWorkspace.solveLayout().
+ */
 (() => {
   'use strict';
 
@@ -48,7 +52,7 @@
 
   function pickVoiceForGender(gender) {
     if (!cachedVoices.length) loadVoices();
-    const ru = cachedVoices.filter(v => /ru/i.test(v.lang));
+    const ru = cachedVoices.filter((v) => /ru/i.test(v.lang));
     const pool = ru.length ? ru : cachedVoices;
     if (!pool.length) return null;
 
@@ -56,9 +60,9 @@
     const maleRx = /(dmitry|pavel|maxim|yuri|ivan|alex|male|man|david|mark|daniel)/i;
 
     if (gender === 'female') {
-      return pool.find(v => femaleRx.test(v.name)) || pool[0];
+      return pool.find((v) => femaleRx.test(v.name)) || pool[0];
     }
-    return pool.find(v => maleRx.test(v.name)) || pool.find(v => !femaleRx.test(v.name)) || pool[0];
+    return pool.find((v) => maleRx.test(v.name)) || pool.find((v) => !femaleRx.test(v.name)) || pool[0];
   }
 
   function speakFallbackSynth(word, isUrgent) {
@@ -130,6 +134,7 @@
       speakFallbackSynth(entry.word, entry.urgent);
     }
   }
+
   const NOTIF_THEMES = {
     lunch:   { bg1: '#2a1f10', bg2: '#181410', accent: '#e5c05b', glow: 'rgba(229,192,91,.38)', tag: 'ОБЕДЕННЫЙ ПЕРЕРЫВ' },
     meeting: { bg1: '#102236', bg2: '#0f1622', accent: '#5b9bd5', glow: 'rgba(91,155,213,.40)', tag: 'ВСТРЕЧА ПО РАСПИСАНИЮ' },
@@ -257,90 +262,59 @@
         voiceEnabled: raw.voiceEnabled !== false,
         gender: raw.gender === 'female' ? 'female' : 'male',
         workDays: Array.isArray(raw.workDays)
-          ? raw.workDays.map(Number).filter(d => d >= 0 && d <= 6)
+          ? raw.workDays.map(Number).filter((d) => d >= 0 && d <= 6)
           : [1, 2, 3, 4, 5],
         start: isValidTime(raw.start) ? raw.start : '09:00',
         lunch: isValidTime(raw.lunch) ? raw.lunch : '13:00',
         lunchNote: typeof raw.lunchNote === 'string' ? raw.lunchNote : DEFAULT_STATE.lunchNote,
         end: isValidTime(raw.end) ? raw.end : '18:00',
         events: Array.isArray(raw.events)
-          ? raw.events.filter(e => e && isValidTime(e.time) && typeof e.title === 'string').slice(0, 12)
+          ? raw.events.filter((e) => e && isValidTime(e.time) && typeof e.title === 'string').slice(0, 12)
           : []
       };
     } catch (e) {
       return structuredClone(DEFAULT_STATE);
     }
   }
+
   function saveState() {
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
   }
 
-  function isValidTime(str) { return typeof str === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(str); }
-  function timeToMin(str) { const [h, m] = String(str || '00:00').split(':').map(Number); return (h || 0) * 60 + (m || 0); }
+  function isValidTime(str) {
+    return typeof str === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(str);
+  }
+
+  function timeToMin(str) {
+    const [h, m] = String(str || '00:00').split(':').map(Number);
+    return (h || 0) * 60 + (m || 0);
+  }
+
   function formatDurationMin(totalMin) {
-    const abs = Math.abs(Math.round(totalMin)), h = Math.floor(abs / 60), m = abs % 60;
+    const abs = Math.abs(Math.round(totalMin));
+    const h = Math.floor(abs / 60);
+    const m = abs % 60;
     if (h > 0 && m > 0) return `${h} ч ${m} мин`;
     return h > 0 ? `${h} ч` : `${m} мин`;
   }
-  function esc(str) {
-    return String(str || '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
-  }
-  function lerp(a, b, t) { return a + (b - a) * Math.max(0, Math.min(1, t)); }
-  function smoothstep(e0, e1, x) { const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t); }
 
-  function injectStyles() {
-    if (document.getElementById('fw-shiftwalk-styles')) return;
-    const st = document.createElement('style');
-    st.id = 'fw-shiftwalk-styles';
-    st.textContent = [
-      'body.has-shift-walk .fw-shell{height:calc(100% - 68px)!important}',
-      '.sw-dock{position:fixed;left:14px;right:14px;bottom:10px;height:58px;z-index:1200;max-width:1920px;margin:0 auto;background:var(--card);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid var(--brd);border-radius:16px;box-shadow:0 8px 24px rgba(0,0,0,.36);display:flex;align-items:center;gap:14px;padding:0 14px;user-select:none}',
-      '.sw-dock.is-hidden{display:none!important}',
-      '.sw-info{display:flex;align-items:center;gap:10px;flex-shrink:0;min-width:185px}',
-      '.sw-stat{display:flex;flex-direction:column;gap:1px;text-align:left}',
-      '.sw-stat-main{font-size:12px;font-weight:600;color:var(--text);font-variant-numeric:tabular-nums;display:flex;align-items:center;gap:6px}',
-      '.sw-pct{font-size:10.5px;font-weight:600;padding:1px 6px;border-radius:6px;background:rgba(91,155,213,.2);color:#9ac6ee}',
-      '.sw-pct.done{background:rgba(104,184,142,.22);color:#8ce0b3}',
-      '.sw-stat-sub{font-size:10.5px;color:var(--muted);white-space:nowrap}',
-      '.sw-cfg-btn{height:28px;padding:0 9px;border-radius:9px;font-size:11px;font-weight:500;background:rgba(255,255,255,.06);border:1px solid var(--brd);color:var(--text);display:inline-flex;align-items:center;gap:4px;flex-shrink:0}',
-      '.sw-cfg-btn:hover{background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.22)}',
-      '.sw-track-wrap{flex:1;min-width:0;height:100%;position:relative;display:flex;align-items:flex-end;padding:0 22px 8px}',
-      '.sw-road{position:relative;width:100%;height:4px;border-radius:4px;background:rgba(255,255,255,.12)}',
-      '.sw-road-fill{position:absolute;left:0;top:0;bottom:0;border-radius:4px;background:linear-gradient(90deg,var(--work),#7dd3fc 65%,var(--rest));transition:width .6s ease}',
-      '.sw-posts-layer{position:absolute;inset:0;pointer-events:none}',
-      '.sw-post{position:absolute;bottom:2px;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;cursor:pointer;z-index:3;padding:2px 4px 0;pointer-events:auto}',
-      '.sw-post:hover .sw-sign{border-color:rgba(255,255,255,.45);transform:translateY(-2px);background:rgba(30,38,52,.95)}',
-      '.sw-sign{padding:2px 6px;border-radius:6px;background:rgba(18,23,34,.9);border:1px solid rgba(255,255,255,.16);font-size:9.5px;line-height:1.2;color:var(--text);white-space:nowrap;box-shadow:0 3px 8px rgba(0,0,0,.35);transition:all .18s;display:flex;align-items:center;gap:3px}',
-      '.sw-post.is-passed .sw-sign{opacity:.62;border-color:rgba(104,184,142,.4)}',
-      '.sw-post.is-next .sw-sign{border-color:var(--w1);box-shadow:0 0 10px rgba(229,192,91,.28)}',
-      '.sw-post.is-home .sw-sign{border-color:rgba(104,184,142,.55);color:#aef0cc}',
-      '.sw-pole{width:2px;height:13px;background:rgba(255,255,255,.28);border-radius:1px}',
-      '.sw-post.is-passed .sw-pole{background:rgba(104,184,142,.55)}',
-      '.sw-walker{position:absolute;bottom:1px;transform:translateX(-50%);z-index:5;pointer-events:auto;cursor:pointer;transition:left .8s linear;display:flex;flex-direction:column;align-items:center}',
-      '.sw-walker canvas{display:block;pointer-events:none;overflow:visible}',
-      '.sw-pop{position:fixed;bottom:76px;z-index:9600;width:330px;max-width:calc(100vw - 28px);background:rgba(19,24,35,.98);backdrop-filter:blur(16px);border:1px solid rgba(255,255,255,.18);border-radius:18px;padding:14px 16px;box-shadow:0 18px 46px rgba(0,0,0,.72);display:flex;flex-direction:column;gap:10px;color:var(--text);font-size:12px}',
-      '.sw-pop-hdr{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13.5px;font-weight:600}',
-      '.sw-pop-close{width:26px;height:26px;border-radius:8px;background:rgba(255,255,255,.06);border:1px solid var(--brd);color:var(--muted);font-size:13px;display:flex;align-items:center;justify-content:center}',
-      '.sw-pop-close:hover{color:var(--text);background:rgba(255,255,255,.12)}',
-      '.sw-pop-pill{display:inline-flex;align-items:center;gap:5px;padding:4px 9px;border-radius:8px;font-size:11.5px;font-weight:600;background:rgba(91,155,213,.18);border:1px solid rgba(91,155,213,.45);color:#a7d0f5;align-self:flex-start}',
-      '.sw-pop-pill.past{background:rgba(104,184,142,.18);border-color:rgba(104,184,142,.45);color:#9be6be}',
-      '.sw-pop-desc{color:var(--muted);line-height:1.45;font-size:12px;text-align:left}',
-      '.sw-form-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}',
-      '.sw-field{display:flex;flex-direction:column;gap:4px;text-align:left;font-size:11px;color:var(--muted)}',
-      '.sw-inp{height:30px;background:rgba(0,0,0,.38);border:1px solid var(--brd);border-radius:8px;padding:0 8px;color:var(--text);font-size:12px;outline:none;color-scheme:dark}',
-      '.sw-inp:focus{border-color:var(--work)}',
-      '.sw-seg{display:flex;gap:5px}',
-      '.sw-seg button{flex:1;height:30px;border-radius:8px;font-size:11.5px;background:rgba(255,255,255,.05);border:1px solid var(--brd);color:var(--muted)}',
-      '.sw-seg button.active{background:rgba(91,155,213,.24);border-color:var(--work);color:var(--text);font-weight:600}',
-      '.sw-ev-list{display:flex;flex-direction:column;gap:4px;max-height:120px;overflow-y:auto}',
-      '.sw-ev-item{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:5px 8px;border-radius:8px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.06);font-size:11.5px}',
-      '.sw-ev-del{padding:2px 6px;border-radius:6px;background:rgba(224,90,90,.2);color:#ffcccc;font-size:10.5px}',
-      '.sw-pop-foot{display:flex;gap:8px;padding-top:6px;border-top:1px solid var(--brd)}',
-      '.sw-btn-save{flex:1;height:32px;border-radius:10px;background:rgba(104,184,142,.26);border:1px solid rgba(104,184,142,.6);color:#eaf8f0;font-weight:600;font-size:12px}',
-      '.sw-btn-hide{height:32px;padding:0 10px;border-radius:10px;background:rgba(255,255,255,.05);border:1px solid var(--brd);color:var(--muted);font-size:11.5px}',
-      '@media(max-width:820px){body.has-shift-walk .fw-shell{height:auto!important;padding-bottom:70px}.sw-info{min-width:auto}.sw-stat-sub{display:none}}'
-    ].join('');
-    document.head.appendChild(st);
+  function esc(str) {
+    return String(str || '').replace(/[&<>"']/g, (m) => ({
+      '&': '&amp;',
+      '<': '&lt;',
+      '>': '&gt;',
+      '"': '&quot;',
+      "'": '&#39;'
+    }[m]));
+  }
+
+  function lerp(a, b, t) {
+    return a + (b - a) * Math.max(0, Math.min(1, t));
+  }
+
+  function smoothstep(e0, e1, x) {
+    const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
+    return t * t * (3 - 2 * t);
   }
 
   function drawContinuousLimb(c, x1, y1, xm, ym, x2, y2, r1, rm, r2, colMain, colLight) {
@@ -378,16 +352,25 @@
     if (isF) {
       c.fillStyle = '#be185d';
       c.beginPath();
-      c.moveTo(-3, -2); c.quadraticCurveTo(2, -2.5, 6, -1.2);
-      c.quadraticCurveTo(7.8, 0.6, 5.5, 2.2); c.lineTo(-1, 2.2);
-      c.lineTo(-1.5, 0.5); c.lineTo(-3, 2.5); c.closePath(); c.fill();
+      c.moveTo(-3, -2);
+      c.quadraticCurveTo(2, -2.5, 6, -1.2);
+      c.quadraticCurveTo(7.8, 0.6, 5.5, 2.2);
+      c.lineTo(-1, 2.2);
+      c.lineTo(-1.5, 0.5);
+      c.lineTo(-3, 2.5);
+      c.closePath();
+      c.fill();
     } else {
       c.fillStyle = '#0f172a';
-      c.beginPath(); c.roundRect(-3, -2.2, 9.8, 4.4, [2, 4.2, 2, 2]); c.fill();
-      c.fillStyle = '#475569'; c.fillRect(-2.6, 1.3, 8.8, 1.0);
+      c.beginPath();
+      c.roundRect(-3, -2.2, 9.8, 4.4, [2, 4.2, 2, 2]);
+      c.fill();
+      c.fillStyle = '#475569';
+      c.fillRect(-2.6, 1.3, 8.8, 1.0);
     }
     c.restore();
   }
+
   function drawFemaleBackHair(c, hx, hy, tilt, ratio, look, groundY, crawl) {
     const hairMain = '#a8472a', hairDark = '#7c2f19';
     const stage1 = smoothstep(0.18, 0.45, ratio);
@@ -462,7 +445,9 @@
     c.rotate(tilt * (1 - look * 0.45));
 
     c.fillStyle = skinShadow;
-    c.beginPath(); c.roundRect(-2.3, 5.0, 4.6, 4.4, 2); c.fill();
+    c.beginPath();
+    c.roundRect(-2.3, 5.0, 4.6, 4.4, 2);
+    c.fill();
 
     const gSkin = c.createRadialGradient(1.5 * (1 - look), -2, 1, 0, 0, 8.8);
     gSkin.addColorStop(0, '#ffe4d2');
@@ -475,18 +460,29 @@
 
     c.fillStyle = skinShadow;
     if (!isF || look > 0.5) {
-      c.beginPath(); c.ellipse(lerp(-2.6, -7.2, look), 0.5, 1.4, 2.2, 0, 0, Math.PI * 2); c.fill();
+      c.beginPath();
+      c.ellipse(lerp(-2.6, -7.2, look), 0.5, 1.4, 2.2, 0, 0, Math.PI * 2);
+      c.fill();
     }
     if (look > 0.45) {
-      c.beginPath(); c.ellipse(7.2, 0.5, 1.4 * look, 2.2 * look, 0, 0, Math.PI * 2); c.fill();
+      c.beginPath();
+      c.ellipse(7.2, 0.5, 1.4 * look, 2.2 * look, 0, 0, Math.PI * 2);
+      c.fill();
     }
 
     if (look < 0.55) {
       c.fillStyle = skin;
-      c.beginPath(); c.moveTo(6.0, -2.0); c.quadraticCurveTo(9.2, 0.5, 6.2, 2.1); c.closePath(); c.fill();
+      c.beginPath();
+      c.moveTo(6.0, -2.0);
+      c.quadraticCurveTo(9.2, 0.5, 6.2, 2.1);
+      c.closePath();
+      c.fill();
     } else {
-      c.strokeStyle = skinShadow; c.lineWidth = 1.2;
-      c.beginPath(); c.arc(0.0, 1.1, 1.1, 0.15, Math.PI - 0.15); c.stroke();
+      c.strokeStyle = skinShadow;
+      c.lineWidth = 1.2;
+      c.beginPath();
+      c.arc(0.0, 1.1, 1.1, 0.15, Math.PI - 0.15);
+      c.stroke();
     }
 
     const headR = 5.6;
@@ -502,28 +498,45 @@
       c.save();
       c.translate(ex, ey);
       if (rest && phys.mouthTalkTimer <= 0) {
-        c.strokeStyle = '#1e293b'; c.lineWidth = 1.3;
-        c.beginPath(); c.arc(0, 0, 1.45 * scaleX, 0.15, Math.PI - 0.15); c.stroke();
-        c.restore(); return;
+        c.strokeStyle = '#1e293b';
+        c.lineWidth = 1.3;
+        c.beginPath();
+        c.arc(0, 0, 1.45 * scaleX, 0.15, Math.PI - 0.15);
+        c.stroke();
+        c.restore();
+        return;
       }
       if (fatigue > 0.45) {
-        c.strokeStyle = `rgba(99, 102, 241, ${(fatigue - 0.45) * 0.75})`; c.lineWidth = 1.0;
-        c.beginPath(); c.arc(0, 1.15, 1.45 * scaleX, 0.2, Math.PI - 0.2); c.stroke();
+        c.strokeStyle = `rgba(99, 102, 241, ${(fatigue - 0.45) * 0.75})`;
+        c.lineWidth = 1.0;
+        c.beginPath();
+        c.arc(0, 1.15, 1.45 * scaleX, 0.2, Math.PI - 0.2);
+        c.stroke();
       }
       if ((crawl || fatigue > 0.84) && phys.mouthTalkTimer <= 0) {
-        c.strokeStyle = '#1e293b'; c.lineWidth = 1.35;
-        c.beginPath(); c.moveTo(-1.3 * scaleX, -0.4); c.lineTo(1.3 * scaleX, 0.4); c.stroke();
+        c.strokeStyle = '#1e293b';
+        c.lineWidth = 1.35;
+        c.beginPath();
+        c.moveTo(-1.3 * scaleX, -0.4);
+        c.lineTo(1.3 * scaleX, 0.4);
+        c.stroke();
       } else {
         const eyeH = phys.mouthTalkTimer > 0 ? 1.75 : lerp(1.65, 0.8, fatigue);
         const eyeW = 1.3 * scaleX;
         c.fillStyle = '#1e293b';
-        c.beginPath(); c.ellipse(0, 0, eyeW, eyeH, 0, 0, Math.PI * 2); c.fill();
+        c.beginPath();
+        c.ellipse(0, 0, eyeW, eyeH, 0, 0, Math.PI * 2);
+        c.fill();
         if (scaleX > 0.45) {
           c.fillStyle = '#ffffff';
-          c.beginPath(); c.arc(0.35 * scaleX, -0.4, 0.45 * scaleX, 0, Math.PI * 2); c.fill();
+          c.beginPath();
+          c.arc(0.35 * scaleX, -0.4, 0.45 * scaleX, 0, Math.PI * 2);
+          c.fill();
         }
       }
-      c.strokeStyle = hairMain; c.lineWidth = 1.3; c.lineCap = 'round';
+      c.strokeStyle = hairMain;
+      c.lineWidth = 1.3;
+      c.lineCap = 'round';
       const browSlope = (isFarEye ? -1 : 1) * fatigue * 0.55;
       const browLift = phys.mouthTalkTimer > 0 ? -0.6 : 0;
       c.beginPath();
@@ -537,22 +550,38 @@
     drawProjectedEye(yaw - 0.46, true);
 
     const mouthX = Math.sin(yaw) * (headR * 0.82);
-    c.strokeStyle = '#7c2d12'; c.lineWidth = 1.25;
+    c.strokeStyle = '#7c2d12';
+    c.lineWidth = 1.25;
     if (phys.mouthTalkTimer > 0) {
       const openR = 1.1 + Math.abs(Math.sin(phys.breath * 9)) * 1.1;
       c.fillStyle = '#7c2d12';
-      c.beginPath(); c.ellipse(mouthX, 3.7, 1.45, openR, 0, 0, Math.PI * 2); c.fill();
+      c.beginPath();
+      c.ellipse(mouthX, 3.7, 1.45, openR, 0, 0, Math.PI * 2);
+      c.fill();
       c.fillStyle = '#fb7185';
-      c.beginPath(); c.ellipse(mouthX, 4.1, 0.9, openR * 0.5, 0, 0, Math.PI * 2); c.fill();
+      c.beginPath();
+      c.ellipse(mouthX, 4.1, 0.9, openR * 0.5, 0, 0, Math.PI * 2);
+      c.fill();
     } else if (rest) {
-      c.beginPath(); c.arc(mouthX, 3.1, 1.6, 0.15, Math.PI - 0.15); c.stroke();
+      c.beginPath();
+      c.arc(mouthX, 3.1, 1.6, 0.15, Math.PI - 0.15);
+      c.stroke();
     } else if (crawl) {
-      c.beginPath(); c.arc(mouthX, 4.1, 1.4, Math.PI, 0); c.stroke();
-      c.fillStyle = '#fb7185'; c.beginPath(); c.ellipse(mouthX + 0.3, 4.6, 1.0, 1.5, 0.2, 0, Math.PI * 2); c.fill();
+      c.beginPath();
+      c.arc(mouthX, 4.1, 1.4, Math.PI, 0);
+      c.stroke();
+      c.fillStyle = '#fb7185';
+      c.beginPath();
+      c.ellipse(mouthX + 0.3, 4.6, 1.0, 1.5, 0.2, 0, Math.PI * 2);
+      c.fill();
     } else {
       const smile = lerp(1.4, -1.1, fatigue);
-      c.beginPath(); c.moveTo(mouthX - 1.4, 3.8); c.quadraticCurveTo(mouthX, 3.8 + smile, mouthX + 1.5, 3.7); c.stroke();
+      c.beginPath();
+      c.moveTo(mouthX - 1.4, 3.8);
+      c.quadraticCurveTo(mouthX, 3.8 + smile, mouthX + 1.5, 3.7);
+      c.stroke();
     }
+
     c.fillStyle = hairMain;
     if (isF) {
       c.beginPath();
@@ -563,8 +592,13 @@
       c.quadraticCurveTo(-3.6, -1.5, -3.2, 6.5);
       c.closePath();
       c.fill();
-      c.strokeStyle = hairLight; c.lineWidth = 1.2; c.lineCap = 'round';
-      c.beginPath(); c.moveTo(-4.8, -4.2); c.quadraticCurveTo(-1.0, -7.8, 4.2, -5.5); c.stroke();
+      c.strokeStyle = hairLight;
+      c.lineWidth = 1.2;
+      c.lineCap = 'round';
+      c.beginPath();
+      c.moveTo(-4.8, -4.2);
+      c.quadraticCurveTo(-1.0, -7.8, 4.2, -5.5);
+      c.stroke();
     } else {
       c.beginPath();
       c.moveTo(-6.4, 2.0);
@@ -574,22 +608,31 @@
       c.quadraticCurveTo(-4.5, -3.2, -6.4, 2.0);
       c.closePath();
       c.fill();
-      c.strokeStyle = hairLight; c.lineWidth = 1.2; c.lineCap = 'round';
-      c.beginPath(); c.moveTo(-3.0, -6.8); c.quadraticCurveTo(1.5, -8.8, 5.5, -6.8); c.stroke();
+      c.strokeStyle = hairLight;
+      c.lineWidth = 1.2;
+      c.lineCap = 'round';
+      c.beginPath();
+      c.moveTo(-3.0, -6.8);
+      c.quadraticCurveTo(1.5, -8.8, 5.5, -6.8);
+      c.stroke();
     }
 
     const wave = Math.sin(phys.walkPhase * 1.6) * 1.1;
-    c.strokeStyle = hairMain; c.fillStyle = hairMain; c.lineCap = 'round';
+    c.strokeStyle = hairMain;
+    c.fillStyle = hairMain;
+    c.lineCap = 'round';
     if (mess1 > 0.05) {
       c.lineWidth = 1.25;
       c.beginPath();
-      c.moveTo(-2.5, -7.8); c.quadraticCurveTo(-3.5, -9.8 - mess1 * 2.2 + wave * 0.4, -5.0 - mess1 * 1.5, -9.5 - mess1 * 1.5);
+      c.moveTo(-2.5, -7.8);
+      c.quadraticCurveTo(-3.5, -9.8 - mess1 * 2.2 + wave * 0.4, -5.0 - mess1 * 1.5, -9.5 - mess1 * 1.5);
       c.stroke();
     }
     if (mess2 > 0.05) {
       c.lineWidth = 1.4;
       c.beginPath();
-      c.moveTo(0.0, -8.2); c.quadraticCurveTo(1.0 + wave * 0.6, -11.5 - mess2 * 3.0, 2.8 + mess2 * 2, -11.0 - mess2 * 2.5);
+      c.moveTo(0.0, -8.2);
+      c.quadraticCurveTo(1.0 + wave * 0.6, -11.5 - mess2 * 3.0, 2.8 + mess2 * 2, -11.0 - mess2 * 2.5);
       c.stroke();
     }
     if (mess3 > 0.05) {
@@ -598,7 +641,8 @@
       c.quadraticCurveTo(-6.5 - mess3 * 3.5, -13.0 - mess3 * 3.5 + wave, -1.8, -8.0);
       c.quadraticCurveTo(-0.5 + wave, -15.0 - mess3 * 4.0, 2.5, -7.8);
       c.quadraticCurveTo(6.5 + mess3 * 3.5, -13.5 - mess3 * 3.0 - wave, 5.2, -6.5);
-      c.closePath(); c.fill();
+      c.closePath();
+      c.fill();
     }
     c.restore();
   }
@@ -625,7 +669,9 @@
       c.fill();
 
       c.fillStyle = '#f43f5e';
-      c.beginPath(); c.arc(2.2, -len + 2.5, 1.3, 0, Math.PI * 2); c.fill();
+      c.beginPath();
+      c.arc(2.2, -len + 2.5, 1.3, 0, Math.PI * 2);
+      c.fill();
 
       if (hasJacket) {
         const gJack = c.createLinearGradient(-7, -len, 7, 2);
@@ -641,13 +687,19 @@
         c.fill();
       } else {
         c.fillStyle = '#1e1b4b';
-        c.beginPath(); c.roundRect(-4.6, -1.4, 9.2, 2.0, 1); c.fill();
+        c.beginPath();
+        c.roundRect(-4.6, -1.4, 9.2, 2.0, 1);
+        c.fill();
         if (!rest) {
           c.fillStyle = '#312e81';
           c.beginPath();
-          c.moveTo(-4.8, 0.4); c.quadraticCurveTo(0, 0.8, 4.8, 0.4);
-          c.quadraticCurveTo(5.2, 5.0, 4.2, 9.5); c.quadraticCurveTo(0, 10.2, -4.2, 9.5);
-          c.quadraticCurveTo(-5.2, 5.0, -4.8, 0.4); c.closePath(); c.fill();
+          c.moveTo(-4.8, 0.4);
+          c.quadraticCurveTo(0, 0.8, 4.8, 0.4);
+          c.quadraticCurveTo(5.2, 5.0, 4.2, 9.5);
+          c.quadraticCurveTo(0, 10.2, -4.2, 9.5);
+          c.quadraticCurveTo(-5.2, 5.0, -4.8, 0.4);
+          c.closePath();
+          c.fill();
         }
       }
     } else {
@@ -668,13 +720,19 @@
       c.rotate(phys.tieAngle + fatigue * 0.35);
       c.fillStyle = '#e11d48';
       c.beginPath();
-      c.moveTo(-1.2, 0); c.lineTo(1.2, 0); c.lineTo(1.9, 9.2); c.lineTo(0, 11.4); c.lineTo(-1.9, 9.2);
+      c.moveTo(-1.2, 0);
+      c.lineTo(1.2, 0);
+      c.lineTo(1.9, 9.2);
+      c.lineTo(0, 11.4);
+      c.lineTo(-1.9, 9.2);
       c.closePath();
       c.fill();
       c.restore();
 
       c.fillStyle = '#0f172a';
-      c.beginPath(); c.roundRect(-5.0, -1.4, 10.0, 2.2, 1.1); c.fill();
+      c.beginPath();
+      c.roundRect(-5.0, -1.4, 10.0, 2.2, 1.1);
+      c.fill();
       if (hasJacket) {
         const gSuit = c.createLinearGradient(-7, -len, 7, 3);
         gSuit.addColorStop(0, '#3b66a3');
@@ -702,12 +760,16 @@
     if (hasJacket) {
       drawContinuousLimb(c, shX, shY, elbX, elbY, handX, handY, 3.3, 2.8, 2.4, colSuit, isFront ? colSuitHi : null);
       c.fillStyle = colSkin;
-      c.beginPath(); c.arc(handX + 1.0, handY + 0.6, 2.1, 0, Math.PI * 2); c.fill();
+      c.beginPath();
+      c.arc(handX + 1.0, handY + 0.6, 2.1, 0, Math.PI * 2);
+      c.fill();
     } else {
       drawContinuousLimb(c, elbX, elbY, (elbX + handX) * 0.5, (elbY + handY) * 0.5, handX, handY, 2.4, 2.1, 1.8, colSkin, isFront ? colSkinHi : null);
       drawContinuousLimb(c, shX, shY, (shX + elbX) * 0.5, (shY + elbY) * 0.5, elbX, elbY, 3.2, 3.0, 2.8, colShirt, '#ffffff');
       c.fillStyle = colSkin;
-      c.beginPath(); c.arc(handX + 0.8, handY + 0.6, 2.0, 0, Math.PI * 2); c.fill();
+      c.beginPath();
+      c.arc(handX + 0.8, handY + 0.6, 2.0, 0, Math.PI * 2);
+      c.fill();
     }
   }
   function drawCharacter(c, groundY, centerX, ratio, isRest) {
@@ -751,8 +813,10 @@
         grad.addColorStop(1, 'rgba(74, 222, 128, 0)');
         c.fillStyle = grad;
         c.beginPath();
-        c.moveTo(centerX - 8, ufoHatchY); c.lineTo(centerX + 8, ufoHatchY);
-        c.lineTo(centerX + 20, groundY); c.lineTo(centerX - 20, groundY);
+        c.moveTo(centerX - 8, ufoHatchY);
+        c.lineTo(centerX + 8, ufoHatchY);
+        c.lineTo(centerX + 20, groundY);
+        c.lineTo(centerX - 20, groundY);
         c.fill();
       }
     }
@@ -763,7 +827,9 @@
       const flyX = centerX + Math.sin(ep * Math.PI) * 10;
 
       c.fillStyle = 'rgba(0,0,0,0.3)';
-      c.beginPath(); c.ellipse(flyX, groundY, 14, 2.0, 0, 0, Math.PI * 2); c.fill();
+      c.beginPath();
+      c.ellipse(flyX, groundY, 14, 2.0, 0, 0, Math.PI * 2);
+      c.fill();
 
       c.save();
       c.translate(flyX, flyY);
@@ -795,12 +861,18 @@
       if (!ufoActive) return;
       const ufoY = 4;
       c.fillStyle = '#94a3b8';
-      c.beginPath(); c.ellipse(centerX, ufoY + 3, 16, 4.5, 0, 0, Math.PI * 2); c.fill();
+      c.beginPath();
+      c.ellipse(centerX, ufoY + 3, 16, 4.5, 0, 0, Math.PI * 2);
+      c.fill();
       c.fillStyle = '#38bdf8';
-      c.beginPath(); c.arc(centerX, ufoY + 1.5, 7, Math.PI, 0); c.fill();
+      c.beginPath();
+      c.arc(centerX, ufoY + 1.5, 7, Math.PI, 0);
+      c.fill();
       [-9, 0, 9].forEach((ox, idx) => {
         c.fillStyle = Math.sin(ep * 26 + idx) > 0 ? '#facc15' : '#4ade80';
-        c.beginPath(); c.arc(centerX + ox, ufoY + 3.5, 1.4, 0, Math.PI * 2); c.fill();
+        c.beginPath();
+        c.arc(centerX + ox, ufoY + 3.5, 1.4, 0, Math.PI * 2);
+        c.fill();
       });
     };
 
@@ -812,9 +884,15 @@
     if (egg === 'banana') {
       const bx = centerX - 4 + ep * 32;
       const by = groundY - 2 - Math.sin(Math.min(1, ep * 1.4) * Math.PI) * 14;
-      c.save(); c.translate(bx, by); c.rotate(ep * 10);
-      c.strokeStyle = '#facc15'; c.lineWidth = 2.2; c.lineCap = 'round';
-      c.beginPath(); c.arc(0, 0, 4.5, 0.2, Math.PI - 0.2); c.stroke();
+      c.save();
+      c.translate(bx, by);
+      c.rotate(ep * 10);
+      c.strokeStyle = '#facc15';
+      c.lineWidth = 2.2;
+      c.lineCap = 'round';
+      c.beginPath();
+      c.arc(0, 0, 4.5, 0.2, Math.PI - 0.2);
+      c.stroke();
       c.restore();
 
       let fallAngle = 0, fallLift = 0, standEffort = 0;
@@ -842,7 +920,9 @@
           const sx = centerX - 30 + Math.cos(sa) * 6;
           const sy = groundY - 12 + Math.sin(sa) * 2.5;
           c.fillStyle = '#fde047';
-          c.beginPath(); c.arc(sx, sy, 1.3, 0, Math.PI * 2); c.fill();
+          c.beginPath();
+          c.arc(sx, sy, 1.3, 0, Math.PI * 2);
+          c.fill();
         }
       }
 
@@ -868,10 +948,12 @@
       c.restore();
       return;
     }
+
     let extraY = ufoLiftY, dirX = 1, shiftX = 0, extraRot = 0;
     if (egg === 'dance') {
       extraY = -Math.abs(Math.sin(ep * Math.PI * 6)) * 3.5;
-      c.fillStyle = '#38bdf8'; c.font = 'bold 10px sans-serif';
+      c.fillStyle = '#38bdf8';
+      c.font = 'bold 10px sans-serif';
       c.fillText('♪', centerX - 15, groundY - 32 - ((ep * 28) % 14));
       c.fillStyle = '#f472b6';
       c.fillText('♫', centerX + 12, groundY - 35 - (((ep + 0.3) * 28) % 14));
@@ -881,7 +963,8 @@
     } else if (egg === 'sleep') {
       extraRot = ep < 0.75 ? ep * 0.48 : (1 - ep) * 0.48;
       if (ep < 0.72) {
-        c.fillStyle = '#93c5fd'; c.font = 'bold 9.5px sans-serif';
+        c.fillStyle = '#93c5fd';
+        c.font = 'bold 9.5px sans-serif';
         c.fillText('Zzz', centerX + 9, groundY - 38 - ep * 10);
       }
     } else if (egg === 'butterfly') {
@@ -889,8 +972,12 @@
       const bfy = groundY - 32 + Math.cos(ep * 8) * 6;
       const flap = Math.abs(Math.sin(ep * 30)) * 3.5 + 1;
       c.fillStyle = '#f472b6';
-      c.beginPath(); c.ellipse(bfx - 2, bfy, flap, 2.5, -0.3, 0, Math.PI * 2); c.fill();
-      c.beginPath(); c.ellipse(bfx + 2, bfy, flap, 2.5, 0.3, 0, Math.PI * 2); c.fill();
+      c.beginPath();
+      c.ellipse(bfx - 2, bfy, flap, 2.5, -0.3, 0, Math.PI * 2);
+      c.fill();
+      c.beginPath();
+      c.ellipse(bfx + 2, bfy, flap, 2.5, 0.3, 0, Math.PI * 2);
+      c.fill();
     }
 
     if (!ufoActive) {
@@ -926,7 +1013,9 @@
       drawHead(c, headX, headY, 0.05 + Math.sin(phys.breath) * 0.03, ratio, isF, true, false);
       drawClothedArm(c, shX, shY + 1.5, shX + 3, shY + 7.5, shX + 10.5, shY + 6.5, isF, false, true);
       c.fillStyle = '#68b88e';
-      c.beginPath(); c.roundRect(shX + 11.5, shY + 2.5, 6, 6.5, 1.5); c.fill();
+      c.beginPath();
+      c.roundRect(shX + 11.5, shY + 2.5, 6, 6.5, 1.5);
+      c.fill();
       c.restore();
       drawUfoSaucer();
       return;
@@ -1001,7 +1090,9 @@
       c.translate(handBackX, handBackY + 1.5);
       c.rotate(backSwing * 0.45);
       c.fillStyle = colBag;
-      c.beginPath(); c.roundRect(-4.5, 0, 9.5, 7.2, 2.5); c.fill();
+      c.beginPath();
+      c.roundRect(-4.5, 0, 9.5, 7.2, 2.5);
+      c.fill();
       c.restore();
     }
 
@@ -1018,7 +1109,9 @@
       const handX = shX + 9.2, handY = shY + 6.0 + wave;
       drawClothedArm(c, shX, shY + 1.5, elbX, elbY, handX, handY, isF, hasJacket, true);
       c.fillStyle = '#f8fafc';
-      c.beginPath(); c.roundRect(handX + 0.5, handY - 5, 5.5, 7, 1.4); c.fill();
+      c.beginPath();
+      c.roundRect(handX + 0.5, handY - 5, 5.5, 7, 1.4);
+      c.fill();
       c.fillStyle = '#d97706';
       c.fillRect(handX + 0.2, handY - 5.5, 6.1, 1.8);
     } else if (egg === 'butterfly') {
@@ -1072,13 +1165,13 @@
     if (isValidTime(state.lunch)) {
       pushMilestone('sys_lunch', state.lunch, 'Обед', '🍲', state.lunchNote || DEFAULT_STATE.lunchNote, true, false);
     }
-    state.events.forEach(ev => {
+    state.events.forEach((ev) => {
       pushMilestone(ev.id, ev.time, ev.title, '📌', ev.desc || 'Запланированное событие рабочего дня', false, false);
     });
     pushMilestone('sys_end', state.end, 'Финиш · Дом', '🏁', 'Окончание рабочего дня. Вы отлично поработали!', true, true);
 
     milestones.sort((a, b) => a.pos - b.pos);
-    const nextMs = milestones.find(x => !x.passed && x.id !== 'sys_start') || null;
+    const nextMs = milestones.find((x) => !x.passed && x.id !== 'sys_start') || null;
     if (nextMs) nextMs.isNext = true;
 
     let subStatus = '';
@@ -1103,298 +1196,3 @@
       subStatus
     };
   }
-
-  function ensureDockSkeleton() {
-    if (!rootEl || dockDom) return;
-    rootEl.innerHTML = `<div class="sw-info"><div class="sw-stat"><div class="sw-stat-main"><span data-sw="clock">🕒 00:00</span><span class="sw-pct" data-sw="pct">0%</span></div><div class="sw-stat-sub" data-sw="sub"></div></div><button type="button" class="sw-cfg-btn" data-act="open-cfg" title="Настроить рабочий день, героя, голос и встречи">⚙ <span data-sw="date"></span></button></div><div class="sw-track-wrap"><div class="sw-road"><div class="sw-road-fill" data-sw="fill"></div><div class="sw-posts-layer" data-sw="posts"></div><div class="sw-walker" data-sw="walker" data-act="walker-click"><canvas id="sw-walker-cv" width="120" height="86"></canvas></div></div></div>`;
-    dockDom = {
-      clock: rootEl.querySelector('[data-sw="clock"]'),
-      pct: rootEl.querySelector('[data-sw="pct"]'),
-      sub: rootEl.querySelector('[data-sw="sub"]'),
-      date: rootEl.querySelector('[data-sw="date"]'),
-      fill: rootEl.querySelector('[data-sw="fill"]'),
-      posts: rootEl.querySelector('[data-sw="posts"]'),
-      walker: rootEl.querySelector('[data-sw="walker"]')
-    };
-    canvasEl = rootEl.querySelector('#sw-walker-cv');
-    ctx = canvasEl ? canvasEl.getContext('2d') : null;
-    rootEl.querySelector('[data-act="open-cfg"]').onclick = e => { e.stopPropagation(); togglePopover({ type: 'settings' }); };
-    dockDom.walker.onclick = e => { e.stopPropagation(); speakNonHuman('poke', false); };
-  }
-  let lastPostsSig = '';
-
-  function renderDock() {
-    if (!rootEl) return;
-    ensureDockSkeleton();
-    const m = getShiftMetrics();
-    latestMetrics = m;
-    checkMilestoneVoiceTriggers(m);
-
-    const fillPct = (m.clampedRatio * 100).toFixed(2);
-    const charLeft = Math.max(2.5, Math.min(97.5, m.clampedRatio * 100)).toFixed(2);
-
-    dockDom.clock.textContent = `🕒 ${m.clock}`;
-    dockDom.pct.textContent = `${m.pct}%`;
-    dockDom.pct.classList.toggle('done', m.pct >= 100);
-    dockDom.sub.textContent = m.subStatus;
-    dockDom.date.textContent = m.dateLabel;
-    dockDom.fill.style.width = `${fillPct}%`;
-    dockDom.walker.style.left = `${charLeft}%`;
-
-    const postsSig = m.milestones.map(ms => `${ms.id}:${ms.time}:${ms.pos.toFixed(1)}:${ms.passed ? 1 : 0}:${ms.isNext ? 1 : 0}`).join('|');
-    if (postsSig !== lastPostsSig) {
-      lastPostsSig = postsSig;
-      dockDom.posts.innerHTML = m.milestones.map(ms => {
-        const cls = ['sw-post'];
-        if (ms.passed) cls.push('is-passed');
-        if (ms.isNext) cls.push('is-next');
-        if (ms.isHome) cls.push('is-home');
-        return `<div class="${cls.join(' ')}" style="left:${ms.pos.toFixed(2)}%" data-ms-id="${esc(ms.id)}" title="${esc(ms.time)} — ${esc(ms.title)}"><div class="sw-sign"><span>${ms.icon}</span><span>${esc(ms.time)}</span></div><div class="sw-pole"></div></div>`;
-      }).join('');
-
-      dockDom.posts.querySelectorAll('[data-ms-id]').forEach(el => {
-        el.onclick = e => { e.stopPropagation(); togglePopover({ type: 'milestone', id: el.dataset.msId }, el); };
-      });
-    }
-  }
-
-  function animLoop(now) {
-    rafId = requestAnimationFrame(animLoop);
-    if (!state.visible || document.visibilityState !== 'visible' || !ctx || !canvasEl) { lastFrameTime = now; return; }
-    const dt = Math.min(0.05, (now - (lastFrameTime || now)) / 1000);
-    lastFrameTime = now;
-    const m = latestMetrics || getShiftMetrics();
-    const ratio = m.clampedRatio, isRest = m.isResting, fatigue = smoothstep(0.15, 0.90, ratio);
-    const speed = isRest ? 0 : (phys.egg === 'moonwalk' ? -3.6 : lerp(5.2, 2.5, fatigue));
-    phys.walkPhase += dt * speed;
-    phys.breath += dt * 2.2;
-    if (phys.mouthTalkTimer > 0) phys.mouthTalkTimer = Math.max(0, phys.mouthTalkTimer - dt);
-    if (phys.egg) {
-      phys.eggTime += dt;
-      if (phys.eggTime >= phys.eggDur) phys.egg = null;
-    } else if (!isRest && m.rawRatio > 0.02 && m.rawRatio < 0.89) {
-      phys.nextEggTimer -= dt;
-      if (phys.nextEggTimer <= 0) { startEasterEgg(); phys.nextEggTimer = 210 + Math.random() * 150; }
-    }
-    if (phys.lookHold > 0 || phys.egg === 'dance') {
-      phys.lookHold = Math.max(0, phys.lookHold - dt);
-      phys.lookAtUser = Math.min(1, phys.lookAtUser + dt * 4.5);
-    } else {
-      phys.lookAtUser = Math.max(0, phys.lookAtUser - dt * 3.8);
-      phys.lookTimer -= dt;
-      if (phys.lookTimer <= 0) {
-        phys.lookHold = 2.0 + Math.random() * 1.2;
-        phys.lookTimer = 5.0 + Math.random() * 4.5;
-      }
-    }
-    const impulse = isRest ? 0 : Math.sin(phys.walkPhase * 2) * lerp(2.2, 0.7, fatigue);
-    const targetHair = isRest ? 0.05 : lerp(0.18, 0.35, fatigue);
-    phys.hairVel += ((targetHair - phys.hairAngle) * 26 - phys.hairVel * 5.5 + impulse) * dt;
-    phys.hairAngle += phys.hairVel * dt;
-    phys.tieVel += ((-phys.tieAngle) * 30 - phys.tieVel * 5.0 - impulse * 1.2) * dt;
-    phys.tieAngle += phys.tieVel * dt;
-    ctx.clearRect(0, 0, canvasEl.width, canvasEl.height);
-    drawCharacter(ctx, 82, 60, ratio, isRest);
-  }
-
-  function openRadialClockPicker(initialTime, allowClear, onApply) {
-    const old = document.getElementById('sw-clock-modal');
-    if (old) old.remove();
-    const parts = isValidTime(initialTime) ? initialTime.split(':').map(Number) : [12, 0];
-    let selH = parts[0], selM = parts[1], mode = 'h', dragging = false;
-
-    const bg = document.createElement('div');
-    bg.id = 'sw-clock-modal';
-    bg.style.cssText = 'position:fixed;inset:0;z-index:99000;background:rgba(6,9,15,.72);backdrop-filter:blur(6px);display:flex;align-items:center;justify-content:center;padding:16px';
-    bg.innerHTML = `<div style="width:276px;background:rgba(19,24,35,.98);border:1px solid rgba(255,255,255,.18);border-radius:22px;padding:16px;box-shadow:0 20px 50px rgba(0,0,0,.8);display:flex;flex-direction:column;align-items:center;gap:12px;color:var(--text)">
-      <div style="font-size:11px;color:var(--muted);width:100%;text-align:left">Выберите время на циферблате</div>
-      <div style="display:flex;align-items:center;gap:6px;font-size:28px;font-weight:700;font-variant-numeric:tabular-nums">
-        <button type="button" id="sw-cp-h" style="padding:4px 10px;border-radius:10px;background:rgba(91,155,213,.28);border:1px solid var(--work);color:var(--text);font-size:26px">${String(selH).padStart(2, '0')}</button>
-        <span>:</span>
-        <button type="button" id="sw-cp-m" style="padding:4px 10px;border-radius:10px;background:rgba(255,255,255,.06);border:1px solid var(--brd);color:var(--muted);font-size:26px">${String(selM).padStart(2, '0')}</button>
-      </div>
-      <div id="sw-cp-dial" style="position:relative;width:220px;height:220px;border-radius:50%;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.12);touch-action:none;cursor:pointer"></div>
-      <div style="display:flex;gap:8px;width:100%">
-        ${allowClear ? '<button type="button" id="sw-cp-clr" class="sw-btn-hide" style="flex:1">Без обеда</button>' : ''}
-        <button type="button" id="sw-cp-ok" class="sw-btn-save" style="flex:1">Готово</button>
-      </div>
-    </div>`;
-
-    const hBtn = bg.querySelector('#sw-cp-h'), mBtn = bg.querySelector('#sw-cp-m'), dial = bg.querySelector('#sw-cp-dial');
-
-    const renderDial = () => {
-      hBtn.textContent = String(selH).padStart(2, '0');
-      mBtn.textContent = String(selM).padStart(2, '0');
-      hBtn.style.background = mode === 'h' ? 'rgba(91,155,213,.28)' : 'rgba(255,255,255,.06)';
-      hBtn.style.borderColor = mode === 'h' ? 'var(--work)' : 'var(--brd)';
-      hBtn.style.color = mode === 'h' ? 'var(--text)' : 'var(--muted)';
-      mBtn.style.background = mode === 'm' ? 'rgba(91,155,213,.28)' : 'rgba(255,255,255,.06)';
-      mBtn.style.borderColor = mode === 'm' ? 'var(--work)' : 'var(--brd)';
-      mBtn.style.color = mode === 'm' ? 'var(--text)' : 'var(--muted)';
-
-      const isInner = mode === 'h' && (selH === 0 || selH > 12);
-      const deg = mode === 'h' ? (selH % 12) * 30 : selM * 6;
-      const len = mode === 'h' ? (isInner ? 56 : 88) : 88;
-      let html = `<div style="position:absolute;left:50%;top:50%;width:6px;height:6px;border-radius:50%;background:var(--work);transform:translate(-50%,-50%)"></div>`;
-      html += `<div style="position:absolute;left:50%;bottom:50%;width:2px;height:${len}px;background:var(--work);transform-origin:bottom center;transform:translateX(-50%) rotate(${deg}deg)"></div>`;
-
-      if (mode === 'h') {
-        for (let i = 1; i <= 12; i++) {
-          const a = (i * 30 - 90) * Math.PI / 180, x = 110 + Math.cos(a) * 88, y = 110 + Math.sin(a) * 88, act = selH === i;
-          html += `<div style="position:absolute;left:${x}px;top:${y}px;width:26px;height:26px;border-radius:50%;transform:translate(-50%,-50%);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:${act ? 700 : 500};background:${act ? 'var(--work)' : 'transparent'};color:${act ? '#081018' : 'var(--text)'}">${i}</div>`;
-        }
-        for (let i = 0; i < 12; i++) {
-          const val = i === 0 ? 0 : i + 12, a = (i * 30 - 90) * Math.PI / 180, x = 110 + Math.cos(a) * 56, y = 110 + Math.sin(a) * 56, act = selH === val;
-          html += `<div style="position:absolute;left:${x}px;top:${y}px;width:22px;height:22px;border-radius:50%;transform:translate(-50%,-50%);display:flex;align-items:center;justify-content:center;font-size:10.5px;font-weight:${act ? 700 : 400};background:${act ? 'var(--work)' : 'transparent'};color:${act ? '#081018' : 'var(--muted)'}">${String(val).padStart(2, '0')}</div>`;
-        }
-      } else {
-        for (let i = 0; i < 60; i += 5) {
-          const a = (i * 6 - 90) * Math.PI / 180, x = 110 + Math.cos(a) * 88, y = 110 + Math.sin(a) * 88, act = selM === i;
-          html += `<div style="position:absolute;left:${x}px;top:${y}px;width:26px;height:26px;border-radius:50%;transform:translate(-50%,-50%);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:${act ? 700 : 500};background:${act ? 'var(--work)' : 'transparent'};color:${act ? '#081018' : 'var(--text)'}">${String(i).padStart(2, '0')}</div>`;
-        }
-      }
-      dial.innerHTML = html;
-    };
-    const pickFromPoint = (clientX, clientY, commitHour = false) => {
-      const r = dial.getBoundingClientRect(), dx = clientX - (r.left + r.width / 2), dy = clientY - (r.top + r.height / 2);
-      const dist = Math.hypot(dx, dy);
-      let deg = (Math.atan2(dy, dx) * 180 / Math.PI) + 90;
-      if (deg < 0) deg += 360;
-      if (mode === 'h') {
-        const idx = Math.round(deg / 30) % 12;
-        selH = dist < 72 ? (idx === 0 ? 0 : idx + 12) : (idx === 0 ? 12 : idx);
-        renderDial();
-        if (commitHour) { mode = 'm'; renderDial(); }
-      } else {
-        selM = Math.round(deg / 6) % 60;
-        renderDial();
-      }
-    };
-
-    dial.onpointerdown = e => { dragging = true; dial.setPointerCapture(e.pointerId); pickFromPoint(e.clientX, e.clientY, false); };
-    dial.onpointermove = e => { if (dragging) pickFromPoint(e.clientX, e.clientY, false); };
-    dial.onpointerup = e => { if (dragging) { dragging = false; pickFromPoint(e.clientX, e.clientY, true); } };
-    hBtn.onclick = () => { mode = 'h'; renderDial(); };
-    mBtn.onclick = () => { mode = 'm'; renderDial(); };
-    bg.onclick = e => { if (e.target === bg) bg.remove(); };
-    if (allowClear) bg.querySelector('#sw-cp-clr').onclick = () => { onApply(''); bg.remove(); };
-    bg.querySelector('#sw-cp-ok').onclick = () => { onApply(`${String(selH).padStart(2, '0')}:${String(selM).padStart(2, '0')}`); bg.remove(); };
-    document.body.appendChild(bg);
-    renderDial();
-  }
-
-  function closePopover() { activePopover = null; const old = document.getElementById('sw-popover'); if (old) old.remove(); }
-  function positionPopover(pop, anchorEl) {
-    if (!anchorEl) { pop.style.left = '16px'; pop.style.right = 'auto'; return; }
-    const rect = anchorEl.getBoundingClientRect();
-    pop.style.left = `${Math.max(14, Math.min(window.innerWidth - 354, rect.left + rect.width / 2 - 170))}px`;
-  }
-
-  function togglePopover(next, anchorEl = null) {
-    if (activePopover && activePopover.type === next.type && activePopover.id === next.id) { closePopover(); return; }
-    closePopover();
-    activePopover = next;
-    const pop = document.createElement('div');
-    pop.id = 'sw-popover'; pop.className = 'sw-pop'; pop.onclick = e => e.stopPropagation();
-
-    if (next.type === 'milestone') {
-      const ms = getShiftMetrics().milestones.find(x => x.id === next.id);
-      if (!ms) { activePopover = null; return; }
-      const timeBadge = ms.diffMin > 0 ? `⏳ Осталось: ${formatDurationMin(ms.diffMin)}` : ms.diffMin === 0 ? '🔔 Прямо сейчас' : `✅ Прошло ${formatDurationMin(ms.diffMin)} назад`;
-      pop.innerHTML = `<div class="sw-pop-hdr"><span>${ms.icon} ${esc(ms.title)} · ${esc(ms.time)}</span><button type="button" class="sw-pop-close" data-act="close">✕</button></div><div class="sw-pop-pill ${ms.diffMin <= 0 ? 'past' : ''}">${timeBadge}</div><div class="sw-pop-desc">${esc(ms.desc)}</div><div class="sw-pop-foot"><button type="button" class="sw-btn-hide" data-act="edit-all">⚙ Изменить события</button><button type="button" class="sw-btn-save" data-act="close">Понятно</button></div>`;
-      pop.querySelectorAll('[data-act="close"]').forEach(b => b.onclick = closePopover);
-      pop.querySelector('[data-act="edit-all"]').onclick = () => togglePopover({ type: 'settings' });
-    } else {
-      const DAY_ITEMS = [[1, 'Пн'], [2, 'Вт'], [3, 'Ср'], [4, 'Чт'], [5, 'Пт'], [6, 'Сб'], [0, 'Вс']];
-      const daysHtml = DAY_ITEMS.map(([dNum, dLbl]) =>
-        `<button type="button" data-wday="${dNum}" class="${state.workDays.includes(dNum) ? 'active' : ''}">${dLbl}</button>`
-      ).join('');
-      const evListHtml = state.events.length
-        ? state.events.slice().sort((a, b) => timeToMin(a.time) - timeToMin(b.time)).map(ev => `<div class="sw-ev-item"><span><strong>${esc(ev.time)}</strong> · ${esc(ev.title)}</span><button type="button" class="sw-ev-del" data-del-ev="${esc(ev.id)}">✕</button></div>`).join('')
-        : '<div style="font-size:11px;color:var(--muted);text-align:center;padding:4px 0">Пока нет дополнительных встреч</div>';
-      pop.innerHTML = `<div class="sw-pop-hdr"><span>🚶 Настройка рабочего дня</span><button type="button" class="sw-pop-close" data-act="close">✕</button></div><div class="sw-field"><span>Рабочие дни недели</span><div class="sw-seg">${daysHtml}</div></div><div class="sw-field"><span>Персонаж на дорожке (и тембр голоса)</span><div class="sw-seg"><button type="button" data-gender="male" class="${state.gender === 'male' ? 'active' : ''}">👨 Мужчина</button><button type="button" data-gender="female" class="${state.gender === 'female' ? 'active' : ''}">👩 Женщина</button></div></div><div class="sw-field"><span>Голосовой зов на нечеловеческом языке</span><div class="sw-seg"><button type="button" id="sw-voice-toggle" class="${state.voiceEnabled ? 'active' : ''}">${state.voiceEnabled ? '🔊 Голос включён' : '🔇 Без звука'}</button><button type="button" id="sw-test-lunch">🍲 Обед</button><button type="button" id="sw-test-meet">📅 Созвон</button></div></div><div class="sw-field"><span>Проверить пасхалку прямо сейчас</span><div class="sw-seg"><button type="button" data-test-egg="ufo">🛸 НЛО</button><button type="button" data-test-egg="superman">🦸 Супер</button><button type="button" data-test-egg="banana">🍌 Банан</button><button type="button" data-test-egg="dance">💃 Танец</button></div></div><div class="sw-form-grid"><div class="sw-field"><span>Начало дня</span><button type="button" class="sw-inp" id="sw-in-start" style="text-align:left;font-weight:600">🕒 ${esc(state.start)}</button></div><div class="sw-field"><span>Конец дня</span><button type="button" class="sw-inp" id="sw-in-end" style="text-align:left;font-weight:600">🕒 ${esc(state.end)}</button></div></div><div class="sw-form-grid"><div class="sw-field"><span>Время обеда</span><button type="button" class="sw-inp" id="sw-in-lunch" style="text-align:left;font-weight:600">${state.lunch ? '🕒 ' + esc(state.lunch) : 'Без обеда'}</button></div><label class="sw-field"><span>Заметка к обеду</span><input type="text" class="sw-inp" id="sw-in-lnote" placeholder="Обеденный перерыв" value="${esc(state.lunchNote)}"></label></div><div class="sw-field"><span>Добавить столб-встречу на путь</span><div style="display:flex;gap:5px"><button type="button" class="sw-inp" id="sw-ev-time" data-val="15:00" style="width:86px;flex-shrink:0;font-weight:600">🕒 15:00</button><input type="text" class="sw-inp" id="sw-ev-title" placeholder="Созвон / Дедлайн" style="flex:1;min-width:0"><button type="button" class="sw-cfg-btn" id="sw-ev-add" style="height:30px">+</button></div><input type="text" class="sw-inp" id="sw-ev-desc" placeholder="Подробности (покажутся при клике на столб)"></div><div class="sw-ev-list">${evListHtml}</div><div class="sw-pop-foot"><button type="button" class="sw-btn-hide" id="sw-hide-bar">Отключить модуль</button><button type="button" class="sw-btn-save" id="sw-save-cfg">Сохранить</button></div>`;
-      pop.querySelector('[data-act="close"]').onclick = closePopover;
-      pop.querySelectorAll('[data-gender]').forEach(btn => { btn.onclick = () => { state.gender = btn.dataset.gender === 'female' ? 'female' : 'male'; saveState(); renderDock(); speakNonHuman('poke', false); togglePopover({ type: 'settings' }); }; });
-      pop.querySelector('#sw-voice-toggle').onclick = () => { state.voiceEnabled = !state.voiceEnabled; saveState(); if (state.voiceEnabled) speakNonHuman('poke', true); togglePopover({ type: 'settings' }); };
-      pop.querySelector('#sw-test-lunch').onclick = () => speakNonHuman('lunch', true);
-      pop.querySelector('#sw-test-meet').onclick = () => speakNonHuman('meeting', true);
-      pop.querySelectorAll('[data-test-egg]').forEach(btn => { btn.onclick = () => { startEasterEgg(btn.dataset.testEgg); closePopover(); }; });
-
-      const sBtn = pop.querySelector('#sw-in-start'), eBtn = pop.querySelector('#sw-in-end'), lBtn = pop.querySelector('#sw-in-lunch'), evTBtn = pop.querySelector('#sw-ev-time');
-      sBtn.onclick = () => openRadialClockPicker(state.start, false, val => { state.start = val; sBtn.textContent = '🕒 ' + val; });
-      eBtn.onclick = () => openRadialClockPicker(state.end, false, val => { state.end = val; eBtn.textContent = '🕒 ' + val; });
-      lBtn.onclick = () => openRadialClockPicker(state.lunch || '13:00', true, val => { state.lunch = val; lBtn.textContent = val ? '🕒 ' + val : 'Без обеда'; });
-      evTBtn.onclick = () => openRadialClockPicker(evTBtn.dataset.val, false, val => { evTBtn.dataset.val = val; evTBtn.textContent = '🕒 ' + val; });
-
-      pop.querySelector('#sw-ev-add').onclick = () => {
-        const t = evTBtn.dataset.val, title = pop.querySelector('#sw-ev-title').value.trim(), desc = pop.querySelector('#sw-ev-desc').value.trim();
-        if (!isValidTime(t) || !title) return;
-        state.events.push({ id: 'ev_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5), time: t, title, desc });
-        saveState(); renderDock(); togglePopover({ type: 'settings' });
-      };
-      pop.querySelectorAll('[data-del-ev]').forEach(btn => {
-        btn.onclick = () => {
-          state.events = state.events.filter(x => x.id !== btn.dataset.delEv);
-          saveState(); renderDock(); togglePopover({ type: 'settings' });
-        };
-      });
-      pop.querySelectorAll('[data-wday]').forEach(btn => {
-        btn.onclick = () => {
-          const d = Number(btn.dataset.wday);
-          const idx = state.workDays.indexOf(d);
-          if (idx >= 0) state.workDays.splice(idx, 1);
-          else state.workDays.push(d);
-          saveState(); renderDock(); togglePopover({ type: 'settings' });
-        };
-      });
-      pop.querySelector('#sw-hide-bar').onclick = () => { setBarVisible(false, true); closePopover(); };
-      pop.querySelector('#sw-save-cfg').onclick = () => {
-        state.lunchNote = pop.querySelector('#sw-in-lnote').value.trim() || DEFAULT_STATE.lunchNote;
-        saveState(); renderDock(); closePopover();
-      };
-    }
-    document.body.appendChild(pop);
-    positionPopover(pop, anchorEl);
-  }
-
-  function setBarVisible(vis, syncWorkspace = true) {
-    state.visible = Boolean(vis);
-    saveState();
-    document.body.classList.toggle('has-shift-walk', state.visible);
-    if (rootEl) rootEl.classList.toggle('is-hidden', !state.visible);
-    if (!state.visible) { closePopover(); if ('speechSynthesis' in window) window.speechSynthesis.cancel(); }
-    else renderDock();
-    if (syncWorkspace && window.FlowWorkspace?.setExternalModuleVisible) window.FlowWorkspace.setExternalModuleVisible('shift-walk', state.visible);
-  }
-
-  function init() {
-    injectStyles();
-    if ('speechSynthesis' in window) { loadVoices(); window.speechSynthesis.onvoiceschanged = loadVoices; }
-    rootEl = document.createElement('div');
-    rootEl.id = 'fw-shift-walk'; rootEl.className = 'sw-dock';
-    document.body.appendChild(rootEl);
-    document.addEventListener('click', e => { if (activePopover && !e.target.closest('#sw-popover') && !e.target.closest('#fw-shift-walk') && !e.target.closest('#sw-clock-modal')) closePopover(); });
-    document.addEventListener('keydown', e => { if (e.key === 'Escape') { const cm = document.getElementById('sw-clock-modal'); if (cm) cm.remove(); else if (activePopover) closePopover(); } });
-    window.FlowWorkspace?.registerExternalModule?.({ id: 'shift-walk', title: 'Путь рабочего дня (Персонаж)', badge: 'Нижняя шкала', visible: state.visible, onToggle(nextVis) { setBarVisible(nextVis, false); } });
-    setBarVisible(state.visible, false);
-    if (!rafId) rafId = requestAnimationFrame(animLoop);
-    tickTimer = setInterval(() => { if (state.visible) renderDock(); }, 15000);
-  }
-
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
-  else init();
-
-  function isWorkingNow() {
-    const m = getShiftMetrics();
-    return !m.isDayOff && m.rawRatio >= 0 && m.rawRatio <= 1;
-  }
-
-  window.FlowShiftWalk = {
-    refresh: renderDock,
-    setVisible: v => setBarVisible(v, true),
-    speak: speakNonHuman,
-    triggerEgg: startEasterEgg,
-    isWorkingNow,
-    getState: () => structuredClone(state)
-  };
-})();
