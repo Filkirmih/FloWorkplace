@@ -1,3 +1,7 @@
+/**
+ * Ядро модуля «Офисное здоровье» (health-core.js)
+ * Стили вынесены в style.css. Поддерживает 3-зонный каркас карточки (Header / Viewport / Footer).
+ */
 (() => {
   'use strict';
 
@@ -19,6 +23,7 @@
   let cfgOpen = false;
   let focusWatcherTimer = null;
   let wasInFocus = false;
+  let currentMode = 'normal';
 
   function loadPrefs() {
     try {
@@ -29,7 +34,7 @@
         deferDuringFocus: raw.deferDuringFocus !== false,
         soundEnabled: raw.soundEnabled !== false,
         notifEnabled: raw.notifEnabled !== false,
-        disabledTabs: Array.isArray(raw.disabledTabs) ? raw.disabledTabs.filter(x => typeof x === 'string') : []
+        disabledTabs: Array.isArray(raw.disabledTabs) ? raw.disabledTabs.filter((x) => typeof x === 'string') : []
       };
     } catch (e) {
       return { ...DEFAULT_PREFS, disabledTabs: [] };
@@ -44,48 +49,6 @@
 
   function isTabEnabled(id) {
     return !prefs.disabledTabs.includes(id);
-  }
-
-  function injectStyles() {
-    if (document.getElementById('fw-health-core-styles')) return;
-    const st = document.createElement('style');
-    st.id = 'fw-health-core-styles';
-    st.textContent = [
-      '.fw-h-shell{display:flex;flex-direction:column;height:100%;min-height:0;gap:8px}',
-      '.fw-h-nav{display:grid;grid-template-columns:repeat(auto-fit,minmax(0,1fr));gap:5px;flex-shrink:0}',
-      '.fw-h-tab{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:6px 4px;border-radius:10px;background:rgba(10,14,22,.5);border:1px solid var(--brd);color:var(--muted);transition:all .2s;position:relative;min-width:0}',
-      '.fw-h-tab:hover{background:rgba(255,255,255,.07);color:var(--text)}',
-      '.fw-h-tab.active{background:rgba(91,155,213,.22);border-color:rgba(91,155,213,.62);color:var(--text)}',
-      '.fw-h-tab[data-htab="water"].active{background:rgba(56,189,248,.2);border-color:rgba(56,189,248,.6)}',
-      '.fw-h-tab[data-htab="eyes"].active{background:rgba(104,184,142,.22);border-color:rgba(104,184,142,.6)}',
-      '.fw-h-tab[data-htab="posture"].active{background:rgba(229,192,91,.2);border-color:rgba(229,192,91,.6)}',
-      '.fw-h-tab[data-htab="exercises"].active{background:rgba(167,139,250,.22);border-color:rgba(167,139,250,.6)}',
-      '.fw-h-trow{display:flex;align-items:center;gap:4px;font-size:11.5px;font-weight:600;white-space:nowrap}',
-      '.fw-h-tsub{font-size:10px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}',
-      '.fw-h-tab.active .fw-h-tsub{color:var(--text);opacity:.88}',
-      '.fw-h-dot{position:absolute;top:5px;right:5px;width:6px;height:6px;border-radius:50%;background:var(--w1);box-shadow:0 0 8px var(--w1);display:none}',
-      '.fw-h-tab.has-alert .fw-h-dot{display:block}',
-      '.fw-h-bar{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:4px 8px;border-radius:10px;background:rgba(10,14,22,.4);border:1px solid rgba(255,255,255,.06);font-size:10.5px;color:var(--muted);flex-shrink:0}',
-      '.fw-h-pill-btn{padding:2px 7px;border-radius:10px;font-size:10.5px;background:rgba(255,255,255,.05);border:1px solid var(--brd);color:var(--muted);display:inline-flex;align-items:center;gap:4px}',
-      '.fw-h-pill-btn.on{background:rgba(104,184,142,.18);border-color:rgba(104,184,142,.48);color:#aef0cc}',
-      '.fw-h-toggles{display:grid;grid-template-columns:repeat(2,1fr);gap:5px;padding:6px 8px;border-radius:12px;background:rgba(10,14,22,.6);border:1px solid rgba(91,155,213,.3);flex-shrink:0}',
-      '.fw-h-tog-item{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:4px 8px;border-radius:8px;background:rgba(255,255,255,.04);border:1px solid var(--brd);font-size:11px;color:var(--text);cursor:pointer}',
-      '.fw-h-tog-item.off{opacity:.5}',
-      '.fw-h-body{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}',
-      '.fw-h-card{background:rgba(10,14,22,.44);border:1px solid var(--brd);border-radius:14px;padding:10px 12px;display:flex;flex-direction:column;gap:8px}',
-      '.fw-h-row{display:flex;align-items:center;justify-content:space-between;gap:8px}',
-      '.fw-h-title{font-size:12.5px;font-weight:600;color:var(--text)}',
-      '.fw-h-muted{font-size:11px;color:var(--muted);line-height:1.4}',
-      '.fw-h-btn{height:30px;padding:0 11px;border-radius:10px;font-size:11.5px;font-weight:600;display:inline-flex;align-items:center;justify-content:center;gap:5px}',
-      '.fw-h-empty-all{flex:1;display:flex;align-items:center;justify-content:center;text-align:center;font-size:12px;color:var(--muted);padding:16px}',
-      '.fw-widget[data-widget-id="health"][data-size="mini"] .fw-h-bar,',
-      '.fw-widget[data-widget-id="health"][data-size="mini"] .fw-h-toggles,',
-      '.fw-widget[data-widget-id="health"][data-size="mini"] .fw-h-body{display:none!important}',
-      '.fw-widget[data-widget-id="health"][data-size="mini"] .fw-h-shell{justify-content:center}',
-      '.fw-widget[data-widget-id="health"][data-size="mini"] .fw-h-nav{gap:4px}',
-      '.fw-widget[data-widget-id="health"][data-size="mini"] .fw-h-tab{padding:4px 2px}'
-    ].join('');
-    document.head.appendChild(st);
   }
 
   function isUserInDeepFocus() {
@@ -172,8 +135,8 @@
   function getOrderedTabs() {
     const order = ['water', 'eyes', 'posture', 'exercises'];
     return [
-      ...order.map(id => tabs.get(id)).filter(Boolean),
-      ...[...tabs.values()].filter(t => !order.includes(t.id))
+      ...order.map((id) => tabs.get(id)).filter(Boolean),
+      ...[...tabs.values()].filter((t) => !order.includes(t.id))
     ];
   }
 
@@ -186,7 +149,7 @@
       prefs.disabledTabs.push(id);
       deferredQueue.delete(id);
       if (prefs.activeTab === id) {
-        const nextEnabled = getOrderedTabs().find(t => isTabEnabled(t.id));
+        const nextEnabled = getOrderedTabs().find((t) => isTabEnabled(t.id));
         if (nextEnabled) prefs.activeTab = nextEnabled.id;
       }
     }
@@ -197,11 +160,12 @@
     if (isTabEnabled(prefs.activeTab)) {
       tabs.get(prefs.activeTab)?.onActivate?.();
     }
+    window.FlowWorkspace?.solveLayout?.();
   }
 
   function renderNav() {
     if (!dom.nav) return;
-    const enabledTabs = getOrderedTabs().filter(t => isTabEnabled(t.id));
+    const enabledTabs = getOrderedTabs().filter((t) => isTabEnabled(t.id));
 
     if (!enabledTabs.length) {
       dom.nav.innerHTML = `<button type="button" class="fw-h-tab active" id="fw-h-open-cfg">
@@ -214,7 +178,7 @@
       return;
     }
 
-    dom.nav.innerHTML = enabledTabs.map(t => {
+    dom.nav.innerHTML = enabledTabs.map((t) => {
       const st = tabStatus.get(t.id) || { sub: t.defaultSub || 'Готов', alert: false };
       const act = t.id === prefs.activeTab ? 'active' : '';
       const al = st.alert ? 'has-alert' : '';
@@ -225,9 +189,9 @@
       </button>`;
     }).join('');
 
-    dom.nav.querySelectorAll('[data-htab]').forEach(btn => {
+    dom.nav.querySelectorAll('[data-htab]').forEach((btn) => {
       btn.onclick = () => switchTab(btn.dataset.htab);
-      btn.ondblclick = e => {
+      btn.ondblclick = (e) => {
         e.stopPropagation();
         switchTab(btn.dataset.htab);
         window.FlowWorkspace?.expandWidget?.('health');
@@ -275,32 +239,47 @@
         dom.toggles.innerHTML = '';
       } else {
         dom.toggles.style.display = 'grid';
-        dom.toggles.innerHTML = getOrderedTabs().map(t => {
+        dom.toggles.innerHTML = getOrderedTabs().map((t) => {
           const on = isTabEnabled(t.id);
           return `<label class="fw-h-tog-item ${on ? '' : 'off'}">
             <span>${t.icon} ${t.label}</span>
             <input type="checkbox" data-tog-tab="${t.id}" ${on ? 'checked' : ''}>
           </label>`;
         }).join('');
-        dom.toggles.querySelectorAll('[data-tog-tab]').forEach(chk => {
+        dom.toggles.querySelectorAll('[data-tog-tab]').forEach((chk) => {
           chk.onchange = () => toggleTabEnabled(chk.dataset.togTab);
         });
       }
     }
   }
 
+  function syncFooterForActiveTab() {
+    if (!dom.foot) return;
+    const anyEnabled = getOrderedTabs().some((t) => isTabEnabled(t.id));
+    if (!anyEnabled || currentMode === 'mini') {
+      dom.foot.innerHTML = '';
+      return;
+    }
+    const activeDef = tabs.get(prefs.activeTab);
+    if (activeDef && typeof activeDef.renderFooter === 'function') {
+      activeDef.renderFooter(dom.foot, currentMode);
+    } else {
+      dom.foot.innerHTML = '';
+    }
+  }
+
   function showActivePane() {
-    const anyEnabled = getOrderedTabs().some(t => isTabEnabled(t.id));
+    const anyEnabled = getOrderedTabs().some((t) => isTabEnabled(t.id));
     if (dom.emptyMsg) {
       dom.emptyMsg.style.display = anyEnabled ? 'none' : 'flex';
     }
-    tabs.forEach(t => {
+    tabs.forEach((t) => {
       if (t.paneEl) {
         const isOpen = anyEnabled && isTabEnabled(t.id) && t.id === prefs.activeTab;
         t.paneEl.classList.toggle('open', isOpen);
-        t.paneEl.style.display = isOpen ? 'flex' : 'none';
       }
     });
+    syncFooterForActiveTab();
   }
 
   function switchTab(id) {
@@ -311,6 +290,7 @@
     renderNav();
     showActivePane();
     tabs.get(id)?.onActivate?.();
+    tabs.get(id)?.onModeChange?.(currentMode);
   }
 
   function setTabSub(id, text) {
@@ -335,10 +315,9 @@
     const isOpen = isTabEnabled(def.id) && def.id === prefs.activeTab;
     const pane = document.createElement('div');
     pane.className = 'fw-h-pane' + (isOpen ? ' open' : '');
-    pane.style.display = isOpen ? 'flex' : 'none';
     dom.body.appendChild(pane);
     def.paneEl = pane;
-    def.mount(pane);
+    def.mount(pane, dom.foot);
   }
 
   function registerTab(def) {
@@ -350,7 +329,7 @@
     if (dom.body) {
       mountTabPane(def);
       if (!isTabEnabled(prefs.activeTab)) {
-        const firstOn = getOrderedTabs().find(t => isTabEnabled(t.id));
+        const firstOn = getOrderedTabs().find((t) => isTabEnabled(t.id));
         if (firstOn) prefs.activeTab = firstOn.id;
       }
       renderNav();
@@ -358,13 +337,15 @@
       showActivePane();
       if (isTabEnabled(prefs.activeTab) && def.id === prefs.activeTab) {
         def.onActivate?.();
+        def.onModeChange?.(currentMode);
       }
     }
   }
 
-  function mount(container) {
-    injectStyles();
+  function mount(container, card, foot) {
     dom.container = container;
+    dom.foot = foot || null;
+    currentMode = window.FlowWorkspace?.getWidgetMode?.('health') || 'normal';
 
     container.innerHTML = `
       <div class="fw-h-shell">
@@ -385,7 +366,7 @@
 
     tabs.forEach(mountTabPane);
     if (!isTabEnabled(prefs.activeTab) || !tabs.has(prefs.activeTab)) {
-      const firstOn = getOrderedTabs().find(t => isTabEnabled(t.id));
+      const firstOn = getOrderedTabs().find((t) => isTabEnabled(t.id));
       if (firstOn) prefs.activeTab = firstOn.id;
     }
     renderNav();
@@ -393,6 +374,7 @@
     showActivePane();
     if (isTabEnabled(prefs.activeTab)) {
       tabs.get(prefs.activeTab)?.onActivate?.();
+      tabs.get(prefs.activeTab)?.onModeChange?.(currentMode);
     }
 
     if (!focusWatcherTimer) {
@@ -415,8 +397,16 @@
     title: 'Офисное здоровье',
     defaultSpan: 1,
     defaultVisible: true,
-    minHeight: 130,
-    mount
+    minHeight: 124,
+    mount,
+    onResize(mode) {
+      currentMode = mode;
+      syncFooterForActiveTab();
+      const activeDef = tabs.get(prefs.activeTab);
+      if (activeDef && isTabEnabled(activeDef.id)) {
+        activeDef.onModeChange?.(mode);
+      }
+    }
   });
 
   window.FlowHealthCore = {
@@ -428,6 +418,8 @@
     notify,
     playSoftCue,
     isUserInDeepFocus,
+    getMode: () => currentMode,
+    refreshFooter: syncFooterForActiveTab,
     getPrefs: () => ({ ...prefs })
   };
 })();
