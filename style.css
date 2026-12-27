@@ -1617,3 +1617,16 @@ input[type="range"].rest-slider::-moz-range-thumb { background: var(--rest); }
 .fw-widget[data-widget-id="radio"][data-size="mini"] .r-genres {
   display: none !important;
 }
+/* Поднимаем нижние настройки таймера в режиме «Рабочий», убирая плашку статуса */
+.fw-widget[data-widget-id="timer"][data-size="normal"] .fw-t-top {
+  display: none !important;
+}
+.fw-widget[data-widget-id="timer"][data-size="normal"] .fw-t-disp-wrap {
+  max-height: 62px !important;
+}
+.fw-widget[data-widget-id="timer"][data-size="normal"] .fw-t-svg {
+  height: 52px !important;
+}
+.fw-widget[data-widget-id="timer"][data-size="normal"] .fw-t-wrap {
+  gap: 5px !important;
+}
