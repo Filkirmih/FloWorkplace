@@ -5,6 +5,7 @@
 
   const DEFAULT_STATE = {
     visible: true,
+    voiceEnabled: true,
     gender: 'male', // 'male' | 'female'
     start: '09:00',
     lunch: '13:00',
@@ -22,6 +23,175 @@
   let rafId = null;
   let lastFrameTime = 0;
 
+  // --- Мультяшная озвучка (Web Audio формантный синтезатор "симлиш") ---
+  let voiceCtx = null;
+  let lastSpokenKey = '';
+  let activeSpeechText = '';
+  let speechBubbleTimer = null;
+
+  const GIBBERISH_BANK = {
+    start: [
+      'Ба-да-бу-ди! Погнали!',
+      'Ти-ка-та-ка, кофе-брейк!',
+      'Шу-би-ду-ба, старт!'
+    ],
+    lunch: [
+      'Ням-ням-бу-ди! Обед!',
+      'Ом-ном-ном, пора поесть!',
+      'Ку-ка-ба-ра, пауза!'
+    ],
+    event: [
+      'Эй-о! Бип-боп, встреча!',
+      'Та-ра-рам! Пора на созвон!',
+      'Дзынь-дзынь, важный этап!'
+    ],
+    end: [
+      'Уи-и-и-ха! Домой!',
+      'Йе-ху-у! Ба-на-на-а!',
+      'Фу-у-ух! Свобода-а!'
+    ],
+    poke: [
+      'Эй! Хе-хе, не щекочи!',
+      'О-ля-ля! Я в потоке!',
+      'Бу-ди-бу! Работаем!'
+    ]
+  };
+
+  function ensureVoiceCtx() {
+    if (!voiceCtx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (AC) voiceCtx = new AC();
+    }
+    if (voiceCtx && voiceCtx.state === 'suspended') {
+      voiceCtx.resume().catch(() => {});
+    }
+    return voiceCtx;
+  }
+
+  function showSpeechBubble(text, durationMs = 3400) {
+    activeSpeechText = text;
+    clearTimeout(speechBubbleTimer);
+    const bubbleEl = rootEl?.querySelector('.sw-speech-bubble');
+    if (bubbleEl) {
+      bubbleEl.textContent = text;
+      bubbleEl.classList.add('show');
+    }
+    speechBubbleTimer = setTimeout(() => {
+      activeSpeechText = '';
+      const el = rootEl?.querySelector('.sw-speech-bubble');
+      if (el) el.classList.remove('show');
+    }, durationMs);
+  }
+
+  function speakCartoon(kind = 'event', force = false) {
+    if (!state.voiceEnabled && !force) return;
+    const phrases = GIBBERISH_BANK[kind] || GIBBERISH_BANK.event;
+    const phrase = phrases[Math.floor(Math.random() * phrases.length)];
+    showSpeechBubble('🗣️ ' + phrase, kind === 'end' ? 4200 : 3200);
+
+    // Поворачиваем голову персонажа на пользователя во время крика
+    phys.lookHold = Math.max(phys.lookHold, 2.2);
+    phys.mouthTalkTimer = kind === 'end' ? 1.45 : 0.95;
+
+    // Мягко приглушаем фоновую музыку/радио на время выкрика
+    window.FlowWorkspace?.emit('media:duck', { hold: 1900 });
+    window.FlowMedia?.duck?.(1900);
+
+    const ac = ensureVoiceCtx();
+    if (!ac) return;
+
+    const isFemale = state.gender === 'female';
+    const baseFreq = isFemale ? 275 : 168;
+    const syllableCount = kind === 'end' ? 7 : kind === 'poke' ? 4 : 6;
+    const now = ac.currentTime + 0.03;
+
+    // Формантный фильтр для узнаваемого мультяшного тембра
+    const formant1 = ac.createBiquadFilter();
+    formant1.type = 'bandpass';
+    formant1.frequency.setValueAtTime(isFemale ? 980 : 720, now);
+    formant1.Q.setValueAtTime(2.6, now);
+
+    const formant2 = ac.createBiquadFilter();
+    formant2.type = 'peaking';
+    formant2.frequency.setValueAtTime(isFemale ? 2350 : 1850, now);
+    formant2.gain.setValueAtTime(8, now);
+
+    const masterGain = ac.createGain();
+    masterGain.gain.setValueAtTime(0.26, now);
+
+    formant1.connect(formant2);
+    formant2.connect(masterGain);
+    masterGain.connect(ac.destination);
+
+    let cursor = now;
+    for (let i = 0; i < syllableCount; i++) {
+      const isLast = i === syllableCount - 1;
+      const dur = isLast && kind === 'end' ? 0.34 : (0.09 + Math.random() * 0.055);
+      const pitchMult = isLast
+        ? (kind === 'end' ? 1.48 : 1.28)
+        : (0.88 + Math.random() * 0.42);
+      const fStart = baseFreq * pitchMult;
+      const fEnd = isLast && kind === 'end' ? fStart * 1.25 : fStart * (0.92 + Math.random() * 0.24);
+
+      const osc = ac.createOscillator();
+      const subOsc = ac.createOscillator();
+      const env = ac.createGain();
+
+      osc.type = 'sawtooth';
+      subOsc.type = 'triangle';
+
+      osc.frequency.setValueAtTime(fStart, cursor);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(70, fEnd), cursor + dur);
+
+      subOsc.frequency.setValueAtTime(fStart * 0.5, cursor);
+      subOsc.frequency.exponentialRampToValueAtTime(Math.max(40, fEnd * 0.5), cursor + dur);
+
+      // Меняем гласную форманту на каждом слоге (а-у-и-о-э)
+      const vowels = isFemale ? [850, 1250, 2100, 950, 1650] : [620, 950, 1750, 740, 1320];
+      formant1.frequency.setValueAtTime(vowels[i % vowels.length], cursor);
+
+      env.gain.setValueAtTime(0.0001, cursor);
+      env.gain.linearRampToValueAtTime(0.85, cursor + 0.018);
+      env.gain.exponentialRampToValueAtTime(0.0001, cursor + dur);
+
+      osc.connect(env);
+      subOsc.connect(env);
+      env.connect(formant1);
+
+      osc.start(cursor);
+      subOsc.start(cursor);
+      osc.stop(cursor + dur + 0.02);
+      subOsc.stop(cursor + dur + 0.02);
+
+      cursor += dur + (isLast ? 0 : 0.028);
+    }
+  }
+
+  function checkMilestoneVoiceTriggers(metrics) {
+    if (!state.visible || !metrics) return;
+    const now = new Date();
+    const todayTag = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}`;
+
+    for (const ms of metrics.milestones) {
+      // Если веха наступила прямо сейчас (в пределах текущей минуты: diffMin === 0)
+      if (ms.diffMin === 0) {
+        const triggerKey = `${todayTag}_${ms.id}_${ms.time}`;
+        if (lastSpokenKey !== triggerKey) {
+          lastSpokenKey = triggerKey;
+          const kind = ms.id === 'sys_end'
+            ? 'end'
+            : ms.id === 'sys_lunch'
+              ? 'lunch'
+              : ms.id === 'sys_start'
+                ? 'start'
+                : 'event';
+          speakCartoon(kind, false);
+        }
+        break;
+      }
+    }
+  }
+
   const phys = {
     walkPhase: 0,
     hairAngle: 0,
@@ -32,16 +202,17 @@
     lookAtUser: 0,
     lookTimer: 2.5,
     lookHold: 0,
+    mouthTalkTimer: 0,
     wink: 0,
     steam: []
   };
-
   function loadState() {
     try {
       const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
       if (!raw || typeof raw !== 'object') return structuredClone(DEFAULT_STATE);
       return {
         visible: raw.visible !== false,
+        voiceEnabled: raw.voiceEnabled !== false,
         gender: raw.gender === 'female' ? 'female' : 'male',
         start: isValidTime(raw.start) ? raw.start : '09:00',
         lunch: isValidTime(raw.lunch) ? raw.lunch : '13:00',
@@ -127,6 +298,8 @@
       '.sw-walker canvas{display:block;pointer-events:none}',
       '.sw-mood-bubble{position:absolute;bottom:56px;white-space:nowrap;font-size:10px;padding:3px 8px;border-radius:8px;background:rgba(15,20,30,.94);border:1px solid rgba(255,255,255,.16);color:var(--text);opacity:0;transform:translateY(4px);pointer-events:none;transition:opacity .2s,transform .2s;box-shadow:0 6px 18px rgba(0,0,0,.45)}',
       '.sw-walker:hover .sw-mood-bubble{opacity:1;transform:translateY(0)}',
+      '.sw-speech-bubble{position:absolute;bottom:58px;white-space:nowrap;font-size:11px;font-weight:600;padding:4px 10px;border-radius:11px;background:linear-gradient(135deg,rgba(91,155,213,.96),rgba(104,184,142,.96));color:#0d1015;opacity:0;transform:translateY(6px) scale(.92);pointer-events:none;transition:opacity .22s,transform .22s;box-shadow:0 8px 22px rgba(0,0,0,.5);z-index:8}',
+      '.sw-speech-bubble.show{opacity:1;transform:translateY(0) scale(1)}',
       '.sw-pop{position:fixed;bottom:76px;z-index:9600;width:330px;max-width:calc(100vw - 28px);background:rgba(19,24,35,.98);backdrop-filter:blur(16px);border:1px solid rgba(255,255,255,.18);border-radius:18px;padding:14px 16px;box-shadow:0 18px 46px rgba(0,0,0,.72);display:flex;flex-direction:column;gap:10px;color:var(--text);font-size:12px}',
       '.sw-pop-hdr{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13.5px;font-weight:600}',
       '.sw-pop-close{width:26px;height:26px;border-radius:8px;background:rgba(255,255,255,.06);border:1px solid var(--brd);color:var(--muted);font-size:13px;display:flex;align-items:center;justify-content:center}',
@@ -310,7 +483,7 @@
 
       c.save();
       c.translate(ex, ey);
-      if (rest) {
+      if (rest && phys.mouthTalkTimer <= 0) {
         c.strokeStyle = '#1e293b'; c.lineWidth = 1.3;
         c.beginPath(); c.arc(0, 0, 1.45 * scaleX, 0.15, Math.PI - 0.15); c.stroke();
         c.restore(); return;
@@ -319,16 +492,16 @@
         c.strokeStyle = `rgba(99, 102, 241, ${(fatigue - 0.45) * 0.75})`; c.lineWidth = 1.0;
         c.beginPath(); c.arc(0, 1.15, 1.45 * scaleX, 0.2, Math.PI - 0.2); c.stroke();
       }
-      if (phys.wink > 0 && !isFarEye) {
+      if (phys.wink > 0 && !isFarEye && phys.mouthTalkTimer <= 0) {
         c.strokeStyle = '#1e293b'; c.lineWidth = 1.4;
         c.beginPath(); c.arc(0, 0, 1.4 * scaleX, 0.1, Math.PI - 0.1); c.stroke();
         c.restore(); return;
       }
-      if (crawl || fatigue > 0.84) {
+      if ((crawl || fatigue > 0.84) && phys.mouthTalkTimer <= 0) {
         c.strokeStyle = '#1e293b'; c.lineWidth = 1.35;
         c.beginPath(); c.moveTo(-1.3 * scaleX, -0.4); c.lineTo(1.3 * scaleX, 0.4); c.stroke();
       } else {
-        const eyeH = lerp(1.65, 0.8, fatigue);
+        const eyeH = phys.mouthTalkTimer > 0 ? 1.75 : lerp(1.65, 0.8, fatigue);
         const eyeW = 1.3 * scaleX;
         c.fillStyle = '#1e293b';
         c.beginPath(); c.ellipse(0, 0, eyeW, eyeH, 0, 0, Math.PI * 2); c.fill();
@@ -344,9 +517,10 @@
       }
       c.strokeStyle = hairMain; c.lineWidth = 1.3; c.lineCap = 'round';
       const browSlope = (isFarEye ? -1 : 1) * fatigue * 0.55;
+      const browLift = phys.mouthTalkTimer > 0 ? -0.6 : 0;
       c.beginPath();
-      c.moveTo(-1.4 * scaleX, lerp(-2.0, -1.3, fatigue) - browSlope * 0.5);
-      c.lineTo(1.4 * scaleX, lerp(-2.0, -1.3, fatigue) + browSlope * 0.5);
+      c.moveTo(-1.4 * scaleX, lerp(-2.0, -1.3, fatigue) + browLift - browSlope * 0.5);
+      c.lineTo(1.4 * scaleX, lerp(-2.0, -1.3, fatigue) + browLift + browSlope * 0.5);
       c.stroke();
       c.restore();
     };
@@ -364,7 +538,18 @@
 
     const mouthX = Math.sin(yaw) * (headR * 0.82);
     c.strokeStyle = '#7c2d12'; c.lineWidth = 1.25;
-    if (rest) {
+    if (phys.mouthTalkTimer > 0) {
+      // Открытый анимированный рот во время мультяшного выкрика
+      const openR = 1.1 + Math.abs(Math.sin(phys.breath * 9)) * 1.1;
+      c.fillStyle = '#7c2d12';
+      c.beginPath();
+      c.ellipse(mouthX, 3.7, 1.45, openR, 0, 0, Math.PI * 2);
+      c.fill();
+      c.fillStyle = '#fb7185';
+      c.beginPath();
+      c.ellipse(mouthX, 4.1, 0.9, openR * 0.5, 0, 0, Math.PI * 2);
+      c.fill();
+    } else if (rest) {
       c.beginPath(); c.arc(mouthX, 3.1, 1.6, 0.15, Math.PI - 0.15); c.stroke();
     } else if (crawl) {
       c.beginPath(); c.arc(mouthX, 4.1, 1.4, Math.PI, 0); c.stroke();
@@ -452,6 +637,7 @@
     }
     c.restore();
   }
+
   function drawOutfitTorso(c, hipX, hipY, midX, midY, shX, shY, slouch, fatigue, isF, hasJacket, rest) {
     const ang = Math.atan2(shY - hipY, shX - hipX) + Math.PI / 2;
     const len = Math.hypot(shX - hipX, shY - hipY);
@@ -583,7 +769,6 @@
 
     c.restore();
   }
-
   function drawClothedArm(c, shX, shY, elbX, elbY, handX, handY, isF, hasJacket, isFront) {
     const colSkin = '#f5cbb4', colSkinHi = '#ffe4d4';
     const colSuit = isF ? '#7c3aed' : '#2b548e';
@@ -772,6 +957,7 @@
       drawClothedArm(c, shX, shY + 1.5, elbX, elbY, handX, handY, isF, hasJacket, true);
     }
   }
+
   let latestMetrics = null;
 
   function getShiftMetrics() {
@@ -861,6 +1047,8 @@
     if (!rootEl) return;
     const m = getShiftMetrics();
     latestMetrics = m;
+    checkMilestoneVoiceTriggers(m);
+
     const fillPct = (m.clampedRatio * 100).toFixed(2);
     const charLeft = Math.max(2.5, Math.min(97.5, m.clampedRatio * 100)).toFixed(2);
 
@@ -884,13 +1072,14 @@
           </div>
           <div class="sw-stat-sub">${esc(m.subStatus)}</div>
         </div>
-        <button type="button" class="sw-cfg-btn" data-act="open-cfg" title="Настроить смену, героя и встречи">⚙ Смена</button>
+        <button type="button" class="sw-cfg-btn" data-act="open-cfg" title="Настроить смену, героя, голос и встречи">⚙ Смена</button>
       </div>
       <div class="sw-track-wrap">
         <div class="sw-road">
           <div class="sw-road-fill" style="width:${fillPct}%"></div>
           ${postsHtml}
           <div class="sw-walker" style="left:${charLeft}%" data-act="walker-click">
+            <div class="sw-speech-bubble ${activeSpeechText ? 'show' : ''}">${esc(activeSpeechText)}</div>
             <div class="sw-mood-bubble">${esc(m.moodText)}</div>
             <canvas id="sw-walker-cv" width="68" height="60"></canvas>
           </div>
@@ -903,17 +1092,17 @@
 
     rootEl.querySelector('[data-act="open-cfg"]').onclick = e => {
       e.stopPropagation();
+      ensureVoiceCtx();
       togglePopover({ type: 'settings' });
     };
     rootEl.querySelector('[data-act="walker-click"]').onclick = e => {
       e.stopPropagation();
-      phys.lookHold = 2.6;
-      if (m.clampedRatio < 0.35 && !m.isResting) phys.wink = 0.45;
-      togglePopover({ type: 'settings' });
+      speakCartoon('poke', false);
     };
     rootEl.querySelectorAll('[data-ms-id]').forEach(el => {
       el.onclick = e => {
         e.stopPropagation();
+        ensureVoiceCtx();
         togglePopover({ type: 'milestone', id: el.dataset.msId }, el);
       };
     });
@@ -937,6 +1126,10 @@
 
     phys.walkPhase += dt * speed;
     phys.breath += dt * 2.4;
+
+    if (phys.mouthTalkTimer > 0) {
+      phys.mouthTalkTimer = Math.max(0, phys.mouthTalkTimer - dt);
+    }
 
     if (phys.lookHold > 0) {
       phys.lookHold -= dt;
@@ -1058,6 +1251,13 @@
             <button type="button" data-gender="female" class="${state.gender === 'female' ? 'active' : ''}">👩 Женщина</button>
           </div>
         </div>
+        <div class="sw-field">
+          <span>Мультяшная озвучка при наступлении вех</span>
+          <div class="sw-seg">
+            <button type="button" id="sw-voice-toggle" class="${state.voiceEnabled ? 'active' : ''}">${state.voiceEnabled ? '🔊 Голос включён' : '🔇 Без звука'}</button>
+            <button type="button" id="sw-voice-test">🗣️ Тест (финиш)</button>
+          </div>
+        </div>
         <div class="sw-form-grid">
           <label class="sw-field">
             <span>Начало смены</span>
@@ -1100,9 +1300,21 @@
           state.gender = btn.dataset.gender === 'female' ? 'female' : 'male';
           saveState();
           renderDock();
+          speakCartoon('poke', false);
           togglePopover({ type: 'settings' });
         };
       });
+
+      pop.querySelector('#sw-voice-toggle').onclick = () => {
+        state.voiceEnabled = !state.voiceEnabled;
+        saveState();
+        if (state.voiceEnabled) speakCartoon('poke', true);
+        togglePopover({ type: 'settings' });
+      };
+
+      pop.querySelector('#sw-voice-test').onclick = () => {
+        speakCartoon('end', true);
+      };
 
       pop.querySelector('#sw-ev-add').onclick = () => {
         const t = pop.querySelector('#sw-ev-time').value;
@@ -1180,6 +1392,13 @@
     restorePill.onclick = () => setBarVisible(true);
     document.body.appendChild(restorePill);
 
+    // Разблокировка Web Audio при первом клике пользователя на страницу
+    const unlockVoice = () => {
+      ensureVoiceCtx();
+      document.removeEventListener('pointerdown', unlockVoice);
+    };
+    document.addEventListener('pointerdown', unlockVoice, { passive: true });
+
     document.addEventListener('click', e => {
       if (activePopover && !e.target.closest('#sw-popover') && !e.target.closest('#fw-shift-walk')) {
         closePopover();
@@ -1193,7 +1412,7 @@
     setBarVisible(state.visible);
     if (!rafId) rafId = requestAnimationFrame(animLoop);
     tickTimer = setInterval(() => {
-      if (state.visible && document.visibilityState === 'visible') {
+      if (state.visible) {
         renderDock();
       }
     }, 15000);
@@ -1208,6 +1427,7 @@
   window.FlowShiftWalk = {
     refresh: renderDock,
     setVisible: setBarVisible,
+    speak: speakCartoon,
     getState: () => structuredClone(state)
   };
 })();
