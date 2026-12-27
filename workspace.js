@@ -1,6 +1,6 @@
 /**
  * Ядро рабочего пространства Flow Workplace (workspace.js)
- * Архитектура: 3 режима карточек (mini / normal / full) + веса высоты в столбцах.
+ * Архитектура: 3 режима карточек (Пульт / Рабочий / Полный) + веса высоты у всех карточек.
  */
 
 (function () {
@@ -36,10 +36,16 @@
     'timer':        { mini: 225, full: 455 },
     'health':       { mini: 205, full: 350 },
     'pomodoro':     { mini: 225, full: 430 },
-    'media-header': { mini: 145, full: 195 },
-    'favorites':    { mini: 145, full: 195 },
+    'media-header': { mini: 115, full: 175 },
+    'favorites':    { mini: 115, full: 175 },
     'radio':        { mini: 185, full: 340 },
     'player':       { mini: 185, full: 340 }
+  };
+
+  const SIZE_LABELS = {
+    mini: 'Пульт',
+    normal: 'Рабочий',
+    full: 'Полный'
   };
 
   const HOME_SLOTS = {
@@ -80,6 +86,8 @@
       weights: {
         'timer': 1,
         'health': 1,
+        'media-header': 1,
+        'favorites': 1,
         'radio': 1,
         'player': 1
       },
@@ -111,11 +119,15 @@
 
   function applyCardSizeMode(card, id, heightPx) {
     if (!card || !id) return;
+    const pill = card.querySelector('[data-role="size-pill"]');
+
     if (card.classList.contains('is-expanded-overlay')) {
       card.dataset.size = 'full';
       card.classList.remove('is-condensed');
+      if (pill) pill.textContent = SIZE_LABELS.full;
       return;
     }
+
     const def = widgets.get(id);
     const th = (def && def.thresholds) || SIZE_THRESHOLDS[id] || { mini: 185, full: 360 };
     let mode = 'normal';
@@ -124,8 +136,12 @@
     } else if (heightPx >= th.full) {
       mode = 'full';
     }
+
     if (card.dataset.size !== mode) {
       card.dataset.size = mode;
+    }
+    if (pill && pill.textContent !== SIZE_LABELS[mode]) {
+      pill.textContent = SIZE_LABELS[mode];
     }
     card.classList.toggle('is-condensed', mode === 'mini');
   }
@@ -376,7 +392,7 @@
 
   function changeWidgetWeight(widgetId, delta) {
     const def = widgets.get(widgetId);
-    if (!def || def.isCompactBar) return;
+    if (!def) return;
     collapseExpandedWidget();
 
     const cur = Math.min(3, Math.max(1, Number(config.weights[widgetId]) || 1));
@@ -719,7 +735,7 @@
     card.draggable = false;
     card.classList.remove('is-condensed', 'is-wide-card');
     card.classList.add('is-expanded-overlay');
-    card.dataset.size = 'full';
+    applyCardSizeMode(card, id, 9999);
     document.body.appendChild(card);
     backdrop.classList.add('open');
 
@@ -773,7 +789,7 @@
     card.dataset.widgetId = id;
     card.dataset.size = 'normal';
 
-    const weightControls = def.isCompactBar ? '' : `
+    const weightControls = `
       <button type="button" class="fw-w-icon-btn" data-act="dec-h" title="Уменьшить долю высоты в столбце">↕−</button>
       <span class="fw-span-badge" data-role="weight-badge" title="Доля высоты в столбце">1x</span>
       <button type="button" class="fw-w-icon-btn" data-act="inc-h" title="Увеличить долю высоты в столбце">↕+</button>
@@ -784,7 +800,7 @@
         <div class="fw-w-title-wrap" title="Двойной клик — раскрыть полный интерфейс">
           <span class="fw-drag-handle" title="Перетащить блок">⋮⋮</span>
           <span class="fw-w-title">${escapeHtml(def.title)}</span>
-          <span class="fw-condensed-pill">Пульт</span>
+          <span class="fw-condensed-pill" data-role="size-pill">Рабочий</span>
         </div>
         <div class="fw-w-actions">
           <button type="button" class="fw-w-icon-btn" data-act="expand" title="Раскрыть / свернуть окно">⤢</button>
@@ -1049,28 +1065,35 @@
       card.classList.add('is-just-moved');
     }
 
+    const wVal = Math.min(3, Math.max(1, Number(config.weights[id]) || 1));
+    const expandHeight = !def.isCompactBar || wVal > 1;
+    card.classList.toggle('is-compact-bar', !expandHeight);
+    card.classList.toggle('is-flex-panel', expandHeight);
+
     if (gridMeta) {
       card.style.setProperty('--wide-start', String(gridMeta.mappedStart));
       card.style.setProperty('--wide-span', String(gridMeta.mappedSpan));
       card.style.setProperty('--wide-row', String(gridMeta.row));
+      card.style.setProperty('--wide-weight', String(wVal));
       card.style.removeProperty('flex-grow');
     } else {
       card.style.removeProperty('--wide-start');
       card.style.removeProperty('--wide-span');
       card.style.removeProperty('--wide-row');
-      if (!def.isCompactBar) {
-        const w = Math.min(3, Math.max(1, Number(config.weights[id]) || 1));
-        card.style.flexGrow = String(w);
+      card.style.removeProperty('--wide-weight');
+      if (expandHeight) {
+        card.style.flexGrow = String(wVal);
+      } else {
+        card.style.removeProperty('flex-grow');
       }
     }
 
-    const wVal = Math.min(3, Math.max(1, Number(config.weights[id]) || 1));
     const wBadge = card.querySelector('[data-role="weight-badge"]');
     const decHBtn = card.querySelector('[data-act="dec-h"]');
     const incHBtn = card.querySelector('[data-act="inc-h"]');
     if (wBadge) wBadge.textContent = `${wVal}x`;
-    if (decHBtn) decHBtn.disabled = wVal <= 1 || Boolean(gridMeta);
-    if (incHBtn) incHBtn.disabled = wVal >= 3 || Boolean(gridMeta);
+    if (decHBtn) decHBtn.disabled = wVal <= 1;
+    if (incHBtn) incHBtn.disabled = wVal >= 3;
 
     const badge = card.querySelector('[data-role="span-badge"]');
     if (badge) badge.textContent = `${effectiveSpan}/${visibleColCount}`;
@@ -1405,7 +1428,7 @@
   function exportJson(includePersonalData = false) {
     const payload = {
       app: 'Flow Workplace',
-      version: 23,
+      version: 24,
       exportMode: includePersonalData ? 'full-backup' : 'layout-only',
       exportedAt: new Date().toISOString(),
       workspaceConfig: config
