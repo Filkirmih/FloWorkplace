@@ -10,8 +10,8 @@ PRESETS={
 
 let preset='25-5-15',phase='work',round=1,totalRounds=4,
 state='idle',remMs=1500000,endAt=0,workStartedSec=1500,
-sessions=[],lastSec=-1,lastTitle='',tickId=null,
-modalEl=null,activeNotif=null,dom={},logClearArmed=false,logClearT=null,
+lastSec=-1,lastTitle='',tickId=null,
+modalEl=null,activeNotif=null,dom={},
 pendingResume=false,alarmActive=false;
 
 const core=()=>window.FlowTimerCore;
@@ -141,7 +141,7 @@ function showCompleteModal(doneRound,nextPh){
 }
 
 function save(){
-  try{localStorage.setItem(POMO_KEY,JSON.stringify({preset,phase,round,state,remMs,endAt,workStartedSec,sessions,savedAt:Date.now()}))}catch(e){}
+  try{localStorage.setItem(POMO_KEY,JSON.stringify({preset,phase,round,state,remMs,endAt,workStartedSec,savedAt:Date.now()}))}catch(e){}
 }
 function saveAudioPrefs(){
   const c=core();
@@ -168,37 +168,11 @@ function syncAudioControls(){
   if(dom.sigVolLbl)dom.sigVolLbl.textContent=sPct+'%';
 }
 
-function renderLog(){
-  if(!dom.log)return;
-  if(!sessions.length){
-    logClearArmed=false;clearTimeout(logClearT);
-    dom.log.innerHTML='<div class="fw-t-lempty"><div>Завершённые помидоры появятся здесь</div><div class="fw-t-ltip">История кругов текущей серии</div></div>';
-    return;
-  }
-  const totW=sessions.reduce((a,s)=>a+(s.workSec||0),0);
-  dom.log.innerHTML=`<div class="fw-t-lhdr"><div class="fw-t-lstats">`+
-    `<span>🍅 Готово: <span class="st-c">${sessions.length}</span></span>`+
-    `<span>· Фокус: <span class="st-w">${Math.round(totW/60)} мин</span></span>`+
-    `</div><button type="button" class="fw-t-mini ${logClearArmed?'warn':''}" data-pm-clr="1">${logClearArmed?'Точно?':'Очистить'}</button></div>`+
-    `<div class="fw-t-llist">`+sessions.map((s,i)=>`<div class="fw-t-litem"><span>🍅 Помидор #${sessions.length-i}</span><span>${s.work} → отдых ${s.rest}</span></div>`).join('')+`</div>`;
-
-  const clr=dom.log.querySelector('[data-pm-clr]');
-  if(clr)clr.onclick=()=>{
-    if(!logClearArmed){
-      logClearArmed=true;renderLog();clearTimeout(logClearT);
-      logClearT=setTimeout(()=>{logClearArmed=false;if(sessions.length)renderLog()},3000);
-      return;
-    }
-    logClearArmed=false;sessions=[];renderLog();save();
-  };
-}
-
 function updateTab(){
   if(core()?.getActiveMode()!=='pomodoro')return;
   const isRest=phase!=='work';
   const titleText=state==='running'?`${fmt(remMs)} — ${isRest?'Перерыв':'Помидоро'}`:'Flow Workplace';
   if(titleText!==lastTitle){document.title=titleText;lastTitle=titleText}
-  // Красная (crit) при срабатывании сигнала окончания, Жёлтая (warn) во время отдыха, Голубая (work) во всех остальных случаях
   const iconKey=alarmActive?'crit':(state==='running'&&isRest)?'warn':'work';
   core()?.setFavicon(iconKey);
 }
@@ -263,9 +237,7 @@ function completePhase(record=true){
     if(record){
       const wSec=workStartedSec||phaseSec('work');
       const rSec=phaseSec(nextPh);
-      sessions.unshift({work:fmt(wSec*1000),rest:fmt(rSec*1000),workSec:wSec,restSec:rSec});
-      if(sessions.length>50)sessions.length=50;
-      renderLog();
+      core()?.addSession?.({work:fmt(wSec*1000),rest:fmt(rSec*1000),workSec:wSec,restSec:rSec,mode:'pomodoro'});
     }
     phase=nextPh;
   }else{
@@ -372,7 +344,6 @@ function load(){
     if(d.preset&&PRESETS[d.preset])preset=d.preset;
     if(['work','short','long'].includes(d.phase))phase=d.phase;
     if(typeof d.round==='number')round=Math.max(1,Math.min(totalRounds,d.round));
-    if(Array.isArray(d.sessions))sessions=d.sessions.slice(0,50);
     workStartedSec=Number(d.workStartedSec)||phaseSec('work');
     const now=Date.now();
     if(d.state==='running'){
@@ -441,7 +412,9 @@ function mount(container){
     }
   };
 
-  load();renderLog();renderUI();
+  load();
+  core()?.bindLog?.(dom.log);
+  renderUI();
 }
 
 window.FlowTimerCore?.registerMode({
