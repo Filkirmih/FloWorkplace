@@ -498,18 +498,20 @@
     render();
   }
 
-  function animLoop(nowMs) {
+    function animLoop(nowMs) {
     rafId = requestAnimationFrame(animLoop);
-    if (!paneEl || paneEl.offsetParent === null) {
+    if (!paneEl || paneEl.offsetParent === null || document.visibilityState !== 'visible') {
       lastFrameMs = nowMs;
       return;
     }
-    const dt = Math.min(0.1, (nowMs - (lastFrameMs || nowMs)) / 1000);
+    const minStep = running ? 0.016 : 0.045;
+    const dt = (nowMs - (lastFrameMs || nowMs)) / 1000;
+    if (dt < minStep) return;
     lastFrameMs = nowMs;
 
     const ex = getCurrentExercise();
     if (running) {
-      elapsedSec += dt;
+      elapsedSec += Math.min(0.1, dt);
       syncNavSub();
       const btn = paneEl.querySelector('#hx-run-btn');
       if (btn) {
