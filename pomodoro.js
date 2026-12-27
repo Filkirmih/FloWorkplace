@@ -39,7 +39,6 @@ const HAPPY_TOMATO_SVG=`<svg class="pomo-hero" viewBox="0 0 140 140" xmlns="http
   <path d="M55 82 Q70 98 85 82 Z" fill="#1b1f29"/>
   <path d="M61 88 Q70 95 79 88 Q70 84 61 88 Z" fill="#ff7675"/>
 </svg>`;
-
 let tomatoIconUrl='';
 function getTomatoIcon(){
   if(tomatoIconUrl)return tomatoIconUrl;
@@ -139,7 +138,6 @@ function showCompleteModal(doneRound,nextPh){
   modalEl.classList.add('open');
   sendTomatoNotification('🍅 '+title,desc);
 }
-
 function save(){
   try{localStorage.setItem(POMO_KEY,JSON.stringify({preset,phase,round,state,remMs,endAt,workStartedSec,savedAt:Date.now()}))}catch(e){}
 }
@@ -176,6 +174,7 @@ function updateTab(){
   const iconKey=alarmActive?'crit':(state==='running'&&isRest)?'warn':'work';
   core()?.setFavicon(iconKey);
 }
+
 function renderUI(){
   if(!dom.mode)return;
   const isRest=phase!=='work';
@@ -203,7 +202,7 @@ function renderUI(){
       dom.ctrls.innerHTML='<button type="button" class="fw-btn-sec" data-act="pause">Пауза</button>'+
         '<button type="button" class="fw-btn-sec" data-act="skip">Завершить шаг</button>';
       dom.ctrls.querySelector('[data-act="pause"]').onclick=pause;
-            dom.ctrls.querySelector('[data-act="skip"]').onclick=()=>{
+      dom.ctrls.querySelector('[data-act="skip"]').onclick=()=>{
         if(phase==='work'){
           const spent=Math.max(1,workStartedSec-Math.ceil(remMs/1000));
           workStartedSec=spent;
@@ -211,8 +210,6 @@ function renderUI(){
         }else completePhase(false);
       };
     }else if(state==='paused'){
-else completePhase(false);
-      else if(state==='paused'){
       const cls=isRest?'fw-btn-rest':'fw-btn-pomo';
       dom.ctrls.innerHTML=`<button type="button" class="${cls}" data-act="resume">Продолжить</button>`+
         '<button type="button" class="fw-btn-sec" data-act="reset">Сброс</button>';
@@ -230,7 +227,6 @@ else completePhase(false);
 
 function stopTicker(){if(tickId){clearInterval(tickId);tickId=null}}
 function startTicker(){if(!tickId)tickId=setInterval(tick,500)}
-
 function completePhase(record=true){
   stopTicker();
   core()?.clearScheduledSignal();
