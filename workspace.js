@@ -997,13 +997,18 @@
       });
     }
 
-    const nonEmptyCols = [];
+           let highestOccupiedCol = 1;
     for (let c1 = 1; c1 <= rawColCount; c1++) {
       const hasNarrow = bucketItems[c1 - 1].length > 0;
       const hasUpperCover = upperEntries.some((w) => c1 >= w.start && c1 < w.start + w.span);
       if (hasNarrow || hasUpperCover) {
-        nonEmptyCols.push(c1);
+        highestOccupiedCol = c1;
       }
+    }
+
+    const nonEmptyCols = [];
+    for (let c1 = 1; c1 <= highestOccupiedCol; c1++) {
+      nonEmptyCols.push(c1);
     }
 
     if (isDragging) {
