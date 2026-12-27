@@ -1457,3 +1457,26 @@ input[type="range"].rest-slider::-moz-range-thumb { background: var(--rest); }
 .fw-p-play { width: 34px; height: var(--btn-h); padding: 0; font-size: 12px; flex-shrink: 0; }
 .fw-p-tog.on { border-color: rgba(91, 155, 213, .6); background: rgba(91, 155, 213, .22); color: #eef5fc; }
 .fw-p-fav.on { border-color: rgba(224, 108, 117, .62); background: rgba(224, 108, 117, .22); color: #fdebec; }
+/* =========================================================================
+   КНОПКИ УПРАВЛЕНИЯ ПОД ЦИФЕРБЛАТОМ В ОРИГИНАЛЬНЫХ FLOW.JS И POMODORO.JS
+   ========================================================================= */
+.fw-t-ctrls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.fw-t-ctrls button {
+  flex: 1;
+  min-width: 0;
+  height: var(--btn-h);
+  padding: 0 12px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.fw-widget[data-widget-id="timer"] .fw-w-foot {
+  display: none !important;
+}
