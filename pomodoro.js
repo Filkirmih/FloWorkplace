@@ -210,6 +210,7 @@ function renderUI(){
     completePhase(true);
   }else completePhase(false);
 };
+  }else completePhase(false);
       else if(state==='paused'){
       const cls=isRest?'fw-btn-rest':'fw-btn-pomo';
       dom.ctrls.innerHTML=`<button type="button" class="${cls}" data-act="resume">Продолжить</button>`+
