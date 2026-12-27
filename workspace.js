@@ -1,6 +1,6 @@
 /**
  * Ядро рабочего пространства Flow Workplace (workspace.js)
- * Часть 1: Состояние, шина событий, история шагов (Undo), внешние модули и математика сетки.
+ * Архитектура: 3 режима карточек (mini / normal / full) + веса высоты в столбцах.
  */
 
 (function () {
@@ -19,33 +19,37 @@
   const COMPACT_BAR_WIDGETS = new Set(['media-header', 'favorites']);
 
   const MIN_WIDGET_HEIGHTS = {
-    'timer': 135,
-    'health': 150,
-    'pomodoro': 135,
+    'timer': 120,
+    'health': 130,
+    'pomodoro': 120,
     'media-header': 64,
     'favorites': 88,
     'radio': 130,
     'player': 130
   };
 
-    const CONDENSE_HEIGHTS = {
-    'timer': 440,
-    'health': 240,
-    'pomodoro': 360,
-    'media-header': 68,
-    'favorites': 92,
-    'radio': 175,
-    'player': 175
+  // Пороги высоты (px) для переключения режимов:
+  // < mini: режим "Пульт" (mini)
+  // mini..full: режим "Рабочий" (normal)
+  // >= full: режим "Полный" (full)
+  const SIZE_THRESHOLDS = {
+    'timer':        { mini: 225, full: 455 },
+    'health':       { mini: 205, full: 350 },
+    'pomodoro':     { mini: 225, full: 430 },
+    'media-header': { mini: 68,  full: 110 },
+    'favorites':    { mini: 90,  full: 150 },
+    'radio':        { mini: 185, full: 340 },
+    'player':       { mini: 185, full: 340 }
   };
 
   const HOME_SLOTS = {
-    'timer': { col: 0, order: 0 },
-    'health': { col: 0, order: 1 },
-    'pomodoro': { col: 0, order: 2 },
+    'timer':        { col: 0, order: 0 },
+    'health':       { col: 0, order: 1 },
+    'pomodoro':     { col: 0, order: 2 },
     'media-header': { col: 1, order: 0 },
-    'radio': { col: 1, order: 1 },
-    'favorites': { col: 2, order: 0 },
-    'player': { col: 2, order: 1 }
+    'radio':        { col: 1, order: 1 },
+    'favorites':    { col: 2, order: 0 },
+    'player':       { col: 2, order: 1 }
   };
 
   function normalizeDefaultSpan(raw) {
@@ -70,6 +74,12 @@
         'health': 1,
         'media-header': 1,
         'favorites': 1,
+        'radio': 1,
+        'player': 1
+      },
+      weights: {
+        'timer': 1,
+        'health': 1,
         'radio': 1,
         'player': 1
       },
@@ -99,16 +109,35 @@
   let expandedPlaceholder = null;
   let lastMovedId = null;
 
+  function applyCardSizeMode(card, id, heightPx) {
+    if (!card || !id) return;
+    if (card.classList.contains('is-expanded-overlay')) {
+      card.dataset.size = 'full';
+      card.classList.remove('is-condensed');
+      return;
+    }
+    const def = widgets.get(id);
+    const th = (def && def.thresholds) || SIZE_THRESHOLDS[id] || { mini: 185, full: 360 };
+    let mode = 'normal';
+    if (heightPx > 0 && heightPx < th.mini) {
+      mode = 'mini';
+    } else if (heightPx >= th.full) {
+      mode = 'full';
+    }
+    if (card.dataset.size !== mode) {
+      card.dataset.size = mode;
+    }
+    card.classList.toggle('is-condensed', mode === 'mini');
+  }
+
   const resizeObserver = typeof ResizeObserver !== 'undefined'
     ? new ResizeObserver((entries) => {
         for (const entry of entries) {
           const card = entry.target;
           const id = card.dataset.widgetId;
-          if (!id || card.classList.contains('is-expanded-overlay')) continue;
-          const def = widgets.get(id);
-          const threshold = (def && def.condenseHeight) || CONDENSE_HEIGHTS[id] || 175;
+          if (!id) continue;
           const h = entry.contentRect ? entry.contentRect.height : card.offsetHeight;
-          card.classList.toggle('is-condensed', h > 0 && h < threshold);
+          applyCardSizeMode(card, id, h);
         }
       })
     : null;
@@ -134,6 +163,7 @@
       }
     });
   }
+
   // --- 2. История шагов (Undo) ---
   function pushHistory() {
     const snapshot = JSON.stringify(config);
@@ -197,12 +227,12 @@
         ? parsed.columns.map((c) => (Array.isArray(c) ? [...c] : []))
         : base.columns,
       spans: { ...base.spans, ...(parsed.spans || {}) },
+      weights: { ...base.weights, ...(parsed.weights || {}) },
       spanStarts: parsed.spanStarts && typeof parsed.spanStarts === 'object' ? { ...parsed.spanStarts } : {},
       pinnedSlots: parsed.pinnedSlots && typeof parsed.pinnedSlots === 'object' ? { ...parsed.pinnedSlots } : {},
       visible: { ...base.visible, ...(parsed.visible || {}) }
     };
   }
-
   function loadConfig() {
     try {
       let raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(BACKUP_KEY);
@@ -236,7 +266,6 @@
     } catch (e) {}
   }
 
-  // --- Регистрация внешних панелей (например, нижнего трекера смены) в меню модулей ---
   function registerExternalModule(def) {
     if (!def || !def.id) return;
     const savedVis = typeof config.visible[def.id] === 'boolean'
@@ -263,8 +292,7 @@
     const nextVis = Boolean(isVisible);
     config.visible[id] = nextVis;
     saveConfig();
-    if (!mod) return;
-    if (mod.visible === nextVis) return;
+    if (!mod || mod.visible === nextVis) return;
     mod.visible = nextVis;
     if (typeof mod.onToggle === 'function') {
       try {
@@ -272,7 +300,8 @@
       } catch (e) {}
     }
   }
-  // --- 4. Управление сеткой и перемещениями ---
+
+  // --- 4. Управление сеткой, весами высоты и перемещениями ---
   function findWidgetLocation(id) {
     for (let c = 0; c < config.columns.length; c++) {
       const idx = config.columns[c].indexOf(id);
@@ -322,7 +351,7 @@
   function getMinHeightForWidget(id) {
     const def = widgets.get(id);
     if (def && typeof def.minHeight === 'number') return def.minHeight;
-    return MIN_WIDGET_HEIGHTS[id] || 130;
+    return MIN_WIDGET_HEIGHTS[id] || 120;
   }
 
   function canFitInColumn(widgetId, targetColIdx) {
@@ -343,6 +372,22 @@
       + Math.max(0, nextItems.length - 1) * gap;
 
     return totalMinH <= availableH;
+  }
+
+  function changeWidgetWeight(widgetId, delta) {
+    const def = widgets.get(widgetId);
+    if (!def || def.isCompactBar) return;
+    collapseExpandedWidget();
+
+    const cur = Math.min(3, Math.max(1, Number(config.weights[widgetId]) || 1));
+    const next = Math.min(3, Math.max(1, cur + delta));
+    if (next === cur) return;
+
+    pushHistory();
+    config.weights[widgetId] = next;
+    lastMovedId = widgetId;
+    saveConfig();
+    renderWorkspace();
   }
 
   function swapWidgets(idA, idB) {
@@ -627,7 +672,7 @@
       defaultSpan: normalizedSpan,
       isCompactBar: Boolean(def.isCompactBar) || COMPACT_BAR_WIDGETS.has(def.id),
       minHeight: typeof def.minHeight === 'number' ? def.minHeight : MIN_WIDGET_HEIGHTS[def.id],
-      condenseHeight: typeof def.condenseHeight === 'number' ? def.condenseHeight : CONDENSE_HEIGHTS[def.id],
+      thresholds: def.thresholds || SIZE_THRESHOLDS[def.id] || { mini: 185, full: 360 },
       defaultVisible: def.defaultVisible !== false,
       mount: def.mount,
       onToggle: typeof def.onToggle === 'function' ? def.onToggle : null
@@ -673,6 +718,7 @@
     card.draggable = false;
     card.classList.remove('is-condensed', 'is-wide-card');
     card.classList.add('is-expanded-overlay');
+    card.dataset.size = 'full';
     document.body.appendChild(card);
     backdrop.classList.add('open');
 
@@ -707,9 +753,7 @@
         expBtn.textContent = '⤢';
         expBtn.title = 'Раскрыть / свернуть окно';
       }
-      const def = widgets.get(expandedId);
-      const threshold = (def && def.condenseHeight) || CONDENSE_HEIGHTS[expandedId] || 175;
-      card.classList.toggle('is-condensed', card.offsetHeight > 0 && card.offsetHeight < threshold);
+      applyCardSizeMode(card, expandedId, card.offsetHeight);
     }
     expandedPlaceholder = null;
     if (backdrop) backdrop.classList.remove('open');
@@ -726,6 +770,13 @@
     const card = document.createElement('section');
     card.className = 'fw-widget ' + (def.isCompactBar ? 'is-compact-bar' : 'is-flex-panel');
     card.dataset.widgetId = id;
+    card.dataset.size = 'normal';
+
+    const weightControls = def.isCompactBar ? '' : `
+      <button type="button" class="fw-w-icon-btn" data-act="dec-h" title="Уменьшить долю высоты в столбце">↕−</button>
+      <span class="fw-span-badge" data-role="weight-badge" title="Доля высоты в столбце">1x</span>
+      <button type="button" class="fw-w-icon-btn" data-act="inc-h" title="Увеличить долю высоты в столбце">↕+</button>
+    `;
 
     card.innerHTML = `
       <div class="fw-w-hdr">
@@ -736,6 +787,7 @@
         </div>
         <div class="fw-w-actions">
           <button type="button" class="fw-w-icon-btn" data-act="expand" title="Раскрыть / свернуть окно">⤢</button>
+          ${weightControls}
           <button type="button" class="fw-w-icon-btn" data-act="dec-w" title="Уменьшить ширину">−</button>
           <span class="fw-span-badge" data-role="span-badge">1/3</span>
           <button type="button" class="fw-w-icon-btn" data-act="inc-w" title="Увеличить ширину">+</button>
@@ -751,7 +803,7 @@
     });
 
     card.addEventListener('click', (e) => {
-      if (!card.classList.contains('is-condensed') || card.classList.contains('is-expanded-overlay')) return;
+      if (card.dataset.size !== 'mini' || card.classList.contains('is-expanded-overlay')) return;
       if (e.target.closest('button, input, select, textarea, a, [data-act], .fw-w-hdr')) return;
       expandWidget(id);
     });
@@ -760,6 +812,21 @@
       e.stopPropagation();
       expandWidget(id);
     });
+
+    const decHBtn = card.querySelector('[data-act="dec-h"]');
+    const incHBtn = card.querySelector('[data-act="inc-h"]');
+    if (decHBtn) {
+      decHBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        changeWidgetWeight(id, -1);
+      });
+    }
+    if (incHBtn) {
+      incHBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        changeWidgetWeight(id, 1);
+      });
+    }
 
     card.querySelector('[data-act="dec-w"]').addEventListener('click', (e) => {
       e.stopPropagation();
@@ -839,6 +906,7 @@
       if (card.contains(e.relatedTarget)) return;
       card.classList.remove('is-drag-over', 'is-full-reject');
     });
+
     card.addEventListener('drop', (e) => {
       if (config.locked || !draggedId || draggedId === id) return;
       e.preventDefault();
@@ -883,7 +951,6 @@
 
     return card;
   }
-
   function createDropZone(colIdx) {
     const zone = document.createElement('div');
     zone.className = 'fw-drop-zone';
@@ -984,11 +1051,24 @@
       card.style.setProperty('--wide-start', String(gridMeta.mappedStart));
       card.style.setProperty('--wide-span', String(gridMeta.mappedSpan));
       card.style.setProperty('--wide-row', String(gridMeta.row));
+      card.style.removeProperty('flex-grow');
     } else {
       card.style.removeProperty('--wide-start');
       card.style.removeProperty('--wide-span');
       card.style.removeProperty('--wide-row');
+      if (!def.isCompactBar) {
+        const w = Math.min(3, Math.max(1, Number(config.weights[id]) || 1));
+        card.style.flexGrow = String(w);
+      }
     }
+
+    const wVal = Math.min(3, Math.max(1, Number(config.weights[id]) || 1));
+    const wBadge = card.querySelector('[data-role="weight-badge"]');
+    const decHBtn = card.querySelector('[data-act="dec-h"]');
+    const incHBtn = card.querySelector('[data-act="inc-h"]');
+    if (wBadge) wBadge.textContent = `${wVal}x`;
+    if (decHBtn) decHBtn.disabled = wVal <= 1 || Boolean(gridMeta);
+    if (incHBtn) incHBtn.disabled = wVal >= 3 || Boolean(gridMeta);
 
     const badge = card.querySelector('[data-role="span-badge"]');
     if (badge) badge.textContent = `${effectiveSpan}/${visibleColCount}`;
@@ -1001,6 +1081,7 @@
 
     return { card, isNew, def, effectiveSpan };
   }
+
   function renderWorkspace() {
     const board = document.getElementById('fw-grid');
     if (!board) return;
@@ -1321,7 +1402,7 @@
   function exportJson(includePersonalData = false) {
     const payload = {
       app: 'Flow Workplace',
-      version: 22,
+      version: 23,
       exportMode: includePersonalData ? 'full-backup' : 'layout-only',
       exportedAt: new Date().toISOString(),
       workspaceConfig: config
