@@ -7,8 +7,8 @@
 
   const STORAGE_KEY = 'flow_radio_state_v1';
 
-    const ILOVE = 'https://www.streams.ilovemusic.de/';
-  const SOMA = 'https://www.somafm.com';
+    const ILOVE = 'https://streams.ilovemusic.de/';
+  const SOMA = 'https://somafm.com/';
 
   const DEFAULT_STATIONS = [
     { id: 'def_1', name: 'Lofi Hip Hop Radio',   tag: 'Chill · Beats', url: ILOVE + 'iloveradio17.mp3' },
