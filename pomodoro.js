@@ -9,10 +9,9 @@ PRESETS={
 };
 
 let preset='25-5-15',phase='work',round=1,totalRounds=4,
-state='idle',remMs=1500000,endAt=0,workStartedSec=1500,
-sessions=[],lastSec=-1,lastTitle='',tickId=null,
-modalEl=null,activeNotif=null,dom={},logClearArmed=false,logClearT=null,
-pendingResume=false,alarmActive=false;
+state='idle',remMs=1500000,endAt=0,phaseElapsedMs=0,phaseStartAt=0,
+activeSessionId='',lastSec=-1,lastTitle='',tickId=null,
+modalEl=null,activeNotif=null,dom={},pendingResume=false,alarmActive=false;
 
 const core=()=>window.FlowTimerCore;
 
@@ -67,7 +66,6 @@ function getTomatoIcon(){
   tomatoIconUrl=c.toDataURL('image/png');
   return tomatoIconUrl;
 }
-
 function fmt(ms){
   const s=Math.max(0,Math.ceil(ms/1000)),m=Math.floor(s/60),sec=s%60;
   return String(m).padStart(2,'0')+':'+String(sec).padStart(2,'0');
@@ -141,7 +139,7 @@ function showCompleteModal(doneRound,nextPh){
 }
 
 function save(){
-  try{localStorage.setItem(POMO_KEY,JSON.stringify({preset,phase,round,state,remMs,endAt,workStartedSec,sessions,savedAt:Date.now()}))}catch(e){}
+  try{localStorage.setItem(POMO_KEY,JSON.stringify({preset,phase,round,state,remMs,endAt,phaseElapsedMs,phaseStartAt,activeSessionId,savedAt:Date.now()}))}catch(e){}
 }
 function saveAudioPrefs(){
   const c=core();
@@ -167,41 +165,15 @@ function syncAudioControls(){
   if(dom.sigVol){dom.sigVol.value=sPct;c.paintSlider?.(dom.sigVol,sPct,'rgba(91,155,213,.85)')}
   if(dom.sigVolLbl)dom.sigVolLbl.textContent=sPct+'%';
 }
-
-function renderLog(){
-  if(!dom.log)return;
-  if(!sessions.length){
-    logClearArmed=false;clearTimeout(logClearT);
-    dom.log.innerHTML='<div class="fw-t-lempty"><div>Завершённые помидоры появятся здесь</div><div class="fw-t-ltip">История кругов текущей серии</div></div>';
-    return;
-  }
-  const totW=sessions.reduce((a,s)=>a+(s.workSec||0),0);
-  dom.log.innerHTML=`<div class="fw-t-lhdr"><div class="fw-t-lstats">`+
-    `<span>🍅 Готово: <span class="st-c">${sessions.length}</span></span>`+
-    `<span>· Фокус: <span class="st-w">${Math.round(totW/60)} мин</span></span>`+
-    `</div><button type="button" class="fw-t-mini ${logClearArmed?'warn':''}" data-pm-clr="1">${logClearArmed?'Точно?':'Очистить'}</button></div>`+
-    `<div class="fw-t-llist">`+sessions.map((s,i)=>`<div class="fw-t-litem"><span>🍅 Помидор #${sessions.length-i}</span><span>${s.work} → отдых ${s.rest}</span></div>`).join('')+`</div>`;
-
-  const clr=dom.log.querySelector('[data-pm-clr]');
-  if(clr)clr.onclick=()=>{
-    if(!logClearArmed){
-      logClearArmed=true;renderLog();clearTimeout(logClearT);
-      logClearT=setTimeout(()=>{logClearArmed=false;if(sessions.length)renderLog()},3000);
-      return;
-    }
-    logClearArmed=false;sessions=[];renderLog();save();
-  };
-}
-
 function updateTab(){
   if(core()?.getActiveMode()!=='pomodoro')return;
   const isRest=phase!=='work';
   const titleText=state==='running'?`${fmt(remMs)} — ${isRest?'Перерыв':'Помидоро'}`:'Flow Workplace';
   if(titleText!==lastTitle){document.title=titleText;lastTitle=titleText}
-  // Красная (crit) при срабатывании сигнала окончания, Жёлтая (warn) во время отдыха, Голубая (work) во всех остальных случаях
   const iconKey=alarmActive?'crit':(state==='running'&&isRest)?'warn':'work';
   core()?.setFavicon(iconKey);
 }
+
 function renderUI(){
   if(!dom.mode)return;
   const isRest=phase!=='work';
@@ -249,7 +221,15 @@ function renderUI(){
 function stopTicker(){if(tickId){clearInterval(tickId);tickId=null}}
 function startTicker(){if(!tickId)tickId=setInterval(tick,500)}
 
-function completePhase(record=true){
+function getActualPhaseSec(now=Date.now()){
+  const liveMs=state==='running'&&phaseStartAt>0?Math.max(0,now-phaseStartAt):0;
+  const totalMs=Math.min(phaseSec(phase)*1000,phaseElapsedMs+liveMs);
+  return Math.max(0,Math.round(totalMs/1000));
+}
+
+function completePhase(naturalEnd=true){
+  const now=Date.now();
+  const actualSec=getActualPhaseSec(now);
   stopTicker();
   core()?.clearScheduledSignal();
   core()?.setWakeLock(false);
@@ -260,23 +240,27 @@ function completePhase(record=true){
 
   if(wasWork){
     nextPh=round>=totalRounds?'long':'short';
-    if(record){
-      const wSec=workStartedSec||phaseSec('work');
-      const rSec=phaseSec(nextPh);
-      sessions.unshift({work:fmt(wSec*1000),rest:fmt(rSec*1000),workSec:wSec,restSec:rSec});
-      if(sessions.length>50)sessions.length=50;
-      renderLog();
+    const wSec=naturalEnd?phaseSec('work'):actualSec;
+    if(wSec>0){
+      activeSessionId=core()?.addSessionEntry({mode:'pomodoro',workSec:wSec,restSec:0,restPending:false})||'';
+    }else{
+      activeSessionId='';
     }
     phase=nextPh;
   }else{
+    const rSec=naturalEnd?phaseSec(phase):actualSec;
+    if(activeSessionId){
+      core()?.updateSessionRest(activeSessionId,rSec,false);
+      activeSessionId='';
+    }
     round=phase==='long'?1:Math.min(totalRounds,round+1);
     phase='work';
   }
-  state='idle';endAt=0;remMs=phaseSec(phase)*1000;lastSec=-1;
+  state='idle';endAt=0;phaseElapsedMs=0;phaseStartAt=0;remMs=phaseSec(phase)*1000;lastSec=-1;
   renderUI();save();
   core()?.scheduleSleep(2500);
 
-  if(wasWork&&record){
+  if(wasWork&&naturalEnd){
     showCompleteModal(doneRound,nextPh);
   }
 }
@@ -306,10 +290,14 @@ function start(){
   hideModal();pendingResume=false;
   core()?.setWakeLock(true);core()?.wakeAudio();
   core()?.clearScheduledSignal();core()?.clearManualSignal();
-  if(remMs<=0)remMs=phaseSec(phase)*1000;
-  if(phase==='work')workStartedSec=Math.round(remMs/1000);
-  endAt=Date.now()+remMs;
+  if(remMs<=0){remMs=phaseSec(phase)*1000;phaseElapsedMs=0}
+  const now=Date.now();
+  phaseStartAt=now;
+  endAt=now+remMs;
   state='running';lastSec=-1;
+  if(phase!=='work'&&activeSessionId){
+    core()?.updateSessionRest(activeSessionId,0,true);
+  }
   if(phase==='work'&&core()?.getNoise()!=='none'){
     core()?.startBg(.6);
   }else{
@@ -322,7 +310,12 @@ function start(){
 function pause(){
   alarmActive=false;
   pendingResume=false;
-  if(state==='running')remMs=Math.max(0,endAt-Date.now());
+  const now=Date.now();
+  if(state==='running'){
+    remMs=Math.max(0,endAt-now);
+    if(phaseStartAt>0)phaseElapsedMs+=Math.max(0,now-phaseStartAt);
+    phaseStartAt=0;
+  }
   state='paused';stopTicker();
   core()?.clearScheduledSignal();core()?.clearManualSignal();
   core()?.setWakeLock(false);
@@ -336,14 +329,17 @@ function resetAll(){
   core()?.clearScheduledSignal();core()?.clearManualSignal();
   core()?.setWakeLock(false);
   if(phase==='work')core()?.stopBg(.45);
-  state='idle';phase='work';round=1;endAt=0;remMs=phaseSec('work')*1000;lastSec=-1;
+  if(phase!=='work'&&activeSessionId){
+    core()?.updateSessionRest(activeSessionId,getActualPhaseSec(),false);
+  }
+  activeSessionId='';
+  state='idle';phase='work';round=1;endAt=0;phaseElapsedMs=0;phaseStartAt=0;remMs=phaseSec('work')*1000;lastSec=-1;
   renderUI();save();core()?.scheduleSleep(1500);
 }
-
 function setPreset(k){
   if(!PRESETS[k])return;
   preset=k;
-  if(state==='idle')remMs=phaseSec(phase)*1000;
+  if(state==='idle'){remMs=phaseSec(phase)*1000;phaseElapsedMs=0;phaseStartAt=0}
   renderUI();save();
 }
 
@@ -372,19 +368,22 @@ function load(){
     if(d.preset&&PRESETS[d.preset])preset=d.preset;
     if(['work','short','long'].includes(d.phase))phase=d.phase;
     if(typeof d.round==='number')round=Math.max(1,Math.min(totalRounds,d.round));
-    if(Array.isArray(d.sessions))sessions=d.sessions.slice(0,50);
-    workStartedSec=Number(d.workStartedSec)||phaseSec('work');
+    activeSessionId=typeof d.activeSessionId==='string'?d.activeSessionId:'';
+    phaseElapsedMs=Math.max(0,Number(d.phaseElapsedMs)||0);
     const now=Date.now();
     if(d.state==='running'){
       endAt=Number(d.endAt)||0;
+      phaseStartAt=Number(d.phaseStartAt)||Number(d.savedAt)||now;
       const rem=endAt-now;
       if(rem>1000){remMs=rem;state='running';startTicker();core()?.setWakeLock(true);pendingResume=true}
-      else{completePhase(phase==='work');pendingResume=true}
+      else{completePhase(true);pendingResume=true}
     }else if(d.state==='paused'){
       remMs=Math.max(1000,Number(d.remMs)||phaseSec(phase)*1000);
+      phaseStartAt=0;
       state='paused';
     }else{
       remMs=phaseSec(phase)*1000;
+      phaseElapsedMs=0;phaseStartAt=0;
     }
   }catch(e){}
 }
@@ -441,7 +440,8 @@ function mount(container){
     }
   };
 
-  load();renderLog();renderUI();
+  core()?.attachLogContainer(dom.log);
+  load();renderUI();
 }
 
 window.FlowTimerCore?.registerMode({
