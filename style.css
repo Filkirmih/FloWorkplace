@@ -900,3 +900,48 @@ input:-webkit-autofill:focus {
   caret-color: var(--text);
   transition: background-color 99999s ease-in-out 0s;
 }
+
+/* =========================================================================
+   ЗАКРЕПЛЕНИЕ КНОПОК ОТ ОБРЕЗКИ СКРОЛЛОМ
+   ========================================================================= */
+
+/* Убираем общий скролл с тела карточки, чтобы скроллились только списки/описания внутри */
+.fw-w-body {
+  overflow: hidden !important;
+  padding-bottom: 10px !important;
+}
+
+/* В модуле «Офисное здоровье»: скроллится только карточка контента, а нижний ряд кнопок всегда закреплён */
+.fw-h-pane {
+  overflow: hidden !important;
+  display: flex !important;
+  flex-direction: column !important;
+  justify-content: space-between !important;
+  gap: 8px !important;
+}
+
+.fw-h-pane > .fw-h-card {
+  flex: 1 1 auto !important;
+  min-height: 0 !important;
+  overflow-y: auto !important;
+}
+
+.fw-h-pane > :last-child {
+  flex-shrink: 0 !important;
+  margin-top: auto !important;
+  padding-bottom: 2px !important;
+}
+
+/* В таймере фокуса и помидоро: скроллится только журнал сессий, а кнопки управления всегда на виду */
+.fw-t-ctrls,
+.fw-t-box,
+.fw-t-vol,
+.fw-t-sets {
+  flex-shrink: 0 !important;
+}
+
+.fw-t-log {
+  flex: 1 1 44px !important;
+  min-height: 44px !important;
+  overflow-y: auto !important;
+}
