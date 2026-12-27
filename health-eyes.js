@@ -90,7 +90,6 @@
   }
 
     function isInsideShiftHours() {
-    if (!state.onlyWorkHours) return true;
     if (typeof window.FlowShiftWalk?.isWorkingNow === 'function') {
       return window.FlowShiftWalk.isWorkingNow();
     }
