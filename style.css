@@ -305,6 +305,7 @@ body.is-dragging-widget .fw-board:not(.is-locked) .fw-gap-slot {
   background: rgba(224, 90, 90, .14) !important;
   color: #ffecec !important;
 }
+
 /* Карточка виджета */
 .fw-widget {
   background: var(--card);
@@ -330,19 +331,16 @@ body.is-dragging-widget .fw-board:not(.is-locked) .fw-gap-slot {
   min-height: 0;
 }
 
-/* Узкие блоки (Медиацентр, Избранное) */
 .fw-widget.is-compact-bar {
   flex: 0 1 auto;
   min-height: 64px;
 }
 
-/* Гибкие блоки со списками/управлением */
 .fw-widget.is-flex-panel {
   flex: 1 1 130px;
   min-height: 130px;
 }
 
-/* Если гибкий блок расширен на 2+ столбца — задаём чёткую высоту в сетке */
 .fw-widget.is-wide-card.is-flex-panel {
   height: clamp(210px, 34vh, 300px) !important;
   min-height: 200px !important;
@@ -376,7 +374,6 @@ body.is-dragging-widget .fw-board:not(.is-locked) .fw-gap-slot {
   box-shadow: 0 24px 64px rgba(0, 0, 0, .85), 0 0 0 1px rgba(91, 155, 213, .55) !important;
 }
 
-/* В развёрнутом окне отменяем уплотнение */
 .fw-widget.is-expanded-overlay .fw-t-disp-wrap {
   height: 110px !important;
 }
@@ -449,8 +446,10 @@ body.is-dragging-widget .fw-board:not(.is-locked) .fw-gap-slot {
   align-items: center;
   gap: 7px;
   min-width: 0;
+  flex: 1 1 auto;
   cursor: pointer;
 }
+
 .fw-drag-handle {
   cursor: grab;
   color: var(--muted);
@@ -465,7 +464,6 @@ body.is-dragging-widget .fw-board:not(.is-locked) .fw-gap-slot {
   background: rgba(255, 255, 255, .08);
 }
 
-/* В закрытой сетке и в развёрнутом окне скрываем элементы редактирования и удаления */
 .fw-board.is-locked .fw-drag-handle,
 .fw-board.is-locked .fw-w-actions [data-act="dec-w"],
 .fw-board.is-locked .fw-w-actions [data-act="inc-w"],
@@ -485,11 +483,10 @@ body.is-dragging-widget .fw-board:not(.is-locked) .fw-gap-slot {
   letter-spacing: .5px;
   text-transform: uppercase;
   color: var(--muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  word-break: break-word;
+  line-height: 1.25;
 }
-
 .fw-condensed-pill {
   display: none;
   font-size: 10px;
@@ -498,6 +495,7 @@ body.is-dragging-widget .fw-board:not(.is-locked) .fw-gap-slot {
   padding: 1px 6px;
   border-radius: 6px;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .fw-widget.is-condensed:not(.is-expanded-overlay) .fw-condensed-pill {
@@ -550,10 +548,11 @@ body.is-dragging-widget .fw-board:not(.is-locked) .fw-gap-slot {
   display: flex;
   flex-direction: column;
   padding: clamp(5px, 0.8vh, 8px) clamp(8px, 1vw, 12px) clamp(6px, 0.9vh, 10px);
-  overflow: hidden;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
 }
 
-/* Во время перетаскивания карточки её внутренние элементы не перехватывают мышь */
 body.is-dragging-widget .fw-w-body {
   pointer-events: none !important;
 }
@@ -561,6 +560,49 @@ body.is-dragging-widget .fw-w-body {
 .fw-widget.is-expanded-overlay .fw-w-body {
   padding: 14px 16px;
   overflow-y: auto;
+}
+
+/* =========================================================================
+   ЗАПРЕТ ОБРЕЗКИ ТЕКСТА В БЛОКАХ, СПИСКАХ И ЧИПАХ
+   ========================================================================= */
+
+.fw-t-bhdr,
+.fw-t-srow,
+.fw-t-srow > span,
+.fw-t-chip,
+.fw-t-srow button,
+.fw-t-litem,
+.fw-h-tsub,
+.fw-h-trow,
+.fw-h-muted,
+.fw-h-title,
+.pch-title,
+.pch-sub,
+.pc-fname,
+.pc-iname,
+.pc-isub,
+.mp-hint {
+  white-space: normal !important;
+  overflow: visible !important;
+  text-overflow: unset !important;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  line-height: 1.3;
+}
+
+.pc-item,
+.pc-fitem,
+.mp-hint {
+  height: auto !important;
+  min-height: 32px !important;
+  padding-top: 5px !important;
+  padding-bottom: 5px !important;
+}
+
+.pc-fitem {
+  min-height: 27px !important;
+  padding-top: 3px !important;
+  padding-bottom: 3px !important;
 }
 
 /* =========================================================================
@@ -602,14 +644,15 @@ body.is-dragging-widget .fw-w-body {
 .fw-widget[data-widget-id="media-header"].is-condensed:not(.is-expanded-overlay) #uRepBtn {
   display: none !important;
 }
+
 /* Плавное пропорциональное сжатие элементов Таймера в обычном режиме */
 .fw-t-wrap {
-  height: 100%;
-  min-height: 0;
+  height: auto;
+  min-height: 100%;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: clamp(2px, 0.5vh, 7px) !important;
+  gap: clamp(3px, 0.5vh, 7px) !important;
 }
 
 .fw-t-top {
@@ -657,7 +700,7 @@ body.is-dragging-widget .fw-w-body {
 }
 
 .fw-t-box {
-  padding: clamp(3px, 0.5vh, 7px) 8px !important;
+  padding: clamp(4px, 0.5vh, 7px) 8px !important;
   border-radius: 12px !important;
   flex-shrink: 0;
 }
@@ -668,18 +711,18 @@ body.is-dragging-widget .fw-w-body {
 }
 
 .fw-t-chip {
-  padding: clamp(2.5px, 0.4vh, 6px) 3px !important;
+  padding: clamp(3px, 0.4vh, 6px) 4px !important;
   font-size: clamp(9px, 1.05vh, 11.5px) !important;
 }
 
 .fw-t-vol {
-  padding: clamp(2.5px, 0.4vh, 6px) 8px !important;
+  padding: clamp(3px, 0.4vh, 6px) 8px !important;
   font-size: clamp(9px, 1.05vh, 11.5px) !important;
   flex-shrink: 0;
 }
 
 .fw-t-sets {
-  gap: 3px !important;
+  gap: 4px !important;
   flex-shrink: 0;
 }
 
@@ -688,15 +731,15 @@ body.is-dragging-widget .fw-w-body {
 }
 
 .fw-t-srow button {
-  padding: clamp(2.5px, 0.4vh, 6px) 3px !important;
+  padding: clamp(3px, 0.4vh, 6px) 4px !important;
   font-size: clamp(8.5px, 1vh, 10.5px) !important;
 }
 
 .fw-t-log {
-  flex: 1 1 48px !important;
-  min-height: 46px !important;
+  flex: 1 1 56px !important;
+  min-height: 56px !important;
   max-height: none !important;
-  padding: 4px 8px !important;
+  padding: 5px 8px !important;
   font-size: 10.5px !important;
 }
 
@@ -720,11 +763,6 @@ body.is-dragging-widget .fw-w-body {
 .r-gchip {
   padding: clamp(2px, 0.35vh, 4px) 6px !important;
   font-size: clamp(9px, 1vh, 10.5px) !important;
-}
-
-.pc-item {
-  height: clamp(32px, 4vh, 42px) !important;
-  min-height: 32px !important;
 }
 
 .pc-fav-top {
