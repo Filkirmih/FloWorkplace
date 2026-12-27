@@ -1,6 +1,6 @@
 :root {
   --bg: #0d1015;
-  --card: rgba(25, 29, 38, .62);
+  --card: rgba(22, 26, 35, .74);
   --card-solid: #151a24;
   --text: #e6e8ec;
   --muted: #9aa1b0;
@@ -51,12 +51,14 @@ body {
   position: absolute;
   top: 18%;
   left: 50%;
-  width: 340px;
-  height: 340px;
-  margin-left: -170px;
+  width: 360px;
+  height: 360px;
+  margin-left: -180px;
   border-radius: 50%;
-  animation: bgBreathe 6s infinite ease-in-out;
-  background: radial-gradient(circle, rgba(91, 155, 213, .24) 0%, rgba(91, 155, 213, 0) 70%);
+  will-change: transform;
+  backface-visibility: hidden;
+  animation: bgBreathe 7s infinite ease-in-out;
+  background: radial-gradient(circle, rgba(91, 155, 213, .22) 0%, rgba(91, 155, 213, 0) 70%);
 }
 
 .flow-waves {
@@ -66,13 +68,14 @@ body {
   width: 200%;
   height: 62%;
   will-change: transform;
-  animation: waveMove 12s infinite linear;
+  backface-visibility: hidden;
+  animation: waveMove 14s infinite linear;
 }
 
 .flow-waves.wave-back {
   height: 70%;
   opacity: .65;
-  animation: waveMove 18s infinite linear reverse;
+  animation: waveMove 20s infinite linear reverse;
 }
 
 .flow-waves svg {
@@ -87,9 +90,16 @@ body.bg-sleep * {
   animation-play-state: paused !important;
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .bg-glow,
+  .flow-waves {
+    animation: none !important;
+  }
+}
+
 @keyframes bgBreathe {
-  0%, 100% { transform: scale3d(.85, .85, 1); opacity: .55; }
-  50% { transform: scale3d(1.25, 1.25, 1); opacity: 1; }
+  0%, 100% { transform: scale3d(.88, .88, 1); }
+  50% { transform: scale3d(1.22, 1.22, 1); }
 }
 
 @keyframes waveMove {
@@ -113,8 +123,8 @@ body.bg-sleep * {
 /* Верхняя панель управления */
 .fw-topbar {
   background: var(--card);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
   border: 1px solid var(--brd);
   border-radius: 16px;
   padding: 6px 14px;
@@ -125,7 +135,6 @@ body.bg-sleep * {
   box-shadow: 0 8px 24px rgba(0, 0, 0, .32);
   flex-shrink: 0;
 }
-
 .fw-brand {
   display: flex;
   align-items: center;
@@ -296,12 +305,11 @@ body.is-dragging-widget .fw-board:not(.is-locked) .fw-gap-slot {
   background: rgba(224, 90, 90, .14) !important;
   color: #ffecec !important;
 }
-
 /* Карточка виджета */
 .fw-widget {
   background: var(--card);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
   border: 1px solid var(--brd);
   border-radius: 20px;
   box-shadow: 0 8px 22px rgba(0, 0, 0, .3);
@@ -443,7 +451,6 @@ body.is-dragging-widget .fw-board:not(.is-locked) .fw-gap-slot {
   min-width: 0;
   cursor: pointer;
 }
-
 .fw-drag-handle {
   cursor: grab;
   color: var(--muted);
@@ -595,7 +602,6 @@ body.is-dragging-widget .fw-w-body {
 .fw-widget[data-widget-id="media-header"].is-condensed:not(.is-expanded-overlay) #uRepBtn {
   display: none !important;
 }
-
 /* Плавное пропорциональное сжатие элементов Таймера в обычном режиме */
 .fw-t-wrap {
   height: 100%;
