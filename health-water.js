@@ -287,13 +287,12 @@
             ).join('')}
           </div>
         </div>
-        <div class="fw-h-row">
-          <span>Только в часы смены:</span>
+         <div class="fw-h-row">
+          <span>Только в рабочее время:</span>
           <button type="button" class="fw-h-pill-btn ${state.onlyWorkHours ? 'on' : ''}" id="hw-work-only">
-            ${state.onlyWorkHours ? '✓ По графику смены' : 'Круглосуточно'}
+            ${state.onlyWorkHours ? '✓ По рабочему графику' : 'Круглосуточно'}
           </button>
         </div>
-      </div>
     ` : '';
 
     const logsHtml = state.logs.length
