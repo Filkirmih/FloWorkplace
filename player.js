@@ -202,7 +202,7 @@ const musicCtrl={
   hasTracks:()=>tracks.length>0&&curIdx>=0,
   isPlaying:()=>playing,
   setVol:v=>{aud.volume=v},
-  stop:()=>{if(playing){aud.pause();playing=false;refreshAll()}},
+  stop:()=>{tok++;if(playing){aud.pause();playing=false;refreshAll()}},
   togglePlay,
   prev:prevTr,
   next:()=>nextTr(false),
@@ -265,7 +265,7 @@ const musicCtrl={
     pane.querySelector('#mpAddD').onclick=()=>dirInp.click();
     const clr=pane.querySelector('#mpClr');
     if(clr)clr.onclick=async()=>{
-      aud.pause();aud.removeAttribute('src');aud.load();revUrl();
+      tok++;aud.pause();aud.removeAttribute('src');aud.load();revUrl();
       tracks=[];curIdx=-1;playing=false;searchQ='';saveCur('');
       try{localStorage.setItem('flow_media_playing','')}catch(e){}
       await dbClr();
@@ -286,7 +286,7 @@ const musicCtrl={
       el.querySelector('[data-md]').onclick=async e=>{
         e.stopPropagation();const dn=tracks[i].name;
         if(i===curIdx){
-          aud.pause();aud.removeAttribute('src');aud.load();revUrl();playing=false;curIdx=-1;saveCur('');
+          tok++;aud.pause();aud.removeAttribute('src');aud.load();revUrl();playing=false;curIdx=-1;saveCur('');
           try{localStorage.setItem('flow_media_playing','')}catch(e){}
           if(window.FlowMedia)window.FlowMedia.activeSource='radio';
         }else if(i<curIdx)curIdx--;
@@ -305,7 +305,7 @@ if(window.FlowMedia){
 window.FlowWorkspace?.registerWidget({
   id:'player',
   title:'Моя музыка (Локальный плеер)',
-  defaultSpan:4,
+  defaultSpan:1,
   defaultVisible:true,
   mount(container){
     injectStyles();
@@ -313,6 +313,12 @@ window.FlowWorkspace?.registerWidget({
     paneMusic.className='pc-pane';
     container.appendChild(paneMusic);
     musicCtrl.renderPane(paneMusic);
+  },
+  onToggle(isVisible){
+    if(!isVisible){
+      window.FlowMedia?.stopMusic();
+      refreshAll();
+    }
   }
 });
 
@@ -326,7 +332,9 @@ window.FlowWorkspace?.registerWidget({
       const fi=savedCur?tracks.findIndex(t=>t.name===savedCur):-1;
       curIdx=fi>=0?fi:0;
       if(window.FlowMedia&&!window.FlowMedia.isAnyPlaying())window.FlowMedia.activeSource='music';
-      if(window._wantMusicResume){
+      const cfg=window.FlowWorkspace?.getConfig?.();
+      const canPlay=!cfg||cfg.visible?.player!==false||cfg.visible?.['media-header']!==false;
+      if(window._wantMusicResume&&canPlay){
         const resumeMusic=()=>{
           if(!window._wantMusicResume)return;
           window._wantMusicResume=false;
