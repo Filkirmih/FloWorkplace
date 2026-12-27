@@ -14,7 +14,7 @@ pendingResume=false;
 
 const core=()=>window.FlowTimerCore;
 
-const HAPPY_TOMATO_SVG=`<svg class="pomo-hero" viewBox="0 0 140 140" xmlns="http://w3.org">
+const HAPPY_TOMATO_SVG=`<svg class="pomo-hero" viewBox="0 0 140 140" xmlns="www.w3.org/2000/svg">
   <defs>
     <radialGradient id="tomBody" cx="38%" cy="32%" r="65%">
       <stop offset="0%" stop-color="#ff8a80"/>
