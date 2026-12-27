@@ -1,529 +1,355 @@
-/**
- * Модуль локального медиаплеера, избранного и управления плейлистами (player.js) — Часть 1/2
- * Стили вынесены в style.css. Поддерживает 3-зонный каркас карточек и закреплённый футер транспорта.
- */
 (() => {
-  'use strict';
+const FK='flow_fav_tracks_v1',CK='flow_cur_track_v1',DB='flow_music_db_v1',ST='tracks';
+let favNames=[],savedCur='';
+try{
+  const f=JSON.parse(localStorage.getItem(FK)||'[]');
+  if(Array.isArray(f))favNames=f;
+  savedCur=localStorage.getItem(CK)||'';
+}catch(e){}
 
-  const STORAGE_KEY = 'flow_media_prefs_v1';
-  const AUDIO_EXT_RX = /\.(mp3|wav|ogg|flac|m4a|aac|opus|webm)$/i;
+const saveFav=()=>{try{localStorage.setItem(FK,JSON.stringify(favNames))}catch(e){}};
+const saveCur=n=>{try{localStorage.setItem(CK,n||'')}catch(e){}};
 
-  function loadPrefs() {
-    try {
-      const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
-      if (!raw || typeof raw !== 'object') {
-        return { volume: 0.75, shuffle: false, repeat: false, favNames: [] };
-      }
-      return {
-        volume: typeof raw.volume === 'number' ? Math.max(0, Math.min(1, raw.volume)) : 0.75,
-        shuffle: Boolean(raw.shuffle),
-        repeat: Boolean(raw.repeat),
-        favNames: Array.isArray(raw.favNames) ? raw.favNames.filter((x) => typeof x === 'string') : []
-      };
-    } catch (e) {
-      return { volume: 0.75, shuffle: false, repeat: false, favNames: [] };
-    }
+let dbP=null;
+function openDB(){
+  if(dbP)return dbP;
+  dbP=new Promise((res,rej)=>{
+    if(!window.indexedDB)return rej();
+    const r=indexedDB.open(DB,1);
+    r.onupgradeneeded=()=>{if(!r.result.objectStoreNames.contains(ST))r.result.createObjectStore(ST,{keyPath:'name'})};
+    r.onsuccess=()=>res(r.result);
+    r.onerror=()=>{dbP=null;rej(r.error)};
+  });
+  return dbP;
+}
+
+async function dbTx(mode,fn){
+  try{
+    const db=await openDB();
+    return await new Promise(res=>{
+      const tx=db.transaction(ST,mode),out=fn(tx.objectStore(ST));
+      tx.oncomplete=()=>res(out?.result);
+      tx.onerror=()=>res(null);
+    });
+  }catch(e){return null}
+}
+
+const dbPut=items=>dbTx('readwrite',st=>items.forEach(it=>st.put({name:it.name,blob:it.blob}))),
+dbGet=name=>dbTx('readonly',st=>st.get(name)).then(r=>r?.blob||null),
+dbDel=name=>dbTx('readwrite',st=>st.delete(name)),
+dbClr=()=>dbTx('readwrite',st=>st.clear()),
+dbKeys=async()=>(await dbTx('readonly',st=>st.getAllKeys()))||[];
+
+const aud=new Audio();
+aud.dataset.flowMusic='1';
+aud.preload='none';
+aud.volume=window.FlowMedia?.getVol()??.6;
+
+let tracks=[],curIdx=-1,blobUrl='',playing=false,shuffle=false,rep='all',searchQ='',restoring=true,tok=0,dndBound=false,paneMusic=null;
+
+function injectStyles(){
+  if(document.getElementById('fw-player-styles'))return;
+  const st=document.createElement('style');
+  st.id='fw-player-styles';
+  st.textContent=[
+    '.mp-bar{display:flex;gap:6px;align-items:center;flex-shrink:0}',
+    '.mp-btn{height:30px;padding:0 11px;font-size:11.5px;font-weight:500;border-radius:8px;background:rgba(104,184,142,.22);border:1px solid rgba(104,184,142,.55);color:#eaf8f0;display:flex;align-items:center;justify-content:center;gap:5px;white-space:nowrap}',
+    '.mp-btn.sec{background:rgba(91,155,213,.2);border-color:rgba(91,155,213,.5);color:#eef5fc}',
+    '.mp-btn.clr{background:rgba(255,255,255,.05);border-color:var(--brd);color:var(--muted);padding:0 9px}',
+    '.mp-hint{flex:1;height:30px;padding:0 9px;border-radius:8px;background:rgba(255,255,255,.03);border:1px dashed rgba(255,255,255,.12);font-size:11px;color:var(--muted);display:flex;align-items:center;justify-content:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+    '.mp-num{width:25px;height:25px;border-radius:7px;background:rgba(255,255,255,.06);color:var(--muted);font-size:11px;display:flex;align-items:center;justify-content:center;flex-shrink:0}',
+    '.pc-item.active .mp-num{background:rgba(104,184,142,.25);color:var(--rest);font-weight:600}',
+    '.mp-acts{display:flex;align-items:center;gap:2px;flex-shrink:0}',
+    '.pc-fitem.off{opacity:.65}',
+    '.fw-widget[data-widget-id="player"][data-size="mini"] .pc-top-slot,.fw-widget[data-widget-id="player"][data-size="mini"] .pc-list{display:none}'
+  ].join('');
+  document.head.appendChild(st);
+}
+
+const mkInp=dir=>{
+  const i=document.createElement('input');
+  i.type='file';i.style.display='none';
+  if(dir){i.webkitdirectory=true;i.directory=true;i.multiple=true}
+  else{i.accept='audio/*,.mp3,.m4a,.wav,.ogg,.flac,.aac';i.multiple=true}
+  document.body.appendChild(i);
+  return i;
+};
+const fileInp=mkInp(false),dirInp=mkInp(true);
+
+const esc=s=>String(s||'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m])),
+fmt=s=>{if(!isFinite(s)||s<0)return'00:00';const n=Math.floor(s);return String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0')},
+clean=n=>String(n||'Трек').replace(/\.[^/.]+$/,''),
+isFav=n=>favNames.includes(n),
+toggleFav=(n,e)=>{
+  if(e)e.stopPropagation();
+  const i=favNames.indexOf(n);
+  i>=0?favNames.splice(i,1):favNames.unshift(n);
+  saveFav();
+  refreshAll();
+},
+revUrl=()=>{if(blobUrl){URL.revokeObjectURL(blobUrl);blobUrl=''}};
+
+function refreshAll(){
+  window.FlowMedia?.refresh();
+  if(paneMusic)musicCtrl.renderPane(paneMusic);
+}
+
+async function prepSrc(i){
+  const tr=tracks[i];if(!tr)return'';
+  const b=tr.file||(await dbGet(tr.name));if(!b)return'';
+  revUrl();blobUrl=URL.createObjectURL(b);
+  return blobUrl;
+}
+
+async function playTr(i){
+  if(i<0||i>=tracks.length)return;
+  const id=++tok;
+  window._wantMusicResume=false;
+  window.FlowMedia?.stopRadio(true);
+  if(window.FlowMedia)window.FlowMedia.activeSource='music';
+  try{localStorage.setItem('flow_media_playing','music')}catch(e){}
+  aud.volume=window.FlowMedia?.getVol()??.6;
+  curIdx=i;saveCur(tracks[i].name);playing=true;refreshAll();
+  const u=await prepSrc(i);
+  if(id!==tok)return;
+  if(!u){playing=false;refreshAll();return}
+  aud.src=u;
+  aud.play().catch(()=>{if(id===tok){playing=false;revUrl();refreshAll()}});
+}
+
+async function togglePlay(){
+  if(!tracks.length){fileInp.click();return}
+  if(curIdx<0){playTr(0);return}
+  if(playing){
+    aud.pause();playing=false;
+    try{localStorage.setItem('flow_media_playing','')}catch(e){}
+    refreshAll();
+  }else{
+    if(!aud.src||aud.src===location.href){playTr(curIdx);return}
+    window.FlowMedia?.stopRadio(true);
+    if(window.FlowMedia)window.FlowMedia.activeSource='music';
+    try{localStorage.setItem('flow_media_playing','music')}catch(e){}
+    aud.volume=window.FlowMedia?.getVol()??.6;
+    playing=true;
+    aud.play().catch(()=>{playing=false;revUrl();refreshAll()});
+    refreshAll();
   }
+}
 
-  let prefs = loadPrefs();
-  const audio = new Audio();
-  audio.preload = 'metadata';
-  audio.volume = prefs.volume;
+function nextTr(auto=false){
+  if(!tracks.length)return;
+  if(auto&&rep==='one'&&curIdx>=0){aud.currentTime=0;aud.play().catch(()=>{});return}
+  if(shuffle&&tracks.length>1){
+    let n=curIdx;
+    while(n===curIdx)n=Math.floor(Math.random()*tracks.length);
+    playTr(n);return;
+  }
+  playTr((curIdx+1)%tracks.length);
+}
+function prevTr(){
+  if(!tracks.length)return;
+  if(aud.currentTime>4){aud.currentTime=0;return}
+  playTr((curIdx-1+tracks.length)%tracks.length);
+}
 
-  let playlist = [];
-  let currentIndex = -1;
-  let isPlaying = false;
-  let duckTimer = null;
+async function handleFiles(fl){
+  const arr=Array.from(fl||[]).filter(f=>f.type.startsWith('audio/')||/\.(mp3|m4a|wav|ogg|flac|aac|opus|wma)$/i.test(f.name));
+  if(!arr.length)return;
+  const auto=tracks.length===0,first=tracks.length,toStore=[];
+  arr.sort((a,b)=>a.name.localeCompare(b.name,'ru')).forEach(f=>{
+    const name=clean(f.name),ei=tracks.findIndex(t=>t.name===name);
+    ei>=0?tracks[ei].file=f:tracks.push({name,file:f});
+    toStore.push({name,blob:f});
+  });
+  await dbPut(toStore);
+  if(auto&&tracks.length>0)playTr(Math.min(first,tracks.length-1));
+  else refreshAll();
+}
 
-  const dom = {
-    hdrBody: null,
-    favBody: null,
-    favFoot: null,
-    plrBody: null,
-    plrFoot: null,
-    folderInput: null,
-    filesInput: null
+fileInp.onchange=e=>{handleFiles(e.target.files);fileInp.value=''};
+dirInp.onchange=e=>{handleFiles(e.target.files);dirInp.value=''};
+
+async function readEntriesList(entries){
+  const files=[];
+  const readEntry=async entry=>{
+    if(!entry)return;
+    if(entry.isFile){await new Promise(res=>entry.file(f=>{files.push(f);res()},()=>res()))}
+    else if(entry.isDirectory){
+      const reader=entry.createReader();let batch=[];
+      do{
+        batch=await new Promise(res=>reader.readEntries(res,()=>res([])));
+        for(const child of batch)await readEntry(child);
+      }while(batch.length>0);
+    }
   };
+  for(const en of entries)await readEntry(en);
+  return files;
+}
 
-  function savePrefs() {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
-    } catch (e) {}
-  }
+aud.addEventListener('ended',()=>nextTr(true));
+aud.addEventListener('error',()=>{playing=false;revUrl();refreshAll()});
+aud.addEventListener('loadedmetadata',()=>{if(!playing&&!document.hidden)refreshAll()});
+aud.addEventListener('timeupdate',()=>{
+  if(document.hidden)return;
+  const du=aud.duration||0,cu=aud.currentTime||0,p=du>0?Math.min(100,(cu/du)*100):0,
+  bg='linear-gradient(to right,rgba(104,184,142,.85) 0%,rgba(104,184,142,.85) '+p+'%,rgba(255,255,255,.35) '+p+'%,rgba(255,255,255,.35) 100%)',
+  sk=document.querySelector('#mpSeek'),c=document.querySelector('#mpCur'),d=document.querySelector('#mpDur');
+  if(c)c.textContent=fmt(cu);
+  if(d&&du>0)d.textContent=fmt(du);
+  if(sk&&du>0&&!sk.dataset.d){sk.value=p;sk.style.setProperty('--track-bg',bg)}
+});
 
-  function esc(str) {
-    return String(str || '').replace(/[&<>"']/g, (m) => ({
-      '&': '&amp;',
-      '<': '&lt;',
-      '>': '&gt;',
-      '"': '&quot;',
-      "'": '&#39;'
-    }[m]));
-  }
-
-  function fmtTime(sec) {
-    if (!Number.isFinite(sec) || sec < 0) return '00:00';
-    const s = Math.floor(sec);
-    const m = Math.floor(s / 60);
-    const r = s % 60;
-    return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
-  }
-
-  function paintTrack(el, pct, color = 'rgba(104,184,142,.85)') {
-    if (!el) return;
-    el.style.setProperty('--track-bg', `linear-gradient(to right,${color} 0%,${color} ${pct}%,rgba(255,255,255,.35) ${pct}%,rgba(255,255,255,.35) 100%)`);
-  }
-
-  function cleanTrackName(filename) {
-    return String(filename || 'Без названия').replace(/\.[^/.]+$/, '');
-  }
-
-  function revokeOldUrls() {
-    playlist.forEach((item) => {
-      if (item.url) {
-        try { URL.revokeObjectURL(item.url); } catch (e) {}
-      }
+const musicCtrl={
+  count:()=>tracks.length,
+  hasTracks:()=>tracks.length>0&&curIdx>=0,
+  isPlaying:()=>playing,
+  setVol:v=>{aud.volume=v},
+  stop:()=>{tok++;if(playing){aud.pause();playing=false;refreshAll()}},
+  togglePlay,
+  prev:prevTr,
+  next:()=>nextTr(false),
+  toggleShuffle:()=>{shuffle=!shuffle;refreshAll()},
+  toggleRepeat:()=>{rep=rep==='all'?'one':'all';refreshAll()},
+  toggleCurrentFav:e=>{if(curIdx>=0&&tracks[curIdx])toggleFav(tracks[curIdx].name,e)},
+  seek:pct=>{if(aud.duration>0)aud.currentTime=(pct/100)*aud.duration},
+  getState:()=>{
+    const tr=tracks[curIdx],du=aud.duration||0,cu=aud.currentTime||0;
+    return tr?{name:tr.name,playing,isFav:isFav(tr.name),shuffle,rep,curStr:fmt(cu),durStr:fmt(du),pct:du>0?Math.min(100,(cu/du)*100):0}:null;
+  },
+  renderFavTop:col=>{
+    if(!col)return;
+    const pfl=col.querySelector('#favMusicList'),sfl=pfl?pfl.scrollTop:0,
+    fmHtml=!favNames.length?'<div class="pc-fempty">Нажмите ☆ у трека</div>':
+      favNames.map((n,i)=>{
+        const li=tracks.findIndex(t=>t.name===n),act=li>=0&&li===curIdx&&playing;
+        return'<div class="pc-fitem '+(act?'active':'')+' '+(li<0?'off':'')+'" data-ftn="'+esc(n)+'" title="'+esc(n)+'"><span class="pc-fname">'+esc(n)+'</span><button type="button" class="pc-fdel" data-ftd="'+i+'">★</button></div>';
+      }).join('');
+    col.innerHTML='<div class="pc-fhdr"><span>★ Любимая музыка</span><span>'+favNames.length+'</span></div><div class="pc-flist" id="favMusicList">'+fmHtml+'</div>';
+    const nfl=col.querySelector('#favMusicList');if(nfl&&sfl>0)nfl.scrollTop=sfl;
+    col.querySelectorAll('[data-ftn]').forEach(el=>{
+      const n=el.dataset.ftn;
+      el.onclick=()=>{const li=tracks.findIndex(t=>t.name===n);li>=0?playTr(li):fileInp.click()};
+      el.querySelector('[data-ftd]').onclick=e=>toggleFav(n,e);
     });
-  }
-
-  function loadFileList(fileList, append = false) {
-    const files = Array.from(fileList || []).filter((f) => AUDIO_EXT_RX.test(f.name) || (f.type && f.type.startsWith('audio/')));
-    if (!files.length) return;
-
-    files.sort((a, b) => a.name.localeCompare(b.name, 'ru', { numeric: true }));
-
-    if (!append) {
-      stopPlayback();
-      revokeOldUrls();
-      playlist = [];
-      currentIndex = -1;
-    }
-
-    const added = files.map((file, i) => ({
-      id: `trk_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 6)}`,
-      name: cleanTrackName(file.name),
-      rawName: file.name,
-      url: URL.createObjectURL(file)
-    }));
-
-    playlist = [...playlist, ...added];
-    renderAll();
-
-    if (currentIndex === -1 && playlist.length > 0) {
-      playTrack(0);
-    }
-  }
-
-  function playTrack(idx) {
-    if (idx < 0 || idx >= playlist.length) return;
-    window.FlowRadio?.stopPlayback?.();
-
-    currentIndex = idx;
-    const track = playlist[currentIndex];
-    audio.src = track.url;
-    audio.volume = prefs.volume;
-    isPlaying = true;
-
-    audio.play().catch(() => {
-      isPlaying = false;
-      renderAll();
-    });
-
-    renderAll();
-  }
-
-  function togglePlay() {
-    if (!playlist.length) return;
-    if (currentIndex < 0) {
-      playTrack(0);
-      return;
-    }
-    if (isPlaying) {
-      audio.pause();
-      isPlaying = false;
-    } else {
-      window.FlowRadio?.stopPlayback?.();
-      audio.play().catch(() => { isPlaying = false; });
-      isPlaying = true;
-    }
-    renderAll();
-  }
-
-  function playNext(auto = false) {
-    if (!playlist.length) return;
-    if (auto && prefs.repeat && currentIndex >= 0) {
-      audio.currentTime = 0;
-      audio.play().catch(() => {});
-      return;
-    }
-    if (prefs.shuffle && playlist.length > 1) {
-      let next = currentIndex;
-      while (next === currentIndex) {
-        next = Math.floor(Math.random() * playlist.length);
-      }
-      playTrack(next);
-      return;
-    }
-    const nextIdx = (currentIndex + 1) % playlist.length;
-    playTrack(nextIdx);
-  }
-
-  function playPrev() {
-    if (!playlist.length) return;
-    if (audio.currentTime > 4) {
-      audio.currentTime = 0;
-      return;
-    }
-    const prevIdx = (currentIndex - 1 + playlist.length) % playlist.length;
-    playTrack(prevIdx);
-  }
-
-  function stopPlayback() {
-    audio.pause();
-    audio.removeAttribute('src');
-    audio.load();
-    isPlaying = false;
-  }
-
-  function clearPlaylist() {
-    stopPlayback();
-    revokeOldUrls();
-    playlist = [];
-    currentIndex = -1;
-    renderAll();
-  }
-
-  function duck(holdMs = 2000) {
-    if (!isPlaying) return;
-    clearTimeout(duckTimer);
-    audio.volume = Math.max(0.05, prefs.volume * 0.22);
-    duckTimer = setTimeout(() => {
-      audio.volume = prefs.volume;
-    }, holdMs);
-  }
-
-  function toggleFavorite(trackName) {
-    if (!trackName) return;
-    const idx = prefs.favNames.indexOf(trackName);
-    if (idx >= 0) prefs.favNames.splice(idx, 1);
-    else prefs.favNames.unshift(trackName);
-    savePrefs();
-    renderAll();
-  }
-
-  function isFavorite(trackName) {
-    return Boolean(trackName && prefs.favNames.includes(trackName));
-  }
-
-  audio.addEventListener('ended', () => playNext(true));
-  audio.addEventListener('timeupdate', updateSeekBar);
-  audio.addEventListener('loadedmetadata', updateSeekBar);
-  window.FlowWorkspace?.on('media:duck', (d) => duck(d?.hold || 2000));
-
-  function updateSeekBar() {
-    if (!dom.plrBody) return;
-    const seek = dom.plrBody.querySelector('#fwp-seek');
-    const curEl = dom.plrBody.querySelector('#fwp-tcur');
-    const durEl = dom.plrBody.querySelector('#fwp-tdur');
-    const cur = audio.currentTime || 0;
-    const dur = Number.isFinite(audio.duration) ? audio.duration : 0;
-    const pct = dur > 0 ? Math.min(100, (cur / dur) * 100) : 0;
-
-    if (curEl) curEl.textContent = fmtTime(cur);
-    if (durEl) durEl.textContent = fmtTime(dur);
-    if (seek && !seek.dataset.dragging) {
-      seek.value = String(Math.round(pct * 10));
-      paintTrack(seek, pct);
-    }
-  }
-
-  // --- Рендер виджета «Управление плейлистами» ---
-  function renderHeaderWidget() {
-    if (!dom.hdrBody) return;
-    dom.hdrBody.innerHTML = `
-      <div class="fw-mh-row">
-        <button type="button" class="fw-btn-prim fw-mh-btn" id="fwmh-folder">📂 Папка</button>
-        <button type="button" class="fw-btn-rest fw-mh-btn" id="fwmh-files">🎵 Файлы</button>
-        <button type="button" class="fw-btn-sec fw-mh-clr" id="fwmh-clear" ${playlist.length ? '' : 'disabled'} title="Очистить плейлист">✕</button>
-      </div>
-      <div class="fw-mh-stat">
-        ${playlist.length ? `Загружено треков: <strong>${playlist.length}</strong>` : 'Выберите папку или аудиофайлы с устройства'}
-      </div>
-    `;
-
-    dom.hdrBody.querySelector('#fwmh-folder').onclick = () => dom.folderInput?.click();
-    dom.hdrBody.querySelector('#fwmh-files').onclick = () => dom.filesInput?.click();
-    dom.hdrBody.querySelector('#fwmh-clear').onclick = clearPlaylist;
-  }
-
-  // --- Рендер виджета «Избранное» ---
-  function renderFavoritesWidget() {
-    if (!dom.favBody) return;
-    const loadedMap = new Map(playlist.map((t, idx) => [t.name, idx]));
-
-    if (!prefs.favNames.length) {
-      dom.favBody.innerHTML = `<div class="fw-fv-empty">Нажмите ♥ в плеере, чтобы добавить понравившийся трек в избранное.</div>`;
-    } else {
-      dom.favBody.innerHTML = `
-        <div class="fw-fv-list">
-          ${prefs.favNames.map((name) => {
-            const trkIdx = loadedMap.has(name) ? loadedMap.get(name) : -1;
-            const ready = trkIdx >= 0;
-            const active = ready && trkIdx === currentIndex;
-            return `<div class="fw-fv-item ${active ? 'active' : ''} ${ready ? '' : 'offline'}" data-fv-name="${esc(name)}">
-              <span class="fw-fv-name">${active && isPlaying ? '🔊 ' : (ready ? '♪ ' : '🔒 ')}${esc(name)}</span>
-              <button type="button" class="fw-fv-del" data-fv-del="${esc(name)}" title="Убрать из избранного">✕</button>
-            </div>`;
-          }).join('')}
-        </div>
-      `;
-
-      dom.favBody.querySelectorAll('[data-fv-name]').forEach((el) => {
-        el.onclick = () => {
-          const name = el.dataset.fvName;
-          if (loadedMap.has(name)) {
-            playTrack(loadedMap.get(name));
-          } else {
-            dom.folderInput?.click();
-          }
-        };
-      });
-
-      dom.favBody.querySelectorAll('[data-fv-del]').forEach((btn) => {
-        btn.onclick = (e) => {
-          e.stopPropagation();
-          toggleFavorite(btn.dataset.fvDel);
-        };
+  },
+  renderPane:pane=>{
+    if(!pane)return;
+    if(!dndBound){
+      dndBound=true;let dragDepth=0;
+      pane.addEventListener('dragenter',e=>{e.preventDefault();dragDepth++;pane.classList.add('drag-over')});
+      pane.addEventListener('dragover',e=>{e.preventDefault();if(e.dataTransfer)e.dataTransfer.dropEffect='copy'});
+      pane.addEventListener('dragleave',()=>{dragDepth--;if(dragDepth<=0){dragDepth=0;pane.classList.remove('drag-over')}});
+      pane.addEventListener('drop',async e=>{
+        e.preventDefault();dragDepth=0;pane.classList.remove('drag-over');
+        const dt=e.dataTransfer;if(!dt)return;
+        const rawFiles=Array.from(dt.files||[]),entries=Array.from(dt.items||[]).map(it=>it.webkitGetAsEntry?.()).filter(Boolean);
+        if(entries.length){const dropped=await readEntriesList(entries);if(dropped.length){handleFiles(dropped);return}}
+        if(rawFiles.length)handleFiles(rawFiles);
       });
     }
+    const pl=pane.querySelector('#mList'),sl=pl?pl.scrollTop:0,
+    inp=pane.querySelector('#mpSearch'),hf=document.activeElement===inp,
+    q=searchQ.toLowerCase().trim(),
+    flt=tracks.map((t,i)=>({t,i})).filter(x=>!q||x.t.name.toLowerCase().includes(q)),
+    lHtml=restoring?'<div class="pc-empty">Загрузка списка треков...</div>':
+      !tracks.length?'<div class="pc-empty">Перетащите сюда файлы или папку с музыкой<br>либо выберите кнопками выше</div>':
+      !flt.length?'<div class="pc-empty">Ничего не найдено</div>':
+      flt.map(({t,i})=>{
+        const act=i===curIdx,fv=isFav(t.name);
+        return'<div class="pc-item '+(act?'active':'')+'" data-mi="'+i+'"><div class="mp-num">'+(act&&playing?'▶':i+1)+'</div><div class="pc-itxt"><div class="pc-iname">'+esc(t.name)+'</div><div class="pc-isub">'+(act?(playing?'Воспроизводится':'На паузе'):'Локальная библиотека')+'</div></div><div class="mp-acts"><button type="button" class="pc-star '+(fv?'saved':'')+'" data-mf="'+i+'">'+(fv?'★':'☆')+'</button><button type="button" class="pc-star" data-md="'+i+'">✕</button></div></div>';
+      }).join(''),
+    clrAllBtn=tracks.length?'<button type="button" class="mp-btn clr" id="mpClr" title="Очистить всё">✕</button>':'',
+    searchBar='<div class="mp-bar"><input type="text" class="r-inp" id="mpSearch" placeholder="Поиск по музыке..." value="'+esc(searchQ)+'">'+(searchQ?'<button type="button" class="mp-btn clr" id="mpSClr">✕</button>':'')+'</div>';
 
-    if (dom.favFoot) {
-      const mode = window.FlowWorkspace?.getWidgetMode?.('favorites') || 'normal';
-      if (mode === 'mini' || !prefs.favNames.length) {
-        dom.favFoot.innerHTML = '';
-      } else {
-        dom.favFoot.innerHTML = `
-          <button type="button" class="fw-btn-sec fw-fv-foot-btn" id="fwfv-clr-all">Очистить список (${prefs.favNames.length})</button>
-        `;
-        dom.favFoot.querySelector('#fwfv-clr-all').onclick = () => {
-          prefs.favNames = [];
-          savePrefs();
-          renderAll();
+    pane.innerHTML='<div class="pc-phdr"><span>🎵 Моя музыка</span><span class="pc-pbadge">'+tracks.length+'</span></div><div class="pc-body"><div class="pc-top-slot"><div class="mp-bar"><button type="button" class="mp-btn" id="mpAddF">+ Файлы</button><button type="button" class="mp-btn sec" id="mpAddD">📁 Папка</button><div class="mp-hint">Можно перетащить мышью</div>'+clrAllBtn+'</div>'+searchBar+'</div><div class="pc-list" id="mList">'+lHtml+'</div></div>';
+
+    pane.querySelector('#mpAddF').onclick=()=>fileInp.click();
+    pane.querySelector('#mpAddD').onclick=()=>dirInp.click();
+    const clr=pane.querySelector('#mpClr');
+    if(clr)clr.onclick=async()=>{
+      tok++;aud.pause();aud.removeAttribute('src');aud.load();revUrl();
+      tracks=[];curIdx=-1;playing=false;searchQ='';saveCur('');
+      try{localStorage.setItem('flow_media_playing','')}catch(e){}
+      await dbClr();
+      if(window.FlowMedia)window.FlowMedia.activeSource='radio';
+      refreshAll();
+    };
+    const sEl=pane.querySelector('#mpSearch');
+    if(sEl){
+      sEl.oninput=e=>{searchQ=e.target.value;musicCtrl.renderPane(pane)};
+      if(hf){sEl.focus();sEl.setSelectionRange(sEl.value.length,sEl.value.length)}
+    }
+    const scB=pane.querySelector('#mpSClr');
+    if(scB)scB.onclick=()=>{searchQ='';musicCtrl.renderPane(pane)};
+    pane.querySelectorAll('[data-mi]').forEach(el=>{
+      const i=+el.dataset.mi;
+      el.onclick=()=>playTr(i);
+      el.querySelector('[data-mf]').onclick=e=>toggleFav(tracks[i].name,e);
+      el.querySelector('[data-md]').onclick=async e=>{
+        e.stopPropagation();const dn=tracks[i].name;
+        if(i===curIdx){
+          tok++;aud.pause();aud.removeAttribute('src');aud.load();revUrl();playing=false;curIdx=-1;saveCur('');
+          try{localStorage.setItem('flow_media_playing','')}catch(e){}
+          if(window.FlowMedia)window.FlowMedia.activeSource='radio';
+        }else if(i<curIdx)curIdx--;
+        tracks.splice(i,1);await dbDel(dn);refreshAll();
+      };
+    });
+    const nl=pane.querySelector('#mList');if(nl&&sl>0)nl.scrollTop=sl;
+  }
+};
+
+if(window.FlowMedia){
+  window.FlowMedia.musicCtrl=musicCtrl;
+  aud.volume=window.FlowMedia.getVol();
+}
+
+window.FlowWorkspace?.registerWidget({
+  id:'player',
+  title:'Моя музыка (Локальный плеер)',
+  defaultSpan:1,
+  defaultVisible:true,
+  mount(container){
+    injectStyles();
+    paneMusic=document.createElement('div');
+    paneMusic.className='pc-pane';
+    container.appendChild(paneMusic);
+    musicCtrl.renderPane(paneMusic);
+  },
+  onToggle(isVisible){
+    if(!isVisible){
+      window.FlowMedia?.stopMusic();
+      refreshAll();
+    }
+  }
+});
+
+(async()=>{
+  window._wantMusicResume=localStorage.getItem('flow_media_playing')==='music';
+  const keys=await dbKeys();
+  restoring=false;
+  if(keys.length){
+    keys.map(String).sort((a,b)=>a.localeCompare(b,'ru')).forEach(name=>tracks.push({name,file:null}));
+    if(tracks.length>0){
+      const fi=savedCur?tracks.findIndex(t=>t.name===savedCur):-1;
+      curIdx=fi>=0?fi:0;
+      if(window.FlowMedia&&!window.FlowMedia.isAnyPlaying())window.FlowMedia.activeSource='music';
+      const cfg=window.FlowWorkspace?.getConfig?.();
+      const canPlay=!cfg||cfg.visible?.player!==false||cfg.visible?.['media-header']!==false;
+      if(window._wantMusicResume&&canPlay){
+        const resumeMusic=()=>{
+          if(!window._wantMusicResume)return;
+          window._wantMusicResume=false;
+          aud.src='data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+          aud.play().catch(()=>{});
+          if(!playing&&curIdx>=0)playTr(curIdx);
         };
+        document.addEventListener('click',resumeMusic,{once:true,passive:true});
+        document.addEventListener('keydown',resumeMusic,{once:true,passive:true});
+        playTr(curIdx);
       }
     }
   }
-  // --- Рендер нижнего футера транспорта медиаплеера ---
-  function renderPlayerFooter() {
-    if (!dom.plrFoot) return;
-    const mode = window.FlowWorkspace?.getWidgetMode?.('player') || 'normal';
-    if (mode === 'mini') {
-      dom.plrFoot.innerHTML = '';
-      return;
-    }
-
-    const curTrack = currentIndex >= 0 ? playlist[currentIndex] : null;
-    const fav = curTrack ? isFavorite(curTrack.name) : false;
-    const volPct = Math.round(prefs.volume * 100);
-
-    dom.plrFoot.innerHTML = `
-      <button type="button" class="fw-btn-sec fw-p-sbtn" id="fwp-prev" ${playlist.length ? '' : 'disabled'} title="Предыдущий трек">⏮</button>
-      <button type="button" class="fw-btn-rest fw-p-play" id="fwp-play" ${playlist.length ? '' : 'disabled'} title="Пуск / Пауза">${isPlaying ? '⏸' : '▶'}</button>
-      <button type="button" class="fw-btn-sec fw-p-sbtn" id="fwp-next" ${playlist.length ? '' : 'disabled'} title="Следующий трек">⏭</button>
-      <button type="button" class="fw-btn-sec fw-p-tog ${prefs.shuffle ? 'on' : ''}" id="fwp-shuf" title="Перемешивать треки">⇄</button>
-      <button type="button" class="fw-btn-sec fw-p-tog ${prefs.repeat ? 'on' : ''}" id="fwp-rep" title="Повтор трека">↻</button>
-      <button type="button" class="fw-btn-sec fw-p-fav ${fav ? 'on' : ''}" id="fwp-fav" ${curTrack ? '' : 'disabled'} title="В избранное">${fav ? '♥' : '♡'}</button>
-      <input type="range" id="fwp-vol" min="0" max="100" value="${volPct}" title="Громкость плеера">
-    `;
-
-    dom.plrFoot.querySelector('#fwp-prev').onclick = playPrev;
-    dom.plrFoot.querySelector('#fwp-play').onclick = togglePlay;
-    dom.plrFoot.querySelector('#fwp-next').onclick = () => playNext(false);
-    dom.plrFoot.querySelector('#fwp-shuf').onclick = () => {
-      prefs.shuffle = !prefs.shuffle;
-      savePrefs();
-      renderPlayerFooter();
-    };
-    dom.plrFoot.querySelector('#fwp-rep').onclick = () => {
-      prefs.repeat = !prefs.repeat;
-      savePrefs();
-      renderPlayerFooter();
-    };
-    dom.plrFoot.querySelector('#fwp-fav').onclick = () => {
-      if (curTrack) toggleFavorite(curTrack.name);
-    };
-
-    const volEl = dom.plrFoot.querySelector('#fwp-vol');
-    paintTrack(volEl, volPct);
-    volEl.oninput = (e) => {
-      prefs.volume = Math.max(0, Math.min(1, Number(e.target.value) / 100));
-      audio.volume = prefs.volume;
-      paintTrack(volEl, Math.round(prefs.volume * 100));
-      savePrefs();
-    };
-  }
-
-  // --- Рендер тела виджета «Медиаплеер» ---
-  function renderPlayerWidget() {
-    if (!dom.plrBody) return;
-    const curTrack = currentIndex >= 0 ? playlist[currentIndex] : null;
-    const titleText = curTrack ? curTrack.name : 'Плейлист пуст';
-    const subText = curTrack
-      ? `Трек ${currentIndex + 1} из ${playlist.length}`
-      : 'Добавьте папку или файлы через «Управление плейлистами»';
-
-    dom.plrBody.innerHTML = `
-      <div class="fw-p-mini-bar">
-        <button type="button" class="fw-btn-rest fw-p-mbtn" id="fwp-m-play" ${playlist.length ? '' : 'disabled'}>${isPlaying ? '⏸' : '▶'}</button>
-        <div class="fw-p-mtitle">${esc(titleText)}</div>
-        <button type="button" class="fw-btn-sec fw-p-mnext" id="fwp-m-next" ${playlist.length ? '' : 'disabled'}>⏭</button>
-      </div>
-
-      <div class="fw-p-now">
-        <div class="fw-p-title">${esc(titleText)}</div>
-        <div class="fw-p-sub">${esc(subText)}</div>
-        <div class="fw-p-seek-row">
-          <span class="fw-p-t" id="fwp-tcur">00:00</span>
-          <input type="range" class="rest-slider" id="fwp-seek" min="0" max="1000" value="0" ${curTrack ? '' : 'disabled'}>
-          <span class="fw-p-t" id="fwp-tdur">00:00</span>
-        </div>
-      </div>
-
-      <div class="fw-p-list">
-        ${playlist.length ? playlist.map((t, idx) => {
-          const active = idx === currentIndex;
-          const fav = isFavorite(t.name);
-          return `<div class="fw-p-item ${active ? 'active' : ''}" data-pidx="${idx}">
-            <span class="fw-p-inum">${active && isPlaying ? '▶' : (idx + 1)}</span>
-            <span class="fw-p-iname">${esc(t.name)}</span>
-            ${fav ? '<span class="fw-p-ifav">♥</span>' : ''}
-          </div>`;
-        }).join('') : `
-          <div class="fw-p-empty">
-            <button type="button" class="fw-btn-rest fw-p-load-btn" id="fwp-empty-load">📂 Выбрать папку с музыкой</button>
-          </div>
-        `}
-      </div>
-    `;
-
-    dom.plrBody.querySelector('#fwp-m-play').onclick = (e) => {
-      e.stopPropagation();
-      togglePlay();
-    };
-    dom.plrBody.querySelector('#fwp-m-next').onclick = (e) => {
-      e.stopPropagation();
-      playNext(false);
-    };
-
-    const emptyLoad = dom.plrBody.querySelector('#fwp-empty-load');
-    if (emptyLoad) emptyLoad.onclick = () => dom.folderInput?.click();
-
-    const seek = dom.plrBody.querySelector('#fwp-seek');
-    if (seek) {
-      seek.oninput = () => {
-        seek.dataset.dragging = '1';
-        const pct = Number(seek.value) / 10;
-        paintTrack(seek, pct);
-        if (Number.isFinite(audio.duration)) {
-          const curEl = dom.plrBody.querySelector('#fwp-tcur');
-          if (curEl) curEl.textContent = fmtTime((pct / 100) * audio.duration);
-        }
-      };
-      seek.onchange = () => {
-        delete seek.dataset.dragging;
-        if (Number.isFinite(audio.duration)) {
-          audio.currentTime = (Number(seek.value) / 1000) * audio.duration;
-        }
-      };
-    }
-
-    dom.plrBody.querySelectorAll('[data-pidx]').forEach((el) => {
-      el.onclick = () => playTrack(Number(el.dataset.pidx));
-    });
-
-    updateSeekBar();
-    renderPlayerFooter();
-  }
-
-  function renderAll() {
-    renderHeaderWidget();
-    renderFavoritesWidget();
-    renderPlayerWidget();
-  }
-
-  function ensureHiddenInputs() {
-    if (dom.folderInput) return;
-    const fIn = document.createElement('input');
-    fIn.type = 'file';
-    fIn.setAttribute('webkitdirectory', '');
-    fIn.setAttribute('directory', '');
-    fIn.multiple = true;
-    fIn.style.display = 'none';
-    fIn.onchange = (e) => {
-      loadFileList(e.target.files, false);
-      fIn.value = '';
-    };
-
-    const aIn = document.createElement('input');
-    aIn.type = 'file';
-    aIn.accept = 'audio/*';
-    aIn.multiple = true;
-    aIn.style.display = 'none';
-    aIn.onchange = (e) => {
-      loadFileList(e.target.files, true);
-      aIn.value = '';
-    };
-
-    document.body.appendChild(fIn);
-    document.body.appendChild(aIn);
-    dom.folderInput = fIn;
-    dom.filesInput = aIn;
-  }
-
-  // --- Регистрация трёх виджетов в Workspace ---
-  window.FlowWorkspace?.registerWidget({
-    id: 'media-header',
-    title: 'Управление плейлистами',
-    defaultSpan: 1,
-    defaultVisible: true,
-    isCompact: true,
-    minHeight: 74,
-    mount(container) {
-      ensureHiddenInputs();
-      dom.hdrBody = container;
-      renderHeaderWidget();
-    }
-  });
-
-  window.FlowWorkspace?.registerWidget({
-    id: 'favorites',
-    title: 'Избранное',
-    defaultSpan: 1,
-    defaultVisible: true,
-    minHeight: 112,
-    mount(container, card, foot) {
-      ensureHiddenInputs();
-      dom.favBody = container;
-      dom.favFoot = foot || null;
-      renderFavoritesWidget();
-    },
-    onResize: renderFavoritesWidget
-  });
-
-  window.FlowWorkspace?.registerWidget({
-    id: 'player',
-    title: 'Медиаплеер',
-    defaultSpan: 1,
-    defaultVisible: true,
-    minHeight: 140,
-    mount(container, card, foot) {
-      ensureHiddenInputs();
-      dom.plrBody = container;
-      dom.plrFoot = foot || null;
-      renderPlayerWidget();
-    },
-    onResize: renderPlayerFooter
-  });
-
-  window.FlowMedia = { stopPlayback, duck };
+  refreshAll();
+})();
 })();
