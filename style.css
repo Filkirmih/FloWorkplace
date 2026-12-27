@@ -1480,3 +1480,14 @@ input[type="range"].rest-slider::-moz-range-thumb { background: var(--rest); }
 .fw-widget[data-widget-id="timer"] .fw-w-foot {
   display: none !important;
 }
+.hp-list { flex: 0 0 auto !important; overflow: visible !important; }
+.hp-chk {
+  width: 100% !important;
+  height: auto !important;
+  padding: 6px 9px !important;
+  border-radius: 10px !important;
+  border: 1px solid var(--brd) !important;
+  justify-content: flex-start !important;
+  font-size: 11.5px !important;
+  color: var(--text) !important;
+}
