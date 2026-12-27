@@ -43,6 +43,7 @@ function showAnchorToast(hits,nextStepSec){
   el.querySelector('[data-anc="rest"]').onclick=()=>{hideToast();finishToRest()};
   core()?.sendNotif(hits,'⚓ '+titles[lvl],bodyTxt);
 }
+
 function updateTabAndProgression(){
   if(core()?.getActiveMode()!=='flow')return;
   const elSec=Math.floor(elapsedMs/1000);
@@ -127,6 +128,7 @@ function renderControls(){
     dom.ctrls.querySelector('[data-act="end-rest"]').onclick=endRest;
   }
 }
+
 function tick(){
   const now=Date.now(),vis=document.visibilityState==='visible',fmt=core()?.formatTime||(ms=>'00:00');
   if(state==='work'){
@@ -350,6 +352,23 @@ window.FlowTimerCore?.registerMode({
   label:'🌊 Поток (85%)',
   defaultActive:true,
   mount,
+  canDeactivate(){
+    if(state==='work'){
+      return{
+        title:'🌊 Поток ещё идёт',
+        desc:'Таймер потока сейчас активен. При переходе на Помидоро он будет поставлен на паузу.',
+        okLabel:'Пауза и перейти'
+      };
+    }
+    if(state==='rest'){
+      return{
+        title:'☕ Идёт время отдыха',
+        desc:'Отдых ещё не закончился. При переходе на Помидоро текущий отдых будет завершён.',
+        okLabel:'Завершить и перейти'
+      };
+    }
+    return null;
+  },
   onActivate(){updateTabAndProgression()},
   onDeactivate(){hideToast();if(state==='work')pauseWork();else if(state==='rest')stopAll(false)},
   onVisibility(vis){
