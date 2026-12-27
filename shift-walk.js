@@ -129,12 +129,94 @@
     }
   }
 
-  function sendSystemCallNotif(title, body) {
+    const NOTIF_THEMES = {
+    lunch:   { bg1: '#2a1f10', bg2: '#181410', accent: '#e5c05b', glow: 'rgba(229,192,91,.38)', tag: 'ОБЕДЕННЫЙ ПЕРЕРЫВ' },
+    meeting: { bg1: '#102236', bg2: '#0f1622', accent: '#5b9bd5', glow: 'rgba(91,155,213,.40)', tag: 'ВСТРЕЧА ПО РАСПИСАНИЮ' },
+    end:     { bg1: '#10291e', bg2: '#0e1714', accent: '#68b88e', glow: 'rgba(104,184,142,.40)', tag: 'ФИНИШ РАБОЧЕЙ СМЕНЫ' }
+  };
+
+  function makeNotifBanner(kind, iconEmoji, title, timeStr) {
+    const th = NOTIF_THEMES[kind] || NOTIF_THEMES.meeting;
+    const c = document.createElement('canvas');
+    c.width = 360;
+    c.height = 180;
+    const x = c.getContext('2d');
+
+    const bg = x.createLinearGradient(0, 0, 360, 180);
+    bg.addColorStop(0, th.bg1);
+    bg.addColorStop(1, th.bg2);
+    x.fillStyle = bg;
+    x.fillRect(0, 0, 360, 180);
+
+    const rad = x.createRadialGradient(290, 50, 10, 290, 50, 140);
+    rad.addColorStop(0, th.glow);
+    rad.addColorStop(1, 'rgba(0,0,0,0)');
+    x.fillStyle = rad;
+    x.fillRect(0, 0, 360, 180);
+
+    x.fillStyle = th.accent;
+    x.fillRect(0, 0, 8, 180);
+
+    x.strokeStyle = th.accent;
+    x.lineWidth = 2;
+    x.globalAlpha = 0.35;
+    x.beginPath();
+    x.moveTo(24, 146);
+    x.quadraticCurveTo(180, 122, 336, 146);
+    x.stroke();
+    x.globalAlpha = 1;
+
+    x.font = 'bold 11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+    x.fillStyle = th.accent;
+    x.fillText(th.tag, 26, 38);
+
+    x.font = 'bold 24px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+    x.fillStyle = '#f4f7fb';
+    x.fillText(`${iconEmoji} ${title}`.slice(0, 22), 26, 76);
+
+    x.font = '600 18px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+    x.fillStyle = th.accent;
+    x.fillText(`🕒 ${timeStr}`, 26, 110);
+
+    return c.toDataURL('image/png');
+  }
+
+  function sendSystemCallNotif(kind, iconEmoji, title, timeStr, body) {
     if (!('Notification' in window) || Notification.permission !== 'granted') return;
     try {
-      const n = new Notification(title, { body, tag: 'flow-shift-milestone', renotify: true });
+      const bannerUrl = makeNotifBanner(kind, iconEmoji, title, timeStr);
+      const n = new Notification(`${iconEmoji} ${title} (${timeStr})`, {
+        body,
+        icon: bannerUrl,
+        image: bannerUrl,
+        tag: 'flow-shift-milestone',
+        renotify: true
+      });
       n.onclick = () => { window.focus(); n.close(); };
     } catch (e) {}
+  }
+
+  function checkMilestoneVoiceTriggers(metrics) {
+    if (!state.visible || !metrics) return;
+    const now = new Date();
+    const todayTag = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}`;
+
+    for (const ms of metrics.milestones) {
+      if (ms.diffMin === 0) {
+        const triggerKey = `${todayTag}_${ms.id}_${ms.time}`;
+        if (lastSpokenKey !== triggerKey) {
+          lastSpokenKey = triggerKey;
+          const kind = ms.id === 'sys_end' ? 'end'
+            : ms.id === 'sys_lunch' ? 'lunch'
+            : ms.id === 'sys_start' ? 'start' : 'meeting';
+          speakNonHuman(kind, false);
+          if (kind === 'lunch' || kind === 'meeting' || kind === 'end') {
+            sendSystemCallNotif(kind, ms.icon, ms.title, ms.time, ms.desc);
+          }
+        }
+        break;
+      }
+    }
   }
 
   function checkMilestoneVoiceTriggers(metrics) {
