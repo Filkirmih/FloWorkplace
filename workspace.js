@@ -1,8 +1,7 @@
 /**
  * Ядро рабочего пространства Flow Workplace (workspace.js)
- * Гарантированное отображение всех зарегистрированных модулей,
- * точная вставка в верхние промежутки, обмен местами широких блоков,
- * постоянное сохранение и Undo ("Шаг назад").
+ * Точная вставка карточек в верхние промежутки между широкими блоками (pinnedSlots),
+ * обмен местами широких блоков, постоянное сохранение и Undo ("Шаг назад").
  */
 
 (function () {
@@ -10,6 +9,11 @@
 
   const STORAGE_KEY = 'flow_workplace_layout_permanent';
   const BACKUP_KEY = 'flow_workplace_layout_backup';
+  const LEGACY_KEYS = [
+    'flow_workplace_config_v17',
+    'flow_workplace_config_v16',
+    'flow_workplace_config_v15'
+  ];
 
   const COMPACT_BAR_WIDGETS = new Set(['media-header', 'favorites']);
 
@@ -22,11 +26,11 @@
   };
 
   const CONDENSE_HEIGHTS = {
-    'timer': 240,
-    'media-header': 62,
-    'favorites': 82,
-    'radio': 165,
-    'player': 165
+    'timer': 335,
+    'media-header': 68,
+    'favorites': 92,
+    'radio': 175,
+    'player': 175
   };
 
   const HOME_SLOTS = {
@@ -40,7 +44,7 @@
   function buildHomeConfig() {
     return {
       locked: false,
-      colMode: 'auto',
+      colMode: 'auto', // 'auto' | 2 | 3 | 4
       columns: [
         ['timer'],
         ['media-header', 'radio'],
@@ -55,7 +59,7 @@
         'player': 1
       },
       spanStarts: {},
-      pinnedSlots: {},
+      pinnedSlots: {}, // { [widgetId]: { row: 1..N, col: 0..3 } } — для вставки в верхние промежутки
       visible: {
         'timer': true,
         'media-header': true,
@@ -85,7 +89,7 @@
           const id = card.dataset.widgetId;
           if (!id || card.classList.contains('is-expanded-overlay')) continue;
           const def = widgets.get(id);
-          const threshold = (def && def.condenseHeight) || CONDENSE_HEIGHTS[id] || 165;
+          const threshold = (def && def.condenseHeight) || CONDENSE_HEIGHTS[id] || 175;
           const h = entry.contentRect ? entry.contentRect.height : card.offsetHeight;
           card.classList.toggle('is-condensed', h > 0 && h < threshold);
         }
@@ -159,9 +163,19 @@
 
   function loadConfig() {
     try {
-      const raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(BACKUP_KEY);
+      let raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(BACKUP_KEY);
+      if (!raw) {
+        for (const legacyKey of LEGACY_KEYS) {
+          const legacyRaw = localStorage.getItem(legacyKey);
+          if (legacyRaw) {
+            raw = legacyRaw;
+            break;
+          }
+        }
+      }
       if (!raw) return buildHomeConfig();
       const cfg = sanitizeConfig(JSON.parse(raw));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(cfg));
       return cfg;
     } catch (e) {
       return buildHomeConfig();
@@ -229,7 +243,7 @@
         expBtn.title = 'Раскрыть / свернуть окно';
       }
       const def = widgets.get(expandedId);
-      const threshold = (def && def.condenseHeight) || CONDENSE_HEIGHTS[expandedId] || 165;
+      const threshold = (def && def.condenseHeight) || CONDENSE_HEIGHTS[expandedId] || 175;
       card.classList.toggle('is-condensed', card.offsetHeight > 0 && card.offsetHeight < threshold);
     }
     expandedPlaceholder = null;
@@ -356,6 +370,7 @@
     return true;
   }
 
+  // Вставка карточки непосредственно в верхний промежуток (слот "Поставить сюда")
   function pinWidgetToGap(widgetId, row1Based, colIdx) {
     collapseExpandedWidget();
     ensureColumnCapacity(colIdx + 1);
@@ -367,6 +382,7 @@
     }
     config.columns[colIdx].unshift(widgetId);
 
+    // Если блок был широким — подгоняем до 1 ячейки, чтобы он точно встал в этот слот
     config.spans[widgetId] = 1;
     delete config.spanStarts[widgetId];
     config.pinnedSlots[widgetId] = { row: row1Based, col: colIdx };
@@ -471,12 +487,15 @@
   function restoreHomeLayout() {
     collapseExpandedWidget();
     pushHistory();
+    const currentVisible = { ...config.visible };
     const currentLocked = config.locked;
     config = buildHomeConfig();
     config.locked = currentLocked;
 
     widgets.forEach((_, id) => {
-      config.visible[id] = true;
+      if (typeof currentVisible[id] === 'boolean') {
+        config.visible[id] = currentVisible[id];
+      }
       if (!findWidgetLocation(id)) {
         const home = HOME_SLOTS[id];
         const targetCol = home ? home.col : 2;
@@ -660,11 +679,13 @@
       const rect = card.getBoundingClientRect();
       const relX = (e.clientX - rect.left) / Math.max(1, rect.width);
 
+      // 1. Если целевой блок закреплён в верхнем слоте или оба блока широкие — меняем их местами
       if (config.pinnedSlots[id] || (targetSpan > 1 && draggedSpan > 1)) {
         swapWidgets(draggedId, id);
         return;
       }
 
+      // 2. Обычный блок брошен в левую треть широкого блока — ставим ПЕРЕД ним
       if (targetSpan > 1 && draggedSpan === 1 && relX <= 0.35) {
         const targetStart = Number(config.spanStarts[id]) || (targetLoc.colIdx + 1);
         if (targetStart > 1) {
@@ -818,6 +839,7 @@
       }
     }
 
+    // 1. Собираем широкие блоки (span > 1) и закреплённые верхние слоты (pinnedSlots)
     const upperEntries = [];
     const seenUpper = new Set();
 
@@ -850,6 +872,7 @@
       });
     }
 
+    // 2. Скрываем полностью пустые столбцы
     const nonEmptyCols = [];
     for (let c1 = 1; c1 <= rawColCount; c1++) {
       const hasNarrow = bucketItems[c1 - 1].length > 0;
@@ -873,9 +896,11 @@
     updateToolbarUI();
     board.innerHTML = '';
 
+    // 3. Распределяем верхние блоки (широкие и закреплённые в промежутках) по строкам
     const rowOccupiedCols = [];
     const maxRowPerCol = new Array(visibleColCount + 1).fill(0);
 
+    // Сначала размещаем широкие блоки
     const wideFirst = upperEntries.filter((e) => e.span > 1);
     const pinnedNext = upperEntries.filter((e) => e.span === 1);
 
@@ -909,6 +934,7 @@
       }
     });
 
+    // Затем размещаем закреплённые в промежутках карточки в их желаемые ряды
     pinnedNext.forEach((entry) => {
       entry.mappedStart = colMap.get(entry.start) || 1;
       entry.mappedSpan = 1;
@@ -945,6 +971,7 @@
       }
     });
 
+    // 4. Подсвечиваемые приёмники в оставшихся свободных промежутках верхних рядов
     for (let r = 0; r < wideRowCount; r++) {
       const occ = rowOccupiedCols[r] || new Set();
       nonEmptyCols.forEach((origC1, idx) => {
@@ -956,6 +983,7 @@
       });
     }
 
+    // 5. Вертикальные столбцы под верхними рядами
     nonEmptyCols.forEach((origC1, idx) => {
       const mappedC1 = idx + 1;
       const realColIdx = origC1 - 1;
@@ -1083,7 +1111,7 @@
   function exportJson() {
     const payload = {
       app: 'Flow Workplace',
-      version: 21,
+      version: 20,
       exportedAt: new Date().toISOString(),
       workspaceConfig: config,
       storage: {}
