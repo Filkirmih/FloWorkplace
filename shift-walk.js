@@ -15,8 +15,26 @@
 
   let state = loadState();
   let rootEl = null;
-  let activePopover = null; // { type: 'milestone'|'settings', id?: string }
+  let canvasEl = null;
+  let ctx = null;
+  let activePopover = null;
   let tickTimer = null;
+  let rafId = null;
+  let lastFrameTime = 0;
+
+  const phys = {
+    walkPhase: 0,
+    hairAngle: 0,
+    hairVel: 0,
+    tieAngle: 0,
+    tieVel: 0,
+    breath: 0,
+    lookAtUser: 0,
+    lookTimer: 2.5,
+    lookHold: 0,
+    wink: 0,
+    steam: []
+  };
 
   function loadState() {
     try {
@@ -39,9 +57,7 @@
   }
 
   function saveState() {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    } catch (e) {}
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
   }
 
   function isValidTime(str) {
@@ -68,141 +84,22 @@
     }[m]));
   }
 
-  // --- Векторный персонаж (5 стадий усталости + привал) ---
-  function buildCharacterSvg(stage, gender, isResting) {
-    const isFemale = gender === 'female';
-    const hairColor = isFemale ? '#c86d51' : '#3a2e28';
-    const skin = '#f5cbb7';
-    const shirt = isFemale ? '#f3e8ff' : '#e6eef8';
-    const jacket = isFemale ? '#7c3aed' : '#2b4c7e';
-    const pants = isFemale ? '#312e81' : '#1e293b';
-
-    // Прическа (на 4 и 5 стадии добавляются растрепанные пряди)
-    const messyHair = stage >= 3
-      ? `<path d="M15 7 L12 3 M20 5 L19 1 M25 6 L28 2 M27 10 L31 8" stroke="${hairColor}" stroke-width="1.5" stroke-linecap="round"/>`
-      : '';
-
-    const hairBack = isFemale
-      ? `<path d="M15 11 Q13 19 15 24 L25 24 Q27 19 25 11 Z" fill="${hairColor}"/>`
-      : '';
-
-    const hairTop = isFemale
-      ? `<path d="M15 11 Q20 4 26 11 Q25 8 20 8 Q16 8 15 11 Z" fill="${hairColor}"/>`
-      : `<path d="M15 11 Q16 5 21 5 Q26 5 26 11 Q23 8 18 8 Z" fill="${hairColor}"/>`;
-
-    // Стадия 5 (92–100%): ползком на четвереньках к дому
-    if (stage === 4 && !isResting) {
-      return `<svg class="sw-char-svg is-crawling" viewBox="0 0 46 34" width="46" height="34">
-        <ellipse cx="23" cy="31" rx="16" ry="2.2" fill="rgba(0,0,0,.4)"/>
-        <!-- Ноги сзади -->
-        <path d="M8 25 L4 29 L9 30" stroke="${pants}" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-        <path d="M13 25 L10 30 L15 30" stroke="${pants}" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-        <!-- Горизонтальное тело в рубашке -->
-        <rect x="11" y="18" width="17" height="7" rx="3.5" fill="${shirt}"/>
-        <!-- Ослабленный галстук / воротник свисает -->
-        <path d="M25 24 L24 29" stroke="#e05a5a" stroke-width="1.6" stroke-linecap="round"/>
-        <!-- Руки ползут вперед -->
-        <path class="sw-crawl-arm1" d="M26 23 L31 30 L35 30" stroke="${skin}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-        <path class="sw-crawl-arm2" d="M23 23 L26 30 L30 30" stroke="${skin}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-        <!-- Опущенная взъерошенная голова -->
-        <g transform="translate(15, 9)">
-          ${hairBack}
-          <circle cx="20" cy="11" r="5.5" fill="${skin}"/>
-          ${hairTop}
-          <path d="M15 7 L12 4 M20 5 L20 1 M25 6 L28 3" stroke="${hairColor}" stroke-width="1.4" stroke-linecap="round"/>
-          <!-- Усталый глаз и вздох -->
-          <path d="M21 11 L24 12" stroke="#1e293b" stroke-width="1.3" stroke-linecap="round"/>
-          <path d="M22 14 Q23.5 13 24.5 14.5" stroke="#1e293b" stroke-width="1.1" fill="none"/>
-        </g>
-      </svg>`;
-    }
-
-    // Привал во время отдыха таймера
-    if (isResting) {
-      return `<svg class="sw-char-svg is-resting" viewBox="0 0 40 42" width="40" height="42">
-        <ellipse cx="20" cy="39" rx="12" ry="2.2" fill="rgba(0,0,0,.38)"/>
-        ${hairBack}
-        <!-- Сидящие ноги -->
-        <path d="M18 28 L25 32 L26 38" stroke="${pants}" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-        <path d="M16 28 L22 34 L21 38" stroke="${pants}" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-        <!-- Тело -->
-        <rect x="14" y="16" width="8" height="13" rx="4" fill="${shirt}"/>
-        <!-- Голова -->
-        <circle cx="19" cy="10.5" r="5.5" fill="${skin}"/>
-        ${hairTop}
-        <path d="M20 10 Q21.5 9 23 10" stroke="#1e293b" stroke-width="1.2" fill="none"/>
-        <path d="M20 13 Q21.5 14.5 23 13" stroke="#1e293b" stroke-width="1.2" fill="none"/>
-        <!-- Кружка чая в руке -->
-        <path d="M19 20 L25 22" stroke="${skin}" stroke-width="2.5" stroke-linecap="round"/>
-        <rect x="25" y="19" width="4.5" height="5" rx="1" fill="#68b88e"/>
-        <path d="M27 17 Q28 15 27 13" stroke="rgba(255,255,255,.6)" stroke-width="1.1" fill="none"/>
-      </svg>`;
-    }
-
-    // Стадии 1–4: вертикальная ходьба с нарастающей сутулостью
-    const torsoTilt = stage === 0 ? 0 : stage === 1 ? 3 : stage === 2 ? 10 : 21;
-    const headDropX = stage === 2 ? 1.5 : stage === 3 ? 3.5 : 0;
-    const headDropY = stage === 2 ? 1 : stage === 3 ? 2.5 : 0;
-    const bodyFill = stage === 0 ? jacket : shirt;
-    const walkClass = stage >= 3 ? 'is-tired-walk' : 'is-walking';
-
-    // Кофе только на 1-й стадии (утро)
-    const coffeeProp = stage === 0
-      ? `<g transform="translate(26, 20)">
-           <rect x="0" y="0" width="4.5" height="5.5" rx="1" fill="#f8fafc"/>
-           <rect x="0" y="0" width="4.5" height="1.5" fill="#d97706"/>
-           <path d="M2 -1.5 Q3 -3.5 2 -5.5" stroke="rgba(255,255,255,.65)" stroke-width="1" fill="none"/>
-         </g>`
-      : '';
-
-    // Ослабленный галстук на 3-й стадии
-    const looseTie = (stage === 2 && !isFemale)
-      ? `<path d="M21 16 L23 23" stroke="#e05a5a" stroke-width="1.8" stroke-linecap="round"/>`
-      : (stage === 0 && !isFemale)
-        ? `<path d="M20.5 16 L20.5 23" stroke="#e05a5a" stroke-width="1.8" stroke-linecap="round"/>`
-        : '';
-
-    // На 4-й стадии рука держится за голову
-    const armFront = stage === 3
-      ? `<path d="M20 18 L25 14 L23 9" stroke="${skin}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>`
-      : stage === 0
-        ? `<path d="M20 18 L26 22" stroke="${jacket}" stroke-width="2.6" stroke-linecap="round"/>`
-        : `<path class="sw-arm-f" d="M20 18 L23 26" stroke="${skin}" stroke-width="2.4" stroke-linecap="round"/>`;
-
-    return `<svg class="sw-char-svg ${walkClass}" viewBox="0 0 40 42" width="40" height="42">
-      <ellipse cx="20" cy="39.5" rx="9" ry="2" fill="rgba(0,0,0,.38)"/>
-      <!-- Ноги с анимацией шага -->
-      <line class="sw-leg-b" x1="19" y1="27" x2="15" y2="38" stroke="${pants}" stroke-width="3.2" stroke-linecap="round"/>
-      <line class="sw-leg-f" x1="20" y1="27" x2="24" y2="38" stroke="${pants}" stroke-width="3.2" stroke-linecap="round"/>
-      <!-- Торс с наклоном усталости -->
-      <g transform="rotate(${torsoTilt} 20 27)">
-        <rect x="16" y="15.5" width="8" height="12.5" rx="3.8" fill="${bodyFill}"/>
-        ${looseTie}
-        ${coffeeProp}
-        ${armFront}
-      </g>
-      <!-- Голова -->
-      <g transform="translate(${headDropX}, ${headDropY})">
-        ${hairBack}
-        <circle cx="20.5" cy="10" r="5.4" fill="${skin}"/>
-        ${hairTop}
-        ${messyHair}
-        <!-- Лицо -->
-        ${stage >= 3
-          ? `<path d="M21.5 9.5 L24 10.5" stroke="#1e293b" stroke-width="1.2" stroke-linecap="round"/>
-             <path d="M21.5 13 Q23 12 24.5 13.2" stroke="#1e293b" stroke-width="1.1" fill="none"/>`
-          : `<circle cx="22.5" cy="9.5" r="1" fill="#1e293b"/>
-             <path d="M21.5 12.5 Q23 13.8 24.3 12.5" stroke="#1e293b" stroke-width="1.1" fill="none"/>`}
-      </g>
-    </svg>`;
+  function lerp(a, b, t) {
+    return a + (b - a) * Math.max(0, Math.min(1, t));
   }
+
+  function smoothstep(e0, e1, x) {
+    const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
+    return t * t * (3 - 2 * t);
+  }
+
   function injectStyles() {
     if (document.getElementById('fw-shiftwalk-styles')) return;
     const st = document.createElement('style');
     st.id = 'fw-shiftwalk-styles';
     st.textContent = [
-      'body.has-shift-walk .fw-shell{height:calc(100% - 66px)!important}',
-      '.sw-dock{position:fixed;left:14px;right:14px;bottom:10px;height:56px;z-index:1200;max-width:1920px;margin:0 auto;background:var(--card);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid var(--brd);border-radius:16px;box-shadow:0 8px 24px rgba(0,0,0,.36);display:flex;align-items:center;gap:14px;padding:0 14px;user-select:none}',
+      'body.has-shift-walk .fw-shell{height:calc(100% - 68px)!important}',
+      '.sw-dock{position:fixed;left:14px;right:14px;bottom:10px;height:58px;z-index:1200;max-width:1920px;margin:0 auto;background:var(--card);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid var(--brd);border-radius:16px;box-shadow:0 8px 24px rgba(0,0,0,.36);display:flex;align-items:center;gap:14px;padding:0 14px;user-select:none}',
       '.sw-dock.is-hidden{display:none!important}',
       '.sw-restore-pill{position:fixed;right:16px;bottom:10px;z-index:1200;height:28px;padding:0 11px;border-radius:10px;background:var(--card);backdrop-filter:blur(12px);border:1px solid var(--brd);color:var(--muted);font-size:11px;display:none;align-items:center;gap:6px;box-shadow:0 4px 14px rgba(0,0,0,.35)}',
       '.sw-restore-pill.show{display:inline-flex}',
@@ -215,7 +112,7 @@
       '.sw-stat-sub{font-size:10.5px;color:var(--muted);white-space:nowrap}',
       '.sw-cfg-btn{height:28px;padding:0 9px;border-radius:9px;font-size:11px;font-weight:500;background:rgba(255,255,255,.06);border:1px solid var(--brd);color:var(--text);display:inline-flex;align-items:center;gap:4px;flex-shrink:0}',
       '.sw-cfg-btn:hover{background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.22)}',
-      '.sw-track-wrap{flex:1;min-width:0;height:100%;position:relative;display:flex;align-items:flex-end;padding:0 18px 8px}',
+      '.sw-track-wrap{flex:1;min-width:0;height:100%;position:relative;display:flex;align-items:flex-end;padding:0 22px 8px}',
       '.sw-road{position:relative;width:100%;height:4px;border-radius:4px;background:rgba(255,255,255,.12)}',
       '.sw-road-fill{position:absolute;left:0;top:0;bottom:0;border-radius:4px;background:linear-gradient(90deg,var(--work),#7dd3fc 65%,var(--rest));transition:width .6s ease}',
       '.sw-post{position:absolute;bottom:2px;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;cursor:pointer;z-index:3;padding:2px 4px 0}',
@@ -226,25 +123,11 @@
       '.sw-post.is-home .sw-sign{border-color:rgba(104,184,142,.55);color:#aef0cc}',
       '.sw-pole{width:2px;height:13px;background:rgba(255,255,255,.28);border-radius:1px}',
       '.sw-post.is-passed .sw-pole{background:rgba(104,184,142,.55)}',
-      '.sw-walker{position:absolute;bottom:4px;transform:translateX(-50%);z-index:5;pointer-events:auto;cursor:pointer;transition:left .8s linear;display:flex;flex-direction:column;align-items:center}',
-      '.sw-mood-bubble{position:absolute;bottom:40px;white-space:nowrap;font-size:9.5px;padding:2px 7px;border-radius:7px;background:rgba(15,20,30,.92);border:1px solid rgba(255,255,255,.15);color:var(--text);opacity:0;transform:translateY(4px);pointer-events:none;transition:opacity .2s,transform .2s}',
+      '.sw-walker{position:absolute;bottom:1px;transform:translateX(-50%);z-index:5;pointer-events:auto;cursor:pointer;transition:left .8s linear;display:flex;flex-direction:column;align-items:center}',
+      '.sw-walker canvas{display:block;pointer-events:none}',
+      '.sw-mood-bubble{position:absolute;bottom:56px;white-space:nowrap;font-size:10px;padding:3px 8px;border-radius:8px;background:rgba(15,20,30,.94);border:1px solid rgba(255,255,255,.16);color:var(--text);opacity:0;transform:translateY(4px);pointer-events:none;transition:opacity .2s,transform .2s;box-shadow:0 6px 18px rgba(0,0,0,.45)}',
       '.sw-walker:hover .sw-mood-bubble{opacity:1;transform:translateY(0)}',
-      '.sw-char-svg.is-walking{animation:swBob .75s infinite ease-in-out}',
-      '.sw-char-svg.is-tired-walk{animation:swBobSlow 1.35s infinite ease-in-out}',
-      '.sw-char-svg.is-crawling{animation:swCrawlBob 1.1s infinite ease-in-out}',
-      '.sw-char-svg.is-walking .sw-leg-f{transform-origin:20px 27px;animation:swLegA .75s infinite ease-in-out}',
-      '.sw-char-svg.is-walking .sw-leg-b{transform-origin:19px 27px;animation:swLegB .75s infinite ease-in-out}',
-      '.sw-char-svg.is-tired-walk .sw-leg-f{transform-origin:20px 27px;animation:swLegA 1.35s infinite ease-in-out}',
-      '.sw-char-svg.is-tired-walk .sw-leg-b{transform-origin:19px 27px;animation:swLegB 1.35s infinite ease-in-out}',
-      '.sw-char-svg.is-crawling .sw-crawl-arm1{animation:swCrawlArm 1.1s infinite ease-in-out}',
-      '.sw-char-svg.is-crawling .sw-crawl-arm2{animation:swCrawlArm 1.1s infinite ease-in-out .55s}',
-      '@keyframes swBob{0%,100%{transform:translateY(0)}50%{transform:translateY(-2px)}}',
-      '@keyframes swBobSlow{0%,100%{transform:translateY(0)}50%{transform:translateY(-1px)}}',
-      '@keyframes swCrawlBob{0%,100%{transform:translateX(0)}50%{transform:translateX(2px)}}',
-      '@keyframes swLegA{0%,100%{transform:rotate(-20deg)}50%{transform:rotate(22deg)}}',
-      '@keyframes swLegB{0%,100%{transform:rotate(22deg)}50%{transform:rotate(-20deg)}}',
-      '@keyframes swCrawlArm{0%,100%{transform:translateX(0)}50%{transform:translateX(3px)}}',
-      '.sw-pop{position:fixed;bottom:74px;z-index:9600;width:330px;max-width:calc(100vw - 28px);background:rgba(19,24,35,.98);backdrop-filter:blur(16px);border:1px solid rgba(255,255,255,.18);border-radius:18px;padding:14px 16px;box-shadow:0 18px 46px rgba(0,0,0,.72);display:flex;flex-direction:column;gap:10px;color:var(--text);font-size:12px}',
+      '.sw-pop{position:fixed;bottom:76px;z-index:9600;width:330px;max-width:calc(100vw - 28px);background:rgba(19,24,35,.98);backdrop-filter:blur(16px);border:1px solid rgba(255,255,255,.18);border-radius:18px;padding:14px 16px;box-shadow:0 18px 46px rgba(0,0,0,.72);display:flex;flex-direction:column;gap:10px;color:var(--text);font-size:12px}',
       '.sw-pop-hdr{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13.5px;font-weight:600}',
       '.sw-pop-close{width:26px;height:26px;border-radius:8px;background:rgba(255,255,255,.06);border:1px solid var(--brd);color:var(--muted);font-size:13px;display:flex;align-items:center;justify-content:center}',
       '.sw-pop-close:hover{color:var(--text);background:rgba(255,255,255,.12)}',
@@ -264,16 +147,639 @@
       '.sw-pop-foot{display:flex;gap:8px;padding-top:6px;border-top:1px solid var(--brd)}',
       '.sw-btn-save{flex:1;height:32px;border-radius:10px;background:rgba(104,184,142,.26);border:1px solid rgba(104,184,142,.6);color:#eaf8f0;font-weight:600;font-size:12px}',
       '.sw-btn-hide{height:32px;padding:0 10px;border-radius:10px;background:rgba(255,255,255,.05);border:1px solid var(--brd);color:var(--muted);font-size:11.5px}',
-      '@media(max-width:820px){body.has-shift-walk .fw-shell{height:auto!important;padding-bottom:68px}.sw-info{min-width:auto}.sw-stat-sub{display:none}}'
+      '@media(max-width:820px){body.has-shift-walk .fw-shell{height:auto!important;padding-bottom:70px}.sw-info{min-width:auto}.sw-stat-sub{display:none}}'
     ].join('');
     document.head.appendChild(st);
   }
+
+  function drawContinuousLimb(c, x1, y1, xm, ym, x2, y2, r1, rm, r2, colMain, colLight) {
+    const a1 = Math.atan2(ym - y1, xm - x1);
+    const a2 = Math.atan2(y2 - ym, x2 - xm);
+    const amid = (a1 + a2) * 0.5;
+    const n1x = -Math.sin(a1), n1y = Math.cos(a1);
+    const nmx = -Math.sin(amid), nmy = Math.cos(amid);
+    const n2x = -Math.sin(a2), n2y = Math.cos(a2);
+
+    c.fillStyle = colMain;
+    c.beginPath();
+    c.moveTo(x1 + n1x * r1, y1 + n1y * r1);
+    c.quadraticCurveTo(xm + nmx * rm, ym + nmy * rm, x2 + n2x * r2, y2 + n2y * r2);
+    c.arc(x2, y2, r2, a2 + Math.PI * 0.5, a2 - Math.PI * 0.5, true);
+    c.quadraticCurveTo(xm - nmx * rm, ym - nmy * rm, x1 - n1x * r1, y1 - n1y * r1);
+    c.arc(x1, y1, r1, a1 - Math.PI * 0.5, a1 + Math.PI * 0.5, true);
+    c.closePath();
+    c.fill();
+
+    if (colLight) {
+      c.strokeStyle = colLight;
+      c.lineWidth = 1.0;
+      c.beginPath();
+      c.moveTo(x1 + n1x * (r1 * 0.52), y1 + n1y * (r1 * 0.52));
+      c.quadraticCurveTo(xm + nmx * (rm * 0.52), ym + nmy * (rm * 0.52), x2 + n2x * (r2 * 0.52), y2 + n2y * (r2 * 0.52));
+      c.stroke();
+    }
+  }
+
+  function drawShoe(c, x, y, ang, isF) {
+    c.save();
+    c.translate(x, y);
+    c.rotate(ang);
+    if (isF) {
+      c.fillStyle = '#be185d';
+      c.beginPath();
+      c.moveTo(-3, -2); c.quadraticCurveTo(2, -2.5, 6, -1.2);
+      c.quadraticCurveTo(7.8, 0.6, 5.5, 2.2); c.lineTo(-1, 2.2);
+      c.lineTo(-1.5, 0.5); c.lineTo(-3, 2.5); c.closePath(); c.fill();
+    } else {
+      c.fillStyle = '#0f172a';
+      c.beginPath(); c.roundRect(-3, -2.2, 9.8, 4.4, [2, 4.2, 2, 2]); c.fill();
+      c.fillStyle = '#475569'; c.fillRect(-2.6, 1.3, 8.8, 1.0);
+    }
+    c.restore();
+  }
+  function drawFemaleBackHair(c, hx, hy, tilt, ratio, look, groundY, crawl) {
+    const hairMain = '#a8472a', hairDark = '#7c2f19';
+    const stage1 = smoothstep(0.18, 0.45, ratio);
+    const stage2 = smoothstep(0.45, 0.72, ratio);
+    const stage3 = smoothstep(0.72, 0.92, ratio);
+    const wave = Math.sin(phys.walkPhase * 1.4) * (1.0 + stage2 * 1.3);
+    const maxDrop = Math.max(8.5, groundY - hy - 1.5);
+    const hairBottom = Math.min(21.5, maxDrop);
+
+    c.save();
+    c.translate(hx, hy);
+    c.rotate(tilt * (1 - look * 0.45));
+    if (!crawl) c.rotate(phys.hairAngle * (1 - look * 0.5));
+
+    const gHair = c.createLinearGradient(0, -5, 0, hairBottom);
+    gHair.addColorStop(0, hairMain);
+    gHair.addColorStop(1, hairDark);
+    c.fillStyle = gHair;
+
+    const spread = look * 4.2 + stage2 * 1.8;
+    const backTailX = crawl ? -12.5 : (-5.5 - spread * 0.5);
+
+    c.beginPath();
+    c.moveTo(-5.5 - spread * 0.4, -3);
+    c.bezierCurveTo(-10.5 - spread, 4, -10.5 - spread, hairBottom * 0.65, backTailX, hairBottom);
+    c.quadraticCurveTo(crawl ? -6 : -1.5, hairBottom + 0.8, 2.5 + spread * 0.4, hairBottom * 0.92);
+    c.bezierCurveTo(6.5 + spread, hairBottom * 0.65, 6.5 + spread, 4, 3.5 + spread * 0.3, -3);
+    c.closePath();
+    c.fill();
+
+    c.strokeStyle = hairMain;
+    c.lineCap = 'round';
+    if (stage1 > 0.1) {
+      c.lineWidth = 1.3;
+      c.beginPath();
+      c.moveTo(-7 - spread * 0.4, 5);
+      c.quadraticCurveTo(-11 - spread - stage1 * 2, Math.min(hairBottom, 11 + wave), -9 - spread, Math.min(hairBottom, 16));
+      c.stroke();
+    }
+    if (stage2 > 0.1) {
+      c.lineWidth = 1.4;
+      c.beginPath();
+      c.moveTo(-6 - spread * 0.4, 2);
+      c.quadraticCurveTo(-12 - spread - stage2 * 2.5, 4 - wave, -13 - spread, Math.min(hairBottom, 8.5));
+      c.stroke();
+    }
+    if (stage3 > 0.1 && !crawl) {
+      c.lineWidth = 1.5;
+      c.beginPath();
+      c.moveTo(-5, -1);
+      c.quadraticCurveTo(-12 - stage3 * 2.5, -2 + wave, -13.5 - stage3 * 2, 2.5);
+      c.moveTo(4 + spread * 0.5, 8);
+      c.quadraticCurveTo(8.5 + spread + stage3 * 2, Math.min(hairBottom, 12 - wave), 7.5 + spread, Math.min(hairBottom, 16));
+      c.stroke();
+    }
+    c.restore();
+  }
+
+  function drawHead(c, hx, hy, tilt, ratio, isF, rest, crawl) {
+    const skin = '#f5cbb4', skinShadow = '#dfa78c';
+    const hairMain = isF ? '#b85335' : '#4a3728';
+    const hairLight = isF ? '#e07a5f' : '#6e533e';
+
+    const mess1 = smoothstep(0.20, 0.48, ratio);
+    const mess2 = smoothstep(0.48, 0.74, ratio);
+    const mess3 = smoothstep(0.74, 0.94, ratio);
+    const fatigue = smoothstep(0.15, 0.90, ratio);
+    const look = crawl ? 0.12 : phys.lookAtUser;
+
+    c.save();
+    c.translate(hx, hy);
+    c.rotate(tilt * (1 - look * 0.45));
+
+    c.fillStyle = skinShadow;
+    c.beginPath(); c.roundRect(-2.3, 5.0, 4.6, 4.4, 2); c.fill();
+
+    const gSkin = c.createRadialGradient(1.5 * (1 - look), -2, 1, 0, 0, 8.8);
+    gSkin.addColorStop(0, '#ffe4d2');
+    gSkin.addColorStop(0.72, skin);
+    gSkin.addColorStop(1, skinShadow);
+    c.fillStyle = gSkin;
+    c.beginPath();
+    c.ellipse(0.4 * (1 - look), 0, lerp(6.7, 7.4, look), 7.7, -0.05 * (1 - look), 0, Math.PI * 2);
+    c.fill();
+
+    c.fillStyle = skinShadow;
+    if (!isF || look > 0.5) {
+      c.beginPath(); c.ellipse(lerp(-2.6, -7.2, look), 0.5, 1.4, 2.2, 0, 0, Math.PI * 2); c.fill();
+    }
+    if (look > 0.45) {
+      c.beginPath(); c.ellipse(7.2, 0.5, 1.4 * look, 2.2 * look, 0, 0, Math.PI * 2); c.fill();
+    }
+
+    if (look < 0.55) {
+      c.fillStyle = skin;
+      c.beginPath(); c.moveTo(6.0, -2.0); c.quadraticCurveTo(9.2, 0.5, 6.2, 2.1); c.closePath(); c.fill();
+    } else {
+      c.strokeStyle = skinShadow; c.lineWidth = 1.2;
+      c.beginPath(); c.arc(0.0, 1.1, 1.1, 0.15, Math.PI - 0.15); c.stroke();
+    }
+
+    const headR = 5.6;
+    const yaw = (1 - look) * (Math.PI * 0.46);
+
+    const drawProjectedEye = (eyeAngle, isFarEye) => {
+      const vis = Math.cos(eyeAngle);
+      if (vis <= 0.18) return;
+      const ex = Math.sin(eyeAngle) * headR;
+      const ey = -0.7;
+      const scaleX = Math.min(1, (vis - 0.15) / 0.55);
+
+      c.save();
+      c.translate(ex, ey);
+      if (rest) {
+        c.strokeStyle = '#1e293b'; c.lineWidth = 1.3;
+        c.beginPath(); c.arc(0, 0, 1.45 * scaleX, 0.15, Math.PI - 0.15); c.stroke();
+        c.restore(); return;
+      }
+      if (fatigue > 0.45) {
+        c.strokeStyle = `rgba(99, 102, 241, ${(fatigue - 0.45) * 0.75})`; c.lineWidth = 1.0;
+        c.beginPath(); c.arc(0, 1.15, 1.45 * scaleX, 0.2, Math.PI - 0.2); c.stroke();
+      }
+      if (phys.wink > 0 && !isFarEye) {
+        c.strokeStyle = '#1e293b'; c.lineWidth = 1.4;
+        c.beginPath(); c.arc(0, 0, 1.4 * scaleX, 0.1, Math.PI - 0.1); c.stroke();
+        c.restore(); return;
+      }
+      if (crawl || fatigue > 0.84) {
+        c.strokeStyle = '#1e293b'; c.lineWidth = 1.35;
+        c.beginPath(); c.moveTo(-1.3 * scaleX, -0.4); c.lineTo(1.3 * scaleX, 0.4); c.stroke();
+      } else {
+        const eyeH = lerp(1.65, 0.8, fatigue);
+        const eyeW = 1.3 * scaleX;
+        c.fillStyle = '#1e293b';
+        c.beginPath(); c.ellipse(0, 0, eyeW, eyeH, 0, 0, Math.PI * 2); c.fill();
+        if (scaleX > 0.45) {
+          c.fillStyle = '#ffffff';
+          c.beginPath(); c.arc(0.35 * scaleX, -0.4, 0.45 * scaleX, 0, Math.PI * 2); c.fill();
+        }
+        if (isF && scaleX > 0.4) {
+          c.strokeStyle = '#1e293b'; c.lineWidth = 1.0;
+          const dir = isFarEye ? -1 : 1;
+          c.beginPath(); c.moveTo(dir * 0.9 * scaleX, -0.7); c.lineTo(dir * 1.8 * scaleX, -1.4); c.stroke();
+        }
+      }
+      c.strokeStyle = hairMain; c.lineWidth = 1.3; c.lineCap = 'round';
+      const browSlope = (isFarEye ? -1 : 1) * fatigue * 0.55;
+      c.beginPath();
+      c.moveTo(-1.4 * scaleX, lerp(-2.0, -1.3, fatigue) - browSlope * 0.5);
+      c.lineTo(1.4 * scaleX, lerp(-2.0, -1.3, fatigue) + browSlope * 0.5);
+      c.stroke();
+      c.restore();
+    };
+
+    drawProjectedEye(yaw + 0.46, false);
+    drawProjectedEye(yaw - 0.46, true);
+
+    if (rest || (look > 0.5 && fatigue < 0.3)) {
+      c.fillStyle = 'rgba(244, 63, 94, 0.30)';
+      c.beginPath(); c.ellipse(Math.sin(yaw + 0.46) * headR + 0.4, 1.4, 1.4, 0.8, 0, 0, Math.PI * 2); c.fill();
+      if (look > 0.55) {
+        c.beginPath(); c.ellipse(Math.sin(yaw - 0.46) * headR - 0.4, 1.4, 1.4, 0.8, 0, 0, Math.PI * 2); c.fill();
+      }
+    }
+
+    const mouthX = Math.sin(yaw) * (headR * 0.82);
+    c.strokeStyle = '#7c2d12'; c.lineWidth = 1.25;
+    if (rest) {
+      c.beginPath(); c.arc(mouthX, 3.1, 1.6, 0.15, Math.PI - 0.15); c.stroke();
+    } else if (crawl) {
+      c.beginPath(); c.arc(mouthX, 4.1, 1.4, Math.PI, 0); c.stroke();
+      c.fillStyle = '#fb7185'; c.beginPath(); c.ellipse(mouthX + 0.3, 4.6, 1.0, 1.5, 0.2, 0, Math.PI * 2); c.fill();
+    } else {
+      const smile = lerp(1.4, -1.1, fatigue);
+      c.beginPath(); c.moveTo(mouthX - 1.4, 3.8); c.quadraticCurveTo(mouthX, 3.8 + smile, mouthX + 1.5, 3.7); c.stroke();
+    }
+
+    c.fillStyle = hairMain;
+    if (isF) {
+      c.beginPath();
+      c.moveTo(-7.2, 6.5);
+      c.bezierCurveTo(-8.2, -3.5, -5.5, -9.2, 0.5, -9.0);
+      c.bezierCurveTo(6.0, -8.8, 7.6, -4.5, 6.8, -1.8);
+      c.quadraticCurveTo(3.5, -5.2, -1.2, -4.2);
+      c.quadraticCurveTo(-3.6, -1.5, -3.2, 6.5);
+      c.closePath();
+      c.fill();
+
+      if (look > 0.45) {
+        c.save();
+        c.globalAlpha = smoothstep(0.45, 0.75, look);
+        c.beginPath();
+        c.moveTo(4.2, -4.5); c.quadraticCurveTo(7.8, -2.0, 7.2, 6.5);
+        c.lineTo(4.5, 6.5); c.quadraticCurveTo(4.8, 0.0, 3.2, -3.5);
+        c.closePath(); c.fill();
+        c.restore();
+      }
+      c.strokeStyle = hairLight; c.lineWidth = 1.2; c.lineCap = 'round';
+      c.beginPath(); c.moveTo(-4.8, -4.2); c.quadraticCurveTo(-1.0, -7.8, 4.2, -5.5); c.stroke();
+    } else {
+      c.beginPath();
+      c.moveTo(-6.4, 2.0);
+      c.bezierCurveTo(-7.6, -6.5, -3.0, -10.6, 3.5, -9.8);
+      c.bezierCurveTo(8.2, -9.0, 8.2, -4.5, 6.4, -2.8);
+      c.quadraticCurveTo(3.0, -5.4, -1.5, -4.4);
+      c.quadraticCurveTo(-4.5, -3.2, -6.4, 2.0);
+      c.closePath();
+      c.fill();
+
+      c.strokeStyle = hairLight; c.lineWidth = 1.2; c.lineCap = 'round';
+      c.beginPath(); c.moveTo(-3.0, -6.8); c.quadraticCurveTo(1.5, -8.8, 5.5, -6.8); c.stroke();
+    }
+
+    const wave = Math.sin(phys.walkPhase * 1.6) * 1.1;
+    c.strokeStyle = hairMain; c.fillStyle = hairMain; c.lineCap = 'round';
+
+    if (mess1 > 0.05) {
+      c.lineWidth = 1.25;
+      c.beginPath();
+      c.moveTo(-2.5, -7.8); c.quadraticCurveTo(-3.5, -9.8 - mess1 * 2.2 + wave * 0.4, -5.0 - mess1 * 1.5, -9.5 - mess1 * 1.5);
+      c.moveTo(3.2, -7.2); c.quadraticCurveTo(5.0, -9.0 - mess1 * 1.8 - wave * 0.4, 6.2 + mess1 * 1.2, -8.0 - mess1);
+      c.stroke();
+    }
+    if (mess2 > 0.05) {
+      c.lineWidth = 1.4;
+      c.beginPath();
+      c.moveTo(0.0, -8.2); c.quadraticCurveTo(1.0 + wave * 0.6, -11.5 - mess2 * 3.0, 2.8 + mess2 * 2, -11.0 - mess2 * 2.5);
+      c.moveTo(-5.5, -5.0); c.quadraticCurveTo(-8.5 - mess2 * 2.5, -6.5 + wave * 0.6, -9.5 - mess2 * 2, -4.0);
+      c.moveTo(1.5, -5.2); c.quadraticCurveTo(2.2, -3.8 - mess2 * 0.5, 0.8, -3.0);
+      c.stroke();
+    }
+    if (mess3 > 0.05) {
+      c.beginPath();
+      c.moveTo(-4.0, -7.2);
+      c.quadraticCurveTo(-6.5 - mess3 * 3.5, -13.0 - mess3 * 3.5 + wave, -1.8, -8.0);
+      c.quadraticCurveTo(-0.5 + wave, -15.0 - mess3 * 4.0, 2.5, -7.8);
+      c.quadraticCurveTo(6.5 + mess3 * 3.5, -13.5 - mess3 * 3.0 - wave, 5.2, -6.5);
+      c.closePath(); c.fill();
+
+      c.lineWidth = 1.45;
+      c.beginPath();
+      c.moveTo(-1.0, -8.5); c.bezierCurveTo(-2.5, -14.0 - mess3 * 3, 1.5, -15.5 - mess3 * 4, -1.5 + wave, -17.0 - mess3 * 3);
+      c.moveTo(3.5, -7.5); c.quadraticCurveTo(8.5 + mess3 * 3, -11.0 - wave, 10.5 + mess3 * 2.5, -8.0);
+      c.moveTo(-6.0, -3.5); c.quadraticCurveTo(-10.5 - mess3 * 3, -3.0 + wave, -11.5 - mess3 * 2, 0.5);
+      c.stroke();
+    }
+
+    if (fatigue > 0.72 && !rest) {
+      c.fillStyle = '#38bdf8';
+      c.beginPath();
+      c.moveTo(-5.5, -2.5); c.quadraticCurveTo(-4.2, 0, -5.5, 0.8); c.quadraticCurveTo(-6.8, 0, -5.5, -2.5);
+      c.fill();
+    }
+    c.restore();
+  }
+  function drawOutfitTorso(c, hipX, hipY, midX, midY, shX, shY, slouch, fatigue, isF, hasJacket, rest) {
+    const ang = Math.atan2(shY - hipY, shX - hipX) + Math.PI / 2;
+    const len = Math.hypot(shX - hipX, shY - hipY);
+
+    c.save();
+    c.translate(hipX, hipY);
+    c.rotate(ang);
+
+    if (isF) {
+      const gBlouse = c.createLinearGradient(-6, -len, 6, 0);
+      gBlouse.addColorStop(0, '#fdf4ff');
+      gBlouse.addColorStop(1, '#e9d5ff');
+      c.fillStyle = gBlouse;
+      c.beginPath();
+      c.moveTo(-4.4, 0.5);
+      c.bezierCurveTo(-3.4, -len * 0.45, -6.2, -len * 0.75, -5.2, -len + 0.8);
+      c.quadraticCurveTo(0, -len - 1.5, 5.2, -len + 0.8);
+      c.bezierCurveTo(6.2, -len * 0.75, 3.4, -len * 0.45, 4.4, 0.5);
+      c.closePath();
+      c.fill();
+
+      c.fillStyle = '#f43f5e';
+      c.beginPath(); c.arc(2.2, -len + 2.5, 1.3, 0, Math.PI * 2); c.fill();
+
+      if (hasJacket) {
+        const gJack = c.createLinearGradient(-7, -len, 7, 2);
+        gJack.addColorStop(0, '#8b5cf6');
+        gJack.addColorStop(1, '#5b21b6');
+        c.fillStyle = gJack;
+        c.beginPath();
+        c.moveTo(-5.4, 2.5);
+        c.bezierCurveTo(-4.0, -len * 0.45, -6.8, -len * 0.78, -5.6, -len + 0.5);
+        c.quadraticCurveTo(-1.5, -len - 1.5, 2.2, -len + 0.2);
+        c.quadraticCurveTo(4.6, -len * 0.55, 2.0, 2.5);
+        c.closePath();
+        c.fill();
+
+        c.fillStyle = '#a78bfa';
+        c.beginPath();
+        c.moveTo(2.2, -len + 0.2);
+        c.quadraticCurveTo(4.8, -len * 0.65, 2.0, -len * 0.45);
+        c.closePath();
+        c.fill();
+      } else {
+        c.fillStyle = '#1e1b4b';
+        c.beginPath(); c.roundRect(-4.6, -1.4, 9.2, 2.0, 1); c.fill();
+        c.fillStyle = '#fbbf24';
+        c.beginPath(); c.roundRect(1.8, -1.6, 2.2, 2.4, 0.8); c.fill();
+
+        if (!rest) {
+          c.fillStyle = '#312e81';
+          c.beginPath();
+          c.moveTo(-4.8, 0.4);
+          c.quadraticCurveTo(0, 0.8, 4.8, 0.4);
+          c.quadraticCurveTo(5.2, 5.0, 4.2, 9.5);
+          c.quadraticCurveTo(0, 10.2, -4.2, 9.5);
+          c.quadraticCurveTo(-5.2, 5.0, -4.8, 0.4);
+          c.closePath();
+          c.fill();
+        }
+      }
+    } else {
+      const gShirt = c.createLinearGradient(-6, -len, 6, 0);
+      gShirt.addColorStop(0, '#ffffff');
+      gShirt.addColorStop(1, '#cbd5e1');
+      c.fillStyle = gShirt;
+      c.beginPath();
+      c.moveTo(-4.8, 0.5);
+      c.bezierCurveTo(-5.2, -len * 0.4, -6.6, -len * 0.8, -5.4, -len + 1.0);
+      c.quadraticCurveTo(0, -len - 1.6, 5.4, -len + 1.0);
+      c.bezierCurveTo(6.6, -len * 0.8, 5.2, -len * 0.4, 4.8, 0.5);
+      c.closePath();
+      c.fill();
+
+      c.fillStyle = '#ffffff';
+      c.beginPath();
+      c.moveTo(1.4, -len + 0.2); c.quadraticCurveTo(3.8, -len + 0.4, 5.5, -len + 1.2); c.lineTo(3.0, -len + 3.6);
+      c.closePath();
+      c.fill();
+
+      c.save();
+      c.translate(3.3, -len + 1.6);
+      c.rotate(phys.tieAngle + fatigue * 0.35);
+      c.fillStyle = '#e11d48';
+      c.beginPath();
+      c.moveTo(-1.2, 0); c.lineTo(1.2, 0); c.lineTo(1.9, 9.2); c.lineTo(0, 11.4); c.lineTo(-1.9, 9.2);
+      c.closePath();
+      c.fill();
+      c.restore();
+
+      c.fillStyle = '#0f172a';
+      c.beginPath(); c.roundRect(-5.0, -1.4, 10.0, 2.2, 1.1); c.fill();
+      c.fillStyle = '#94a3b8';
+      c.beginPath(); c.roundRect(2.0, -1.6, 2.4, 2.6, 0.8); c.fill();
+
+      if (fatigue > 0.55 && !hasJacket) {
+        c.fillStyle = '#e2e8f0';
+        c.beginPath();
+        c.moveTo(0.8, 0.8); c.quadraticCurveTo(3.4, 4.2, 5.2, 1.1);
+        c.closePath();
+        c.fill();
+      }
+
+      if (hasJacket) {
+        const gSuit = c.createLinearGradient(-7, -len, 7, 3);
+        gSuit.addColorStop(0, '#3b66a3');
+        gSuit.addColorStop(1, '#1e3a63');
+        c.fillStyle = gSuit;
+        c.beginPath();
+        c.moveTo(-5.8, 3.2);
+        c.bezierCurveTo(-6.2, -len * 0.4, -7.2, -len * 0.8, -5.8, -len + 0.6);
+        c.quadraticCurveTo(-1.8, -len - 1.6, 2.0, -len + 0.2);
+        c.quadraticCurveTo(4.4, -len * 0.5, 2.2, 3.2);
+        c.quadraticCurveTo(-1.8, 4.2, -5.8, 3.2);
+        c.closePath();
+        c.fill();
+
+        c.fillStyle = '#4f83cc';
+        c.beginPath();
+        c.moveTo(2.0, -len + 0.2);
+        c.quadraticCurveTo(4.8, -len * 0.6, 1.9, -len * 0.42);
+        c.closePath();
+        c.fill();
+
+        c.fillStyle = '#0f172a';
+        c.beginPath(); c.arc(2.4, -len * 0.32, 0.9, 0, Math.PI * 2); c.fill();
+      }
+    }
+
+    c.restore();
+  }
+
+  function drawClothedArm(c, shX, shY, elbX, elbY, handX, handY, isF, hasJacket, isFront) {
+    const colSkin = '#f5cbb4', colSkinHi = '#ffe4d4';
+    const colSuit = isF ? '#7c3aed' : '#2b548e';
+    const colSuitHi = isF ? '#a78bfa' : '#4f83cc';
+    const colShirt = isF ? '#fae8ff' : '#f1f5f9';
+
+    if (hasJacket) {
+      drawContinuousLimb(c, shX, shY, elbX, elbY, handX, handY, 3.3, 2.8, 2.4, colSuit, isFront ? colSuitHi : null);
+      c.fillStyle = '#ffffff';
+      c.beginPath(); c.arc(handX, handY, 2.2, 0, Math.PI * 2); c.fill();
+      c.fillStyle = colSkin;
+      c.beginPath(); c.arc(handX + 1.0, handY + 0.6, 2.1, 0, Math.PI * 2); c.fill();
+    } else {
+      drawContinuousLimb(c, elbX, elbY, (elbX + handX) * 0.5, (elbY + handY) * 0.5, handX, handY, 2.4, 2.1, 1.8, colSkin, isFront ? colSkinHi : null);
+      drawContinuousLimb(c, shX, shY, (shX + elbX) * 0.5, (shY + elbY) * 0.5, elbX, elbY, 3.2, 3.0, 2.8, colShirt, '#ffffff');
+      c.fillStyle = isF ? '#e9d5ff' : '#cbd5e1';
+      c.beginPath(); c.arc(elbX, elbY, 2.9, 0, Math.PI * 2); c.fill();
+      c.fillStyle = colSkin;
+      c.beginPath(); c.arc(handX + 0.8, handY + 0.6, 2.0, 0, Math.PI * 2); c.fill();
+    }
+  }
+
+  function drawCharacter(c, groundY, centerX, ratio, isRest) {
+    const isF = state.gender === 'female';
+    const fatigue = smoothstep(0.15, 0.90, ratio);
+    const crawlBlend = smoothstep(0.89, 0.94, ratio);
+    const hasJacket = ratio < 0.22 && !isRest;
+    const hasCoffee = ratio < 0.20 && !isRest;
+
+    const colLeg = isF ? '#2e2559' : '#1e293b';
+    const colLegHi = isF ? '#4c3f8c' : '#475569';
+    const rThigh = isF ? 3.8 : 4.5;
+    const rKnee = isF ? 2.9 : 3.7;
+    const rAnkle = isF ? 2.1 : 2.9;
+    const colBag = isF ? '#e11d48' : '#b45309';
+
+    c.fillStyle = 'rgba(0,0,0,0.42)';
+    c.beginPath();
+    c.ellipse(centerX, groundY, lerp(12, 23, crawlBlend), 2.6, 0, 0, Math.PI * 2);
+    c.fill();
+
+    if (isRest) {
+      const hipX = centerX - 3, hipY = groundY - 12;
+      const shX = hipX - 1, shY = hipY - 16;
+      const headX = shX + 1, headY = shY - 8.5;
+
+      if (isF) drawFemaleBackHair(c, headX, headY, 0.05, ratio, phys.lookAtUser, groundY, false);
+
+      drawContinuousLimb(c, hipX - 1, hipY, hipX + 9, hipY + 3, hipX + 11, groundY - 2, rThigh, rKnee, rAnkle, colLeg, null);
+      drawShoe(c, hipX + 11, groundY - 2, 0.1, isF);
+
+      drawContinuousLimb(c, hipX + 1, hipY, hipX + 11, hipY + 2, hipX + 13, groundY - 2, rThigh, rKnee, rAnkle, colLeg, colLegHi);
+      drawShoe(c, hipX + 13, groundY - 2, 0, isF);
+
+      drawOutfitTorso(c, hipX, hipY, hipX, hipY - 8, shX, shY, 0, 0, isF, false, true);
+      drawHead(c, headX, headY, 0.05 + Math.sin(phys.breath) * 0.03, ratio, isF, true, false);
+
+      const elbX = shX + 3, elbY = shY + 7.5;
+      const handX = shX + 10.5, handY = shY + 6.5;
+      drawClothedArm(c, shX, shY + 1.5, elbX, elbY, handX, handY, isF, false, true);
+
+      c.fillStyle = '#68b88e';
+      c.beginPath(); c.roundRect(handX + 1, handY - 4, 6, 6.5, 1.5); c.fill();
+      phys.steam.forEach(p => {
+        c.fillStyle = `rgba(255,255,255,${p.alpha * 0.65})`;
+        c.beginPath(); c.arc(handX + 4 + p.x, handY - 6 - p.y, p.r, 0, Math.PI * 2); c.fill();
+      });
+      return;
+    }
+
+    if (crawlBlend > 0.5) {
+      const ph = phys.walkPhase * 0.65;
+      const bodyY = groundY - 12.5 + Math.sin(ph * 2) * 1.1;
+      const hipX = centerX - 11, shX = centerX + 7.5;
+      const headX = shX + 9, headY = bodyY + 1.5;
+
+      if (isF) drawFemaleBackHair(c, headX, headY, 0.28, ratio, 0.12, groundY, true);
+
+      const knee1X = hipX - 4 + Math.sin(ph) * 4, knee1Y = groundY - 3;
+      drawContinuousLimb(c, hipX, bodyY + 1, knee1X, knee1Y, knee1X - 7, groundY - 2, rThigh, rKnee, rAnkle, colLeg, null);
+      drawShoe(c, knee1X - 7, groundY - 2, -0.3, isF);
+
+      const knee2X = hipX - 2 - Math.sin(ph) * 4, knee2Y = groundY - 2.5;
+      drawContinuousLimb(c, hipX + 1, bodyY + 1, knee2X, knee2Y, knee2X - 7, groundY - 2, rThigh, rKnee, rAnkle, colLeg, colLegHi);
+      drawShoe(c, knee2X - 7, groundY - 2, -0.3, isF);
+
+      drawOutfitTorso(c, hipX, bodyY, (hipX + shX) / 2, bodyY, shX, bodyY - 1, 1.4, 1.0, isF, false, false);
+
+      c.save();
+      c.translate((hipX + shX) / 2 - 2, bodyY - 6);
+      c.rotate(-0.1 + Math.sin(ph) * 0.06);
+      c.fillStyle = colBag;
+      c.beginPath(); c.roundRect(-5, -3.5, 10, 6.5, 2.5); c.fill();
+      c.restore();
+
+      const hand1X = shX + 6.5 - Math.sin(ph) * 5;
+      drawClothedArm(c, shX, bodyY + 1, shX + 3, bodyY + 5, hand1X, groundY - 2.2, isF, false, false);
+      const hand2X = shX + 6.5 + Math.sin(ph) * 5;
+      drawClothedArm(c, shX, bodyY + 1, shX + 3, bodyY + 5, hand2X, groundY - 2.2, isF, false, true);
+
+      drawHead(c, headX, headY, 0.28 + Math.sin(ph) * 0.05, ratio, isF, false, true);
+      return;
+    }
+
+    const ph = phys.walkPhase;
+    const stride = lerp(0.62, 0.28, fatigue);
+    const bounce = Math.abs(Math.sin(ph)) * lerp(2.4, 0.8, fatigue);
+    const slouch = lerp(0.02, 0.48, fatigue);
+
+    const hipX = centerX;
+    const hipY = groundY - 21.5 + bounce + fatigue * 2.5;
+
+    const spineLen = 16.0;
+    const midX = hipX + Math.sin(slouch * 0.65) * (spineLen * 0.5);
+    const midY = hipY - Math.cos(slouch * 0.65) * (spineLen * 0.5);
+    const shX = midX + Math.sin(slouch * 1.25) * (spineLen * 0.5);
+    const shY = midY - Math.cos(slouch * 1.25) * (spineLen * 0.5);
+
+    const headX = shX + Math.sin(slouch * 1.1) * 3.5 + 1;
+    const headY = shY - 8.5 + fatigue * 2.2;
+
+    if (isF) drawFemaleBackHair(c, headX, headY, slouch * 0.65, ratio, phys.lookAtUser, groundY, false);
+
+    const thighLen = 9.5, shinLen = 9.5;
+    const drawLeg = (phaseOffset, isFront) => {
+      const a1 = Math.sin(ph + phaseOffset) * stride + slouch * 0.25;
+      const kneeBend = Math.max(0, Math.sin(ph + phaseOffset + 1.1)) * lerp(0.72, 0.3, fatigue) + fatigue * 0.18;
+      const kx = hipX + Math.sin(a1) * thighLen;
+      const ky = hipY + Math.cos(a1) * thighLen;
+      const a2 = a1 - kneeBend;
+      const fx = kx + Math.sin(a2) * shinLen;
+      const fy = Math.min(groundY - 2, ky + Math.cos(a2) * shinLen);
+
+      drawContinuousLimb(c, hipX, hipY, kx, ky, fx, fy, rThigh, rKnee, rAnkle, colLeg, isFront ? colLegHi : null);
+      drawShoe(c, fx, fy, a2 * 0.4, isF);
+    };
+
+    drawLeg(Math.PI, false);
+
+    const backSwing = Math.sin(ph + Math.PI) * lerp(0.88, 0.35, fatigue);
+    const elbBackX = shX + Math.sin(backSwing) * 7.5;
+    const elbBackY = shY + Math.cos(backSwing) * 7.5;
+    const foreBackAngle = backSwing + Math.max(0, Math.sin(ph + Math.PI)) * 0.35;
+    const handBackX = elbBackX + Math.sin(foreBackAngle) * 7.0;
+    const handBackY = elbBackY + Math.cos(foreBackAngle) * 7.0;
+    drawClothedArm(c, shX, shY + 1.5, elbBackX, elbBackY, handBackX, handBackY, isF, hasJacket, false);
+
+    c.save();
+    c.translate(handBackX, handBackY + 1.5);
+    c.rotate(backSwing * 0.45);
+    c.fillStyle = colBag;
+    c.beginPath(); c.roundRect(-4.5, 0, 9.5, 7.2, 2.5); c.fill();
+    c.restore();
+
+    drawLeg(0, true);
+    drawOutfitTorso(c, hipX, hipY, midX, midY, shX, shY, slouch, fatigue, isF, hasJacket, false);
+    drawHead(c, headX, headY, slouch * 0.65, ratio, isF, false, false);
+
+    if (hasCoffee) {
+      const salute = phys.lookAtUser * 3.2;
+      const coffeeWave = Math.sin(ph * 2) * 0.8;
+      const elbX = shX + 2.0, elbY = shY + 7.2 - salute * 0.4;
+      const handX = shX + 9.2 + salute * 0.5, handY = shY + 6.0 - salute + coffeeWave;
+      drawClothedArm(c, shX, shY + 1.5, elbX, elbY, handX, handY, isF, hasJacket, true);
+
+      c.fillStyle = '#f8fafc';
+      c.beginPath(); c.roundRect(handX + 0.5, handY - 5, 5.5, 7, 1.4); c.fill();
+      c.fillStyle = '#d97706';
+      c.fillRect(handX + 0.2, handY - 5.5, 6.1, 1.8);
+      phys.steam.forEach(p => {
+        c.fillStyle = `rgba(255,255,255,${p.alpha * 0.65})`;
+        c.beginPath(); c.arc(handX + 3 + p.x, handY - 7 - p.y, p.r, 0, Math.PI * 2); c.fill();
+      });
+    } else if (fatigue > 0.72) {
+      const elbX = shX - 4.5, elbY = shY + 6.5;
+      const handX = midX - 2.0, handY = midY + 1.5;
+      drawClothedArm(c, shX, shY + 1.5, elbX, elbY, handX, handY, isF, hasJacket, true);
+    } else {
+      const fSwing = Math.sin(ph) * lerp(0.92, 0.40, fatigue);
+      const elbowBend = Math.max(0.1, Math.sin(ph) * 0.55 + 0.25);
+      const elbX = shX + Math.sin(fSwing) * 7.5;
+      const elbY = shY + 1.5 + Math.cos(fSwing) * 7.5;
+      const foreAngle = fSwing + elbowBend;
+      const handX = elbX + Math.sin(foreAngle) * 7.0;
+      const handY = elbY + Math.cos(foreAngle) * 7.0;
+      drawClothedArm(c, shX, shY + 1.5, elbX, elbY, handX, handY, isF, hasJacket, true);
+    }
+  }
+  let latestMetrics = null;
+
   function getShiftMetrics() {
     const now = new Date();
     const nowMin = now.getHours() * 60 + now.getMinutes() + now.getSeconds() / 60;
     const startMin = timeToMin(state.start);
     let endMin = timeToMin(state.end);
-    if (endMin <= startMin) endMin += 1440; // поддержка смен с переходом за полночь
+    if (endMin <= startMin) endMin += 1440;
 
     let curMin = nowMin;
     if (curMin < startMin - 180 && endMin > 1440) curMin += 1440;
@@ -283,40 +789,29 @@
     const clampedRatio = Math.max(0, Math.min(1, rawRatio));
     const pct = Math.round(clampedRatio * 100);
 
-    // Определение стадии усталости (0..4)
-    let stage = 0;
     let moodText = '☕ Бодрый старт дня';
     if (rawRatio < 0) {
-      stage = 0;
       moodText = `⏳ До старта смены: ${formatDurationMin(startMin - curMin)}`;
     } else if (rawRatio >= 1) {
-      stage = 4;
       moodText = '🏠 Смена окончена! Пора домой';
     } else if (clampedRatio < 0.20) {
-      stage = 0;
       moodText = '☕ Утренний заряд и кофе';
     } else if (clampedRatio < 0.50) {
-      stage = 1;
       moodText = '💼 Пиджак снят — рабочий темп';
     } else if (clampedRatio < 0.75) {
-      stage = 2;
-      moodText = '👔 После обеда — легкая усталость';
+      moodText = '👔 После обеда — нарастает усталость';
     } else if (clampedRatio < 0.92) {
-      stage = 3;
       moodText = '🌀 Вечерний марафон — силы на исходе';
     } else {
-      stage = 4;
       moodText = '🐢 Финишная прямая — ползком к дому!';
     }
 
-    // Проверка, не идет ли сейчас отдых в основном таймере
     const timerModeEl = document.querySelector('.fw-t-mode.rest');
     const isResting = Boolean(timerModeEl && timerModeEl.offsetParent !== null);
     if (isResting && rawRatio >= 0 && rawRatio < 1) {
       moodText = '🍵 Привал — идёт время отдыха';
     }
 
-    // Сборка всех столбов-вех на шкале
     const milestones = [];
     const pushMilestone = (id, timeStr, title, icon, desc, isSystem = false, isHome = false) => {
       let m = timeToMin(timeStr);
@@ -355,7 +850,6 @@
       pct,
       clampedRatio,
       rawRatio,
-      stage,
       moodText,
       isResting,
       milestones,
@@ -366,8 +860,9 @@
   function renderDock() {
     if (!rootEl) return;
     const m = getShiftMetrics();
+    latestMetrics = m;
     const fillPct = (m.clampedRatio * 100).toFixed(2);
-    const charLeft = Math.max(2, Math.min(98, m.clampedRatio * 100)).toFixed(2);
+    const charLeft = Math.max(2.5, Math.min(97.5, m.clampedRatio * 100)).toFixed(2);
 
     const postsHtml = m.milestones.map(ms => {
       const cls = ['sw-post'];
@@ -397,11 +892,14 @@
           ${postsHtml}
           <div class="sw-walker" style="left:${charLeft}%" data-act="walker-click">
             <div class="sw-mood-bubble">${esc(m.moodText)}</div>
-            ${buildCharacterSvg(m.stage, state.gender, m.isResting)}
+            <canvas id="sw-walker-cv" width="68" height="60"></canvas>
           </div>
         </div>
       </div>
     `;
+
+    canvasEl = rootEl.querySelector('#sw-walker-cv');
+    ctx = canvasEl ? canvasEl.getContext('2d') : null;
 
     rootEl.querySelector('[data-act="open-cfg"]').onclick = e => {
       e.stopPropagation();
@@ -409,6 +907,8 @@
     };
     rootEl.querySelector('[data-act="walker-click"]').onclick = e => {
       e.stopPropagation();
+      phys.lookHold = 2.6;
+      if (m.clampedRatio < 0.35 && !m.isResting) phys.wink = 0.45;
       togglePopover({ type: 'settings' });
     };
     rootEl.querySelectorAll('[data-ms-id]').forEach(el => {
@@ -418,7 +918,64 @@
       };
     });
   }
-  // --- Всплывающие карточки (детали столба-вехи и настройки смены) ---
+
+  function animLoop(now) {
+    rafId = requestAnimationFrame(animLoop);
+    if (!state.visible || document.visibilityState !== 'visible' || !ctx || !canvasEl) {
+      lastFrameTime = now;
+      return;
+    }
+
+    const dt = Math.min(0.05, Math.max(0.001, (now - (lastFrameTime || now)) / 1000));
+    lastFrameTime = now;
+
+    const m = latestMetrics || getShiftMetrics();
+    const ratio = m.clampedRatio;
+    const isRest = m.isResting;
+    const fatigue = smoothstep(0.15, 0.90, ratio);
+    const speed = isRest ? 0 : lerp(5.8, 2.8, fatigue);
+
+    phys.walkPhase += dt * speed;
+    phys.breath += dt * 2.4;
+
+    if (phys.lookHold > 0) {
+      phys.lookHold -= dt;
+      phys.lookAtUser = Math.min(1, phys.lookAtUser + dt * 4.5);
+    } else {
+      phys.lookAtUser = Math.max(0, phys.lookAtUser - dt * 3.8);
+      phys.lookTimer -= dt;
+      if (phys.lookTimer <= 0) {
+        phys.lookHold = 2.0 + Math.random() * 1.2;
+        phys.lookTimer = 5.0 + Math.random() * 4.5;
+        if (ratio < 0.35 && !isRest && Math.random() < 0.65) phys.wink = 0.4;
+      }
+    }
+    if (phys.wink > 0) phys.wink = Math.max(0, phys.wink - dt);
+
+    const impulse = isRest ? 0 : Math.sin(phys.walkPhase * 2) * lerp(2.4, 0.8, fatigue);
+    const targetHair = isRest ? 0.05 : lerp(0.18, 0.35, fatigue);
+    phys.hairVel += ((targetHair - phys.hairAngle) * 28 - phys.hairVel * 5.5 + impulse) * dt;
+    phys.hairAngle += phys.hairVel * dt;
+
+    phys.tieVel += ((-phys.tieAngle) * 32 - phys.tieVel * 5.0 - impulse * 1.3) * dt;
+    phys.tieAngle += phys.tieVel * dt;
+
+    if ((ratio < 0.20 || isRest) && Math.random() < dt * 4) {
+      phys.steam.push({ x: (Math.random() - 0.5) * 2, y: 0, r: 1.2 + Math.random(), alpha: 0.9 });
+    }
+    for (let i = phys.steam.length - 1; i >= 0; i--) {
+      const p = phys.steam[i];
+      p.y += dt * 11;
+      p.x += Math.sin(p.y * 0.4) * dt * 4;
+      p.r += dt * 1.4;
+      p.alpha -= dt * 0.75;
+      if (p.alpha <= 0) phys.steam.splice(i, 1);
+    }
+
+    ctx.clearRect(0, 0, canvasEl.width, canvasEl.height);
+    drawCharacter(ctx, 57, 34, ratio, isRest);
+  }
+
   function closePopover() {
     activePopover = null;
     const old = document.getElementById('sw-popover');
@@ -634,11 +1191,12 @@
     });
 
     setBarVisible(state.visible);
+    if (!rafId) rafId = requestAnimationFrame(animLoop);
     tickTimer = setInterval(() => {
       if (state.visible && document.visibilityState === 'visible') {
         renderDock();
       }
-    }, 10000);
+    }, 15000);
   }
 
   if (document.readyState === 'loading') {
