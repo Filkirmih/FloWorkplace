@@ -1491,3 +1491,38 @@ input[type="range"].rest-slider::-moz-range-thumb { background: var(--rest); }
   font-size: 11.5px !important;
   color: var(--text) !important;
 }
+/* =========================================================================
+   ИСПРАВЛЕНИЕ РЕЖИМА «ПУЛЬТ» (MINI) ДЛЯ ТАЙМЕРА, МУЗЫКИ И РАДИО
+   ========================================================================= */
+/* 1. Таймер в режиме «Пульт»: оставляем вкладки, статус, циферблат и кнопки */
+.fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-tabs {
+  display: grid !important;
+}
+.fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-wrap {
+  display: flex !important;
+  justify-content: center;
+  gap: 5px;
+}
+.fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-disp-wrap {
+  max-height: 54px;
+}
+.fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-svg {
+  height: 46px;
+}
+.fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-box,
+.fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-vol,
+.fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-sets,
+.fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-log {
+  display: none !important;
+}
+
+/* 2. Моя музыка и Онлайн-радио в режиме «Пульт»: оставляем верхнюю панель действий */
+.fw-widget[data-widget-id="player"][data-size="mini"] .pc-top-slot,
+.fw-widget[data-widget-id="radio"][data-size="mini"] .pc-top-slot {
+  display: flex !important;
+  min-height: 0 !important;
+}
+.fw-widget[data-widget-id="player"][data-size="mini"] .pc-top-slot .mp-bar:nth-child(2),
+.fw-widget[data-widget-id="radio"][data-size="mini"] .r-genres {
+  display: none !important;
+}
