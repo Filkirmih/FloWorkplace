@@ -24,31 +24,29 @@
   let lastFrameTime = 0;
 
   let lastSpokenKey = '';
-  let activeCallBadge = '';
-  let callBadgeTimer = null;
   let cachedVoices = [];
   let acCtx = null;
 
   const NON_HUMAN_LEXICON = {
-    start:   { urgent: false, word: 'Бэ-лло! Ла-бу-да!',        badge: '🚀 Старт смены' },
-    lunch:   { urgent: true,  word: 'Па-па-я-я! Ням-ба-на-на!', badge: '🍲 Пора на обед!' },
-    meeting: { urgent: true,  word: 'Би-до! Би-до! Ту-лу-ла!',  badge: '📅 Встреча / Совещание!' },
-    end:     { urgent: true,  word: 'Уи-и-и-ха! Чао-ба-мби-но!',badge: '🏁 Смена окончена!' },
-    poke:    { urgent: false, word: 'Пу-па-йе? Хи-хи!',         badge: '' }
+    start:   { urgent: false, word: 'Бэ-лло! Ла-бу-да!' },
+    lunch:   { urgent: true,  word: 'Па-па-я-я! Ням-ба-на-на!' },
+    meeting: { urgent: true,  word: 'Би-до! Би-до! Ту-лу-ла!' },
+    end:     { urgent: true,  word: 'Уи-и-и-ха! Чао-ба-мби-но!' },
+    poke:    { urgent: false, word: 'Пу-па-йе? Хи-хи!' }
   };
 
-  function refreshVoices() {
+  function loadVoices() {
     if ('speechSynthesis' in window) {
       cachedVoices = window.speechSynthesis.getVoices() || [];
     }
   }
   if ('speechSynthesis' in window) {
-    refreshVoices();
-    window.speechSynthesis.onvoiceschanged = refreshVoices;
+    loadVoices();
+    window.speechSynthesis.onvoiceschanged = loadVoices;
   }
 
   function pickVoiceForGender(gender) {
-    if (!cachedVoices.length) refreshVoices();
+    if (!cachedVoices.length) loadVoices();
     const ru = cachedVoices.filter(v => /ru/i.test(v.lang));
     const pool = ru.length ? ru : cachedVoices;
     if (!pool.length) return null;
@@ -61,23 +59,8 @@
     }
     return pool.find(v => maleRx.test(v.name)) || pool.find(v => !femaleRx.test(v.name)) || pool[0];
   }
-  function showCallBadge(text, durationMs = 4500) {
-    if (!text) return;
-    activeCallBadge = text;
-    clearTimeout(callBadgeTimer);
-    const el = rootEl?.querySelector('.sw-call-badge');
-    if (el) {
-      el.textContent = text;
-      el.classList.add('show');
-    }
-    callBadgeTimer = setTimeout(() => {
-      activeCallBadge = '';
-      const badgeEl = rootEl?.querySelector('.sw-call-badge');
-      if (badgeEl) badgeEl.classList.remove('show');
-    }, durationMs);
-  }
 
-  function speakFallbackAnimalCrossing(word, isUrgent) {
+  function speakFallbackSynth(word, isUrgent) {
     const Ctx = window.AudioContext || window.webkitAudioContext;
     if (!Ctx) return;
     if (!acCtx) acCtx = new Ctx();
@@ -119,11 +102,8 @@
     }
   }
 
-  function speakHero(kind = 'poke', force = false, customTitle = '') {
+  function speakNonHuman(kind = 'poke', force = false) {
     const entry = NON_HUMAN_LEXICON[kind] || NON_HUMAN_LEXICON.poke;
-    if (entry.badge || customTitle) {
-      showCallBadge(customTitle || entry.badge, entry.urgent ? 5000 : 3200);
-    }
 
     phys.lookHold = Math.max(phys.lookHold, entry.urgent ? 3.2 : 1.8);
     phys.mouthTalkTimer = entry.urgent ? 2.0 : 1.0;
@@ -143,10 +123,10 @@
       utter.rate = entry.urgent ? 1.16 : 1.10;
       utter.volume = 1.0;
       utter.onend = () => { phys.mouthTalkTimer = 0; };
-      utter.onerror = () => speakFallbackAnimalCrossing(entry.word, entry.urgent);
+      utter.onerror = () => speakFallbackSynth(entry.word, entry.urgent);
       window.speechSynthesis.speak(utter);
     } else {
-      speakFallbackAnimalCrossing(entry.word, entry.urgent);
+      speakFallbackSynth(entry.word, entry.urgent);
     }
   }
 
@@ -158,7 +138,7 @@
     } catch (e) {}
   }
 
-  function checkMilestoneTriggers(metrics) {
+  function checkMilestoneVoiceTriggers(metrics) {
     if (!state.visible || !metrics) return;
     const now = new Date();
     const todayTag = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}`;
@@ -171,16 +151,16 @@
           const kind = ms.id === 'sys_end' ? 'end'
             : ms.id === 'sys_lunch' ? 'lunch'
             : ms.id === 'sys_start' ? 'start' : 'meeting';
-          const label = `${ms.icon} ${ms.title} (${ms.time})`;
-          speakHero(kind, false, label);
+          speakNonHuman(kind, false);
           if (kind === 'lunch' || kind === 'meeting' || kind === 'end') {
-            sendSystemCallNotif(label, ms.desc);
+            sendSystemCallNotif(`${ms.icon} ${ms.title} (${ms.time})`, ms.desc);
           }
         }
         break;
       }
     }
   }
+
   const EGG_TYPES = ['ufo', 'superman', 'banana', 'dance', 'moonwalk', 'butterfly', 'sleep'];
   const EGG_DURS = { ufo: 4.2, superman: 3.4, banana: 3.4, dance: 3.0, moonwalk: 3.2, butterfly: 3.4, sleep: 3.0 };
 
@@ -196,14 +176,13 @@
     lookHold: 0,
     mouthTalkTimer: 0,
     wink: 0,
-    steam: [],
     egg: null,
     eggTime: 0,
     eggDur: 0,
     nextEggTimer: 160 + Math.random() * 120
   };
 
-  function triggerEasterEgg(type = null) {
+  function startEasterEgg(type = null) {
     const chosen = type || EGG_TYPES[Math.floor(Math.random() * EGG_TYPES.length)];
     phys.egg = chosen;
     phys.eggTime = 0;
@@ -277,8 +256,6 @@
       '.sw-post.is-passed .sw-pole{background:rgba(104,184,142,.55)}',
       '.sw-walker{position:absolute;bottom:1px;transform:translateX(-50%);z-index:5;pointer-events:auto;cursor:pointer;transition:left .8s linear;display:flex;flex-direction:column;align-items:center}',
       '.sw-walker canvas{display:block;pointer-events:none;overflow:visible}',
-      '.sw-call-badge{position:absolute;bottom:66px;white-space:nowrap;font-size:11px;font-weight:600;padding:4px 10px;border-radius:10px;background:linear-gradient(135deg,#fbbf24,#f87171);color:#120808;opacity:0;transform:translateY(5px);pointer-events:none;transition:opacity .22s,transform .22s;box-shadow:0 8px 22px rgba(0,0,0,.5);z-index:8}',
-      '.sw-call-badge.show{opacity:1;transform:translateY(0)}',
       '.sw-pop{position:fixed;bottom:76px;z-index:9600;width:330px;max-width:calc(100vw - 28px);background:rgba(19,24,35,.98);backdrop-filter:blur(16px);border:1px solid rgba(255,255,255,.18);border-radius:18px;padding:14px 16px;box-shadow:0 18px 46px rgba(0,0,0,.72);display:flex;flex-direction:column;gap:10px;color:var(--text);font-size:12px}',
       '.sw-pop-hdr{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13.5px;font-weight:600}',
       '.sw-pop-close{width:26px;height:26px;border-radius:8px;background:rgba(255,255,255,.06);border:1px solid var(--brd);color:var(--muted);font-size:13px;display:flex;align-items:center;justify-content:center}',
@@ -303,6 +280,7 @@
     ].join('');
     document.head.appendChild(st);
   }
+
   function drawContinuousLimb(c, x1, y1, xm, ym, x2, y2, r1, rm, r2, colMain, colLight) {
     const a1 = Math.atan2(ym - y1, xm - x1);
     const a2 = Math.atan2(y2 - ym, x2 - xm);
@@ -378,7 +356,6 @@
     c.bezierCurveTo(6.5 + spread, hairBottom * 0.65, 6.5 + spread, 4, 3.5 + spread * 0.3, -3);
     c.closePath();
     c.fill();
-
     c.strokeStyle = hairMain;
     c.lineCap = 'round';
     if (stage1 > 0.1) {
@@ -514,7 +491,6 @@
       const smile = lerp(1.4, -1.1, fatigue);
       c.beginPath(); c.moveTo(mouthX - 1.4, 3.8); c.quadraticCurveTo(mouthX, 3.8 + smile, mouthX + 1.5, 3.7); c.stroke();
     }
-
     c.fillStyle = hairMain;
     if (isF) {
       c.beginPath();
@@ -564,6 +540,7 @@
     }
     c.restore();
   }
+
   function drawOutfitTorso(c, hipX, hipY, midX, midY, shX, shY, slouch, fatigue, isF, hasJacket, rest) {
     const ang = Math.atan2(shY - hipY, shX - hipX) + Math.PI / 2;
     const len = Math.hypot(shX - hipX, shY - hipY);
@@ -636,7 +613,6 @@
 
       c.fillStyle = '#0f172a';
       c.beginPath(); c.roundRect(-5.0, -1.4, 10.0, 2.2, 1.1); c.fill();
-
       if (hasJacket) {
         const gSuit = c.createLinearGradient(-7, -len, 7, 3);
         gSuit.addColorStop(0, '#3b66a3');
@@ -855,7 +831,6 @@
       c.beginPath(); c.ellipse(bfx - 2, bfy, flap, 2.5, -0.3, 0, Math.PI * 2); c.fill();
       c.beginPath(); c.ellipse(bfx + 2, bfy, flap, 2.5, 0.3, 0, Math.PI * 2); c.fill();
     }
-
     if (!ufoActive) {
       c.fillStyle = 'rgba(0,0,0,0.42)';
       c.beginPath();
@@ -891,6 +866,7 @@
       c.fillStyle = '#68b88e';
       c.beginPath(); c.roundRect(shX + 11.5, shY + 2.5, 6, 6.5, 1.5); c.fill();
       c.restore();
+      drawUfoSaucer();
       return;
     }
 
@@ -912,6 +888,7 @@
       drawClothedArm(c, shX, bodyY + 1, shX + 3, bodyY + 5, shX + 6.5 + Math.sin(ph) * 5, localGroundY - 2.2, isF, false, true);
       drawHead(c, headX, headY, 0.28 + Math.sin(ph) * 0.05, ratio, isF, false, true);
       c.restore();
+      drawUfoSaucer();
       return;
     }
 
@@ -947,7 +924,6 @@
     };
 
     drawLeg(Math.PI, false);
-
     if (isDancing) {
       const beat = Math.sin(ep * Math.PI * 8);
       drawClothedArm(c, shX, shY + 1.5, shX - 6, shY - 3 + beat * 3, shX - 9, shY - 11 - beat * 4, isF, hasJacket, false);
@@ -998,6 +974,7 @@
     c.restore();
     drawUfoSaucer();
   }
+
   let latestMetrics = null;
 
   function getShiftMetrics() {
@@ -1015,20 +992,8 @@
     const clampedRatio = Math.max(0, Math.min(1, rawRatio));
     const pct = Math.round(clampedRatio * 100);
 
-    let moodText = '☕ Бодрый старт дня';
-    if (rawRatio < 0) moodText = `⏳ До старта смены: ${formatDurationMin(startMin - curMin)}`;
-    else if (rawRatio >= 1) moodText = '🏠 Смена окончена! Пора домой';
-    else if (clampedRatio < 0.20) moodText = '☕ Утренний заряд и кофе';
-    else if (clampedRatio < 0.50) moodText = '💼 Пиджак снят — рабочий темп';
-    else if (clampedRatio < 0.75) moodText = '👔 После обеда — нарастает усталость';
-    else if (clampedRatio < 0.92) moodText = '🌀 Вечерний марафон — силы на исходе';
-    else moodText = '🐢 Финишная прямая — ползком к дому!';
-
     const timerModeEl = document.querySelector('.fw-t-mode.rest');
     const isResting = Boolean(timerModeEl && timerModeEl.offsetParent !== null);
-    if (isResting && rawRatio >= 0 && rawRatio < 1) {
-      moodText = '🍵 Привал — идёт время отдыха';
-    }
 
     const milestones = [];
     const pushMilestone = (id, timeStr, title, icon, desc, isSystem = false, isHome = false) => {
@@ -1036,10 +1001,7 @@
       if (m < startMin && endMin > 1440) m += 1440;
       const pos = Math.max(0, Math.min(100, ((m - startMin) / totalSpan) * 100));
       const diffMin = Math.round(m - curMin);
-      milestones.push({
-        id, time: timeStr, title, icon, desc, pos, diffMin,
-        passed: diffMin <= 0, isSystem, isHome
-      });
+      milestones.push({ id, time: timeStr, title, icon, desc, pos, diffMin, passed: diffMin <= 0, isSystem, isHome });
     };
 
     pushMilestone('sys_start', state.start, 'Старт смены', '🚀', 'Начало рабочего дня. Удачи и плавного потока!', true, false);
@@ -1063,9 +1025,8 @@
     const hh = String(now.getHours()).padStart(2, '0');
     const mm = String(now.getMinutes()).padStart(2, '0');
 
-    return { clock: `${hh}:${mm}`, pct, clampedRatio, rawRatio, moodText, isResting, milestones, subStatus };
+    return { clock: `${hh}:${mm}`, pct, clampedRatio, rawRatio, isResting, milestones, subStatus };
   }
-
   function renderDock() {
     if (!rootEl) return;
     const m = getShiftMetrics();
@@ -1080,91 +1041,39 @@
       if (ms.passed) cls.push('is-passed');
       if (ms.isNext) cls.push('is-next');
       if (ms.isHome) cls.push('is-home');
-      return `<div class="${cls.join(' ')}" style="left:${ms.pos.toFixed(2)}%" data-ms-id="${esc(ms.id)}" title="${esc(ms.time)} — ${esc(ms.title)}">
-        <div class="sw-sign"><span>${ms.icon}</span><span>${esc(ms.time)}</span></div>
-        <div class="sw-pole"></div>
-      </div>`;
+      return `<div class="${cls.join(' ')}" style="left:${ms.pos.toFixed(2)}%" data-ms-id="${esc(ms.id)}" title="${esc(ms.time)} — ${esc(ms.title)}"><div class="sw-sign"><span>${ms.icon}</span><span>${esc(ms.time)}</span></div><div class="sw-pole"></div></div>`;
     }).join('');
 
-    rootEl.innerHTML = `
-      <div class="sw-info">
-        <div class="sw-stat">
-          <div class="sw-stat-main">
-            <span>🕒 ${m.clock}</span>
-            <span class="sw-pct ${m.pct >= 100 ? 'done' : ''}">${m.pct}%</span>
-          </div>
-          <div class="sw-stat-sub">${esc(m.subStatus)}</div>
-        </div>
-        <button type="button" class="sw-cfg-btn" data-act="open-cfg" title="Настроить смену, героя, голос и встречи">⚙ Смена</button>
-      </div>
-      <div class="sw-track-wrap">
-        <div class="sw-road">
-          <div class="sw-road-fill" style="width:${fillPct}%"></div>
-          ${postsHtml}
-          <div class="sw-walker" style="left:${charLeft}%" data-act="walker-click">
-            <div class="sw-mood-bubble">${esc(m.moodText)}</div>
-            <canvas id="sw-walker-cv" width="84" height="68"></canvas>
-          </div>
-        </div>
-      </div>
-    `;
+    rootEl.innerHTML = `<div class="sw-info"><div class="sw-stat"><div class="sw-stat-main"><span>🕒 ${m.clock}</span><span class="sw-pct ${m.pct >= 100 ? 'done' : ''}">${m.pct}%</span></div><div class="sw-stat-sub">${esc(m.subStatus)}</div></div><button type="button" class="sw-cfg-btn" data-act="open-cfg" title="Настроить смену, героя, голос и встречи">⚙ Смена</button></div><div class="sw-track-wrap"><div class="sw-road"><div class="sw-road-fill" style="width:${fillPct}%"></div>${postsHtml}<div class="sw-walker" style="left:${charLeft}%" data-act="walker-click"><canvas id="sw-walker-cv" width="84" height="68"></canvas></div></div></div>`;
 
     canvasEl = rootEl.querySelector('#sw-walker-cv');
     ctx = canvasEl ? canvasEl.getContext('2d') : null;
 
-    rootEl.querySelector('[data-act="open-cfg"]').onclick = e => {
-      e.stopPropagation();
-      togglePopover({ type: 'settings' });
-    };
-    rootEl.querySelector('[data-act="walker-click"]').onclick = e => {
-      e.stopPropagation();
-      speakNonHuman('poke', false);
-    };
+    rootEl.querySelector('[data-act="open-cfg"]').onclick = e => { e.stopPropagation(); togglePopover({ type: 'settings' }); };
+    rootEl.querySelector('[data-act="walker-click"]').onclick = e => { e.stopPropagation(); speakNonHuman('poke', false); };
     rootEl.querySelectorAll('[data-ms-id]').forEach(el => {
-      el.onclick = e => {
-        e.stopPropagation();
-        togglePopover({ type: 'milestone', id: el.dataset.msId }, el);
-      };
+      el.onclick = e => { e.stopPropagation(); togglePopover({ type: 'milestone', id: el.dataset.msId }, el); };
     });
   }
 
   function animLoop(now) {
     rafId = requestAnimationFrame(animLoop);
-    if (!state.visible || document.visibilityState !== 'visible' || !ctx || !canvasEl) {
-      lastFrameTime = now;
-      return;
-    }
-
+    if (!state.visible || document.visibilityState !== 'visible' || !ctx || !canvasEl) { lastFrameTime = now; return; }
     const dt = Math.min(0.05, (now - (lastFrameTime || now)) / 1000);
     lastFrameTime = now;
-
     const m = latestMetrics || getShiftMetrics();
-    const ratio = m.clampedRatio;
-    const isRest = m.isResting;
-    const fatigue = smoothstep(0.15, 0.90, ratio);
+    const ratio = m.clampedRatio, isRest = m.isResting, fatigue = smoothstep(0.15, 0.90, ratio);
     const speed = isRest ? 0 : (phys.egg === 'moonwalk' ? -4.2 : lerp(5.8, 2.8, fatigue));
-
     phys.walkPhase += dt * speed;
     phys.breath += dt * 2.4;
-
-    if (phys.mouthTalkTimer > 0) {
-      phys.mouthTalkTimer = Math.max(0, phys.mouthTalkTimer - dt);
-    }
-
-    // Обработка редких пасхалок во время ходьбы
+    if (phys.mouthTalkTimer > 0) phys.mouthTalkTimer = Math.max(0, phys.mouthTalkTimer - dt);
     if (phys.egg) {
       phys.eggTime += dt;
-      if (phys.eggTime >= phys.eggDur) {
-        phys.egg = null;
-      }
+      if (phys.eggTime >= phys.eggDur) phys.egg = null;
     } else if (!isRest && m.rawRatio > 0.02 && m.rawRatio < 0.89) {
       phys.nextEggTimer -= dt;
-      if (phys.nextEggTimer <= 0) {
-        triggerRandomEasterEgg();
-        phys.nextEggTimer = 210 + Math.random() * 150;
-      }
+      if (phys.nextEggTimer <= 0) { startEasterEgg(); phys.nextEggTimer = 210 + Math.random() * 150; }
     }
-
     if (phys.lookHold > 0 || phys.egg === 'dance') {
       phys.lookHold = Math.max(0, phys.lookHold - dt);
       phys.lookAtUser = Math.min(1, phys.lookAtUser + dt * 4.5);
@@ -1178,227 +1087,65 @@
       }
     }
     if (phys.wink > 0) phys.wink = Math.max(0, phys.wink - dt);
-
     const impulse = isRest ? 0 : Math.sin(phys.walkPhase * 2) * lerp(2.4, 0.8, fatigue);
     const targetHair = isRest ? 0.05 : lerp(0.18, 0.35, fatigue);
     phys.hairVel += ((targetHair - phys.hairAngle) * 28 - phys.hairVel * 5.5 + impulse) * dt;
     phys.hairAngle += phys.hairVel * dt;
-
     phys.tieVel += ((-phys.tieAngle) * 32 - phys.tieVel * 5.0 - impulse * 1.3) * dt;
     phys.tieAngle += phys.tieVel * dt;
-
     ctx.clearRect(0, 0, canvasEl.width, canvasEl.height);
     drawCharacter(ctx, 64, 42, ratio, isRest);
   }
-  function closePopover() {
-    activePopover = null;
-    const old = document.getElementById('sw-popover');
-    if (old) old.remove();
-  }
 
+  function closePopover() { activePopover = null; const old = document.getElementById('sw-popover'); if (old) old.remove(); }
   function positionPopover(pop, anchorEl) {
-    if (!anchorEl) {
-      pop.style.left = '16px';
-      pop.style.right = 'auto';
-      return;
-    }
+    if (!anchorEl) { pop.style.left = '16px'; pop.style.right = 'auto'; return; }
     const rect = anchorEl.getBoundingClientRect();
-    const popW = 340;
-    const left = Math.max(14, Math.min(window.innerWidth - popW - 14, rect.left + rect.width / 2 - popW / 2));
-    pop.style.left = `${left}px`;
+    pop.style.left = `${Math.max(14, Math.min(window.innerWidth - 354, rect.left + rect.width / 2 - 170))}px`;
   }
 
   function togglePopover(next, anchorEl = null) {
-    if (activePopover && activePopover.type === next.type && activePopover.id === next.id) {
-      closePopover();
-      return;
-    }
+    if (activePopover && activePopover.type === next.type && activePopover.id === next.id) { closePopover(); return; }
     closePopover();
     activePopover = next;
-
     const pop = document.createElement('div');
-    pop.id = 'sw-popover';
-    pop.className = 'sw-pop';
-    pop.onclick = e => e.stopPropagation();
+    pop.id = 'sw-popover'; pop.className = 'sw-pop'; pop.onclick = e => e.stopPropagation();
 
     if (next.type === 'milestone') {
-      const m = getShiftMetrics();
-      const ms = m.milestones.find(x => x.id === next.id);
-      if (!ms) {
-        activePopover = null;
-        return;
-      }
-      const timeBadge = ms.diffMin > 0
-        ? `⏳ Осталось: ${formatDurationMin(ms.diffMin)}`
-        : ms.diffMin === 0
-          ? '🔔 Прямо сейчас'
-          : `✅ Прошло ${formatDurationMin(ms.diffMin)} назад`;
-
-      pop.innerHTML = `
-        <div class="sw-pop-hdr">
-          <span>${ms.icon} ${esc(ms.title)} · ${esc(ms.time)}</span>
-          <button type="button" class="sw-pop-close" data-act="close">✕</button>
-        </div>
-        <div class="sw-pop-pill ${ms.diffMin <= 0 ? 'past' : ''}">${timeBadge}</div>
-        <div class="sw-pop-desc">${esc(ms.desc)}</div>
-        <div class="sw-pop-foot">
-          <button type="button" class="sw-btn-hide" data-act="edit-all">⚙ Изменить события</button>
-          <button type="button" class="sw-btn-save" data-act="close">Понятно</button>
-        </div>
-      `;
-
+      const ms = getShiftMetrics().milestones.find(x => x.id === next.id);
+      if (!ms) { activePopover = null; return; }
+      const timeBadge = ms.diffMin > 0 ? `⏳ Осталось: ${formatDurationMin(ms.diffMin)}` : ms.diffMin === 0 ? '🔔 Прямо сейчас' : `✅ Прошло ${formatDurationMin(ms.diffMin)} назад`;
+      pop.innerHTML = `<div class="sw-pop-hdr"><span>${ms.icon} ${esc(ms.title)} · ${esc(ms.time)}</span><button type="button" class="sw-pop-close" data-act="close">✕</button></div><div class="sw-pop-pill ${ms.diffMin <= 0 ? 'past' : ''}">${timeBadge}</div><div class="sw-pop-desc">${esc(ms.desc)}</div><div class="sw-pop-foot"><button type="button" class="sw-btn-hide" data-act="edit-all">⚙ Изменить события</button><button type="button" class="sw-btn-save" data-act="close">Понятно</button></div>`;
       pop.querySelectorAll('[data-act="close"]').forEach(b => b.onclick = closePopover);
       pop.querySelector('[data-act="edit-all"]').onclick = () => togglePopover({ type: 'settings' });
     } else {
       const evListHtml = state.events.length
-        ? state.events
-            .slice()
-            .sort((a, b) => timeToMin(a.time) - timeToMin(b.time))
-            .map(ev => `<div class="sw-ev-item">
-              <span><strong>${esc(ev.time)}</strong> · ${esc(ev.title)}</span>
-              <button type="button" class="sw-ev-del" data-del-ev="${esc(ev.id)}">✕</button>
-            </div>`).join('')
+        ? state.events.slice().sort((a, b) => timeToMin(a.time) - timeToMin(b.time)).map(ev => `<div class="sw-ev-item"><span><strong>${esc(ev.time)}</strong> · ${esc(ev.title)}</span><button type="button" class="sw-ev-del" data-del-ev="${esc(ev.id)}">✕</button></div>`).join('')
         : '<div style="font-size:11px;color:var(--muted);text-align:center;padding:4px 0">Пока нет дополнительных встреч</div>';
-
-      pop.innerHTML = `
-        <div class="sw-pop-hdr">
-          <span>🚶 Настройка пути смены</span>
-          <button type="button" class="sw-pop-close" data-act="close">✕</button>
-        </div>
-        <div class="sw-field">
-          <span>Персонаж на дорожке (и тембр голоса)</span>
-          <div class="sw-seg">
-            <button type="button" data-gender="male" class="${state.gender === 'male' ? 'active' : ''}">👨 Мужчина</button>
-            <button type="button" data-gender="female" class="${state.gender === 'female' ? 'active' : ''}">👩 Женщина</button>
-          </div>
-        </div>
-        <div class="sw-field">
-          <span>Голосовой зов на нечеловеческом языке</span>
-          <div class="sw-seg">
-            <button type="button" id="sw-voice-toggle" class="${state.voiceEnabled ? 'active' : ''}">${state.voiceEnabled ? '🔊 Голос включён' : '🔇 Без звука'}</button>
-            <button type="button" id="sw-test-lunch">🍲 Обед</button>
-            <button type="button" id="sw-test-meet">📅 Созвон</button>
-          </div>
-        </div>
-        <div class="sw-field">
-          <span>Проверить пасхалку прямо сейчас</span>
-          <div class="sw-seg">
-            <button type="button" data-test-egg="ufo">🛸 НЛО</button>
-            <button type="button" data-test-egg="superman">🦸 Супер</button>
-            <button type="button" data-test-egg="banana">🍌 Банан</button>
-            <button type="button" data-test-egg="dance">💃 Танец</button>
-          </div>
-        </div>
-        <div class="sw-form-grid">
-          <label class="sw-field">
-            <span>Начало смены</span>
-            <input type="time" class="sw-inp" id="sw-in-start" value="${esc(state.start)}">
-          </label>
-          <label class="sw-field">
-            <span>Конец смены</span>
-            <input type="time" class="sw-inp" id="sw-in-end" value="${esc(state.end)}">
-          </label>
-        </div>
-        <div class="sw-form-grid">
-          <label class="sw-field">
-            <span>Время обеда</span>
-            <input type="time" class="sw-inp" id="sw-in-lunch" value="${esc(state.lunch)}">
-          </label>
-          <label class="sw-field">
-            <span>Заметка к обеду</span>
-            <input type="text" class="sw-inp" id="sw-in-lnote" placeholder="Обеденный перерыв" value="${esc(state.lunchNote)}">
-          </label>
-        </div>
-        <div class="sw-field">
-          <span>Добавить столб-встречу на путь</span>
-          <div style="display:flex;gap:5px">
-            <input type="time" class="sw-inp" id="sw-ev-time" value="15:00" style="width:86px;flex-shrink:0">
-            <input type="text" class="sw-inp" id="sw-ev-title" placeholder="Созвон / Дедлайн" style="flex:1;min-width:0">
-            <button type="button" class="sw-cfg-btn" id="sw-ev-add" style="height:30px">+</button>
-          </div>
-          <input type="text" class="sw-inp" id="sw-ev-desc" placeholder="Подробности (покажутся при клике на столб)">
-        </div>
-        <div class="sw-ev-list">${evListHtml}</div>
-        <div class="sw-pop-foot">
-          <button type="button" class="sw-btn-hide" id="sw-hide-bar">Отключить модуль</button>
-          <button type="button" class="sw-btn-save" id="sw-save-cfg">Сохранить</button>
-        </div>
-      `;
-
+      pop.innerHTML = `<div class="sw-pop-hdr"><span>🚶 Настройка пути смены</span><button type="button" class="sw-pop-close" data-act="close">✕</button></div><div class="sw-field"><span>Персонаж на дорожке (и тембр голоса)</span><div class="sw-seg"><button type="button" data-gender="male" class="${state.gender === 'male' ? 'active' : ''}">👨 Мужчина</button><button type="button" data-gender="female" class="${state.gender === 'female' ? 'active' : ''}">👩 Женщина</button></div></div><div class="sw-field"><span>Голосовой зов на нечеловеческом языке</span><div class="sw-seg"><button type="button" id="sw-voice-toggle" class="${state.voiceEnabled ? 'active' : ''}">${state.voiceEnabled ? '🔊 Голос включён' : '🔇 Без звука'}</button><button type="button" id="sw-test-lunch">🍲 Обед</button><button type="button" id="sw-test-meet">📅 Созвон</button></div></div><div class="sw-field"><span>Проверить пасхалку прямо сейчас</span><div class="sw-seg"><button type="button" data-test-egg="ufo">🛸 НЛО</button><button type="button" data-test-egg="superman">🦸 Супер</button><button type="button" data-test-egg="banana">🍌 Банан</button><button type="button" data-test-egg="dance">💃 Танец</button></div></div><div class="sw-form-grid"><label class="sw-field"><span>Начало смены</span><input type="time" class="sw-inp" id="sw-in-start" value="${esc(state.start)}"></label><label class="sw-field"><span>Конец смены</span><input type="time" class="sw-inp" id="sw-in-end" value="${esc(state.end)}"></label></div><div class="sw-form-grid"><label class="sw-field"><span>Время обеда</span><input type="time" class="sw-inp" id="sw-in-lunch" value="${esc(state.lunch)}"></label><label class="sw-field"><span>Заметка к обеду</span><input type="text" class="sw-inp" id="sw-in-lnote" placeholder="Обеденный перерыв" value="${esc(state.lunchNote)}"></label></div><div class="sw-field"><span>Добавить столб-встречу на путь</span><div style="display:flex;gap:5px"><input type="time" class="sw-inp" id="sw-ev-time" value="15:00" style="width:86px;flex-shrink:0"><input type="text" class="sw-inp" id="sw-ev-title" placeholder="Созвон / Дедлайн" style="flex:1;min-width:0"><button type="button" class="sw-cfg-btn" id="sw-ev-add" style="height:30px">+</button></div><input type="text" class="sw-inp" id="sw-ev-desc" placeholder="Подробности (покажутся при клике на столб)"></div><div class="sw-ev-list">${evListHtml}</div><div class="sw-pop-foot"><button type="button" class="sw-btn-hide" id="sw-hide-bar">Отключить модуль</button><button type="button" class="sw-btn-save" id="sw-save-cfg">Сохранить</button></div>`;
       pop.querySelector('[data-act="close"]').onclick = closePopover;
-      pop.querySelectorAll('[data-gender]').forEach(btn => {
-        btn.onclick = () => {
-          state.gender = btn.dataset.gender === 'female' ? 'female' : 'male';
-          saveState();
-          renderDock();
-          speakNonHuman('poke', false);
-          togglePopover({ type: 'settings' });
-        };
-      });
-
-      pop.querySelector('#sw-voice-toggle').onclick = () => {
-        state.voiceEnabled = !state.voiceEnabled;
-        saveState();
-        if (state.voiceEnabled) speakNonHuman('poke', true);
-        togglePopover({ type: 'settings' });
-      };
-
+      pop.querySelectorAll('[data-gender]').forEach(btn => { btn.onclick = () => { state.gender = btn.dataset.gender === 'female' ? 'female' : 'male'; saveState(); renderDock(); speakNonHuman('poke', false); togglePopover({ type: 'settings' }); }; });
+      pop.querySelector('#sw-voice-toggle').onclick = () => { state.voiceEnabled = !state.voiceEnabled; saveState(); if (state.voiceEnabled) speakNonHuman('poke', true); togglePopover({ type: 'settings' }); };
       pop.querySelector('#sw-test-lunch').onclick = () => speakNonHuman('lunch', true);
       pop.querySelector('#sw-test-meet').onclick = () => speakNonHuman('meeting', true);
-
-      pop.querySelectorAll('[data-test-egg]').forEach(btn => {
-        btn.onclick = () => {
-          startEasterEgg(btn.dataset.testEgg);
-          closePopover();
-        };
-      });
-
+      pop.querySelectorAll('[data-test-egg]').forEach(btn => { btn.onclick = () => { startEasterEgg(btn.dataset.testEgg); closePopover(); }; });
       pop.querySelector('#sw-ev-add').onclick = () => {
-        const t = pop.querySelector('#sw-ev-time').value;
-        const title = pop.querySelector('#sw-ev-title').value.trim();
-        const desc = pop.querySelector('#sw-ev-desc').value.trim();
+        const t = pop.querySelector('#sw-ev-time').value, title = pop.querySelector('#sw-ev-title').value.trim(), desc = pop.querySelector('#sw-ev-desc').value.trim();
         if (!isValidTime(t) || !title) return;
-        state.events.push({
-          id: 'ev_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5),
-          time: t,
-          title,
-          desc
-        });
-        saveState();
-        renderDock();
-        togglePopover({ type: 'settings' });
+        state.events.push({ id: 'ev_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5), time: t, title, desc });
+        saveState(); renderDock(); togglePopover({ type: 'settings' });
       };
-
-      pop.querySelectorAll('[data-del-ev]').forEach(btn => {
-        btn.onclick = () => {
-          const delId = btn.dataset.delEv;
-          state.events = state.events.filter(x => x.id !== delId);
-          saveState();
-          renderDock();
-          togglePopover({ type: 'settings' });
-        };
-      });
-
-      pop.querySelector('#sw-hide-bar').onclick = () => {
-        setBarVisible(false, true);
-        closePopover();
-      };
-
+      pop.querySelectorAll('[data-del-ev]').forEach(btn => { btn.onclick = () => { state.events = state.events.filter(x => x.id !== btn.dataset.delEv); saveState(); renderDock(); togglePopover({ type: 'settings' }); }; });
+      pop.querySelector('#sw-hide-bar').onclick = () => { setBarVisible(false, true); closePopover(); };
       pop.querySelector('#sw-save-cfg').onclick = () => {
-        const sVal = pop.querySelector('#sw-in-start').value;
-        const eVal = pop.querySelector('#sw-in-end').value;
-        const lVal = pop.querySelector('#sw-in-lunch').value;
-        const lNote = pop.querySelector('#sw-in-lnote').value.trim();
+        const sVal = pop.querySelector('#sw-in-start').value, eVal = pop.querySelector('#sw-in-end').value, lVal = pop.querySelector('#sw-in-lunch').value, lNote = pop.querySelector('#sw-in-lnote').value.trim();
         if (isValidTime(sVal)) state.start = sVal;
         if (isValidTime(eVal)) state.end = eVal;
         state.lunch = isValidTime(lVal) ? lVal : '';
         state.lunchNote = lNote || DEFAULT_STATE.lunchNote;
-        saveState();
-        renderDock();
-        closePopover();
+        saveState(); renderDock(); closePopover();
       };
     }
-
     document.body.appendChild(pop);
     positionPopover(pop, anchorEl);
   }
@@ -1408,69 +1155,27 @@
     saveState();
     document.body.classList.toggle('has-shift-walk', state.visible);
     if (rootEl) rootEl.classList.toggle('is-hidden', !state.visible);
-    if (!state.visible) {
-      closePopover();
-      if ('speechSynthesis' in window) window.speechSynthesis.cancel();
-    } else {
-      renderDock();
-    }
-    if (syncWorkspace && window.FlowWorkspace?.setExternalModuleVisible) {
-      window.FlowWorkspace.setExternalModuleVisible('shift-walk', state.visible);
-    }
+    if (!state.visible) { closePopover(); if ('speechSynthesis' in window) window.speechSynthesis.cancel(); }
+    else renderDock();
+    if (syncWorkspace && window.FlowWorkspace?.setExternalModuleVisible) window.FlowWorkspace.setExternalModuleVisible('shift-walk', state.visible);
   }
 
   function init() {
     injectStyles();
-
-    if ('speechSynthesis' in window) {
-      loadVoices();
-      window.speechSynthesis.onvoiceschanged = loadVoices;
-    }
-
+    if ('speechSynthesis' in window) { loadVoices(); window.speechSynthesis.onvoiceschanged = loadVoices; }
     rootEl = document.createElement('div');
-    rootEl.id = 'fw-shift-walk';
-    rootEl.className = 'sw-dock';
+    rootEl.id = 'fw-shift-walk'; rootEl.className = 'sw-dock';
     document.body.appendChild(rootEl);
-
-    document.addEventListener('click', e => {
-      if (activePopover && !e.target.closest('#sw-popover') && !e.target.closest('#fw-shift-walk')) {
-        closePopover();
-      }
-    });
-
-    document.addEventListener('keydown', e => {
-      if (e.key === 'Escape' && activePopover) closePopover();
-    });
-
-    // Регистрация в меню «Модули и JSON» рабочего пространства
-    window.FlowWorkspace?.registerExternalModule?.({
-      id: 'shift-walk',
-      title: 'Путь смены (Персонаж)',
-      badge: 'Нижняя шкала',
-      visible: state.visible,
-      onToggle(nextVis) {
-        setBarVisible(nextVis, false);
-      }
-    });
-
+    document.addEventListener('click', e => { if (activePopover && !e.target.closest('#sw-popover') && !e.target.closest('#fw-shift-walk')) closePopover(); });
+    document.addEventListener('keydown', e => { if (e.key === 'Escape' && activePopover) closePopover(); });
+    window.FlowWorkspace?.registerExternalModule?.({ id: 'shift-walk', title: 'Путь смены (Персонаж)', badge: 'Нижняя шкала', visible: state.visible, onToggle(nextVis) { setBarVisible(nextVis, false); } });
     setBarVisible(state.visible, false);
     if (!rafId) rafId = requestAnimationFrame(animLoop);
-    tickTimer = setInterval(() => {
-      if (state.visible) renderDock();
-    }, 15000);
+    tickTimer = setInterval(() => { if (state.visible) renderDock(); }, 15000);
   }
 
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', init);
-  } else {
-    init();
-  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+  else init();
 
-  window.FlowShiftWalk = {
-    refresh: renderDock,
-    setVisible: v => setBarVisible(v, true),
-    speak: speakNonHuman,
-    triggerEgg: startEasterEgg,
-    getState: () => structuredClone(state)
-  };
+  window.FlowShiftWalk = { refresh: renderDock, setVisible: v => setBarVisible(v, true), speak: speakNonHuman, triggerEgg: startEasterEgg, getState: () => structuredClone(state) };
 })();
