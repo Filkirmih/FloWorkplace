@@ -1020,10 +1020,11 @@
     else if (rawRatio >= 1) subStatus = `Смена завершена в ${state.end}`;
     else subStatus = `До финиша: ${formatDurationMin(endMin - curMin)}`;
 
-    const hh = String(now.getHours()).padStart(2, '0');
+        const hh = String(now.getHours()).padStart(2, '0');
     const mm = String(now.getMinutes()).padStart(2, '0');
+    const dateLabel = now.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short', weekday: 'short' }).replace(/\.$/, '');
 
-    return { clock: `${hh}:${mm}`, pct, clampedRatio, rawRatio, isResting, milestones, subStatus };
+    return { clock: `${hh}:${mm}`, dateLabel, pct, clampedRatio, rawRatio, isResting, milestones, subStatus };
   }
 
   function renderDock() {
