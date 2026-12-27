@@ -1,13 +1,12 @@
 /**
- * Модуль «Таймер потока» (timer.js)
- * Исправлено: защита от дублирования таймеров (никаких звонков каждую минуту),
- * единый лимитер DynamicsCompressorNode и полная очистка аудиоузлов (без хрипа).
+ * Модуль «Таймер потока» (timer.js) — восстановленный оригинальный дизайн
+ * Исправлено: звук без хрипа (DynamicsCompressorNode) и отсутствие ежеминутных срабатываний.
  */
 
 (function () {
   'use strict';
 
-  const STATE_KEY = 'flow_timer_state_v4';
+  const STATE_KEY = 'flow_timer_state_v3';
 
   const NOISES = [
     { id: 'none', name: 'Без шума' },
@@ -29,11 +28,9 @@
     { id: 'chord', name: 'Аккорд' }
   ];
 
-  const PRESETS = {
-    workMin: [15, 25, 45, 60, 90],
-    restPct: [10, 15, 20, 25, 30],
-    overtimeInt: [1, 3, 5, 10, 15]
-  };
+  const WORK_PRESETS = [15, 25, 45, 60, 90];
+  const REST_PRESETS = [10, 15, 20, 25, 30];
+  const OVERTIME_PRESETS = [1, 3, 5, 10, 15];
 
   let state = loadState();
   let tickTimer = null;
@@ -48,6 +45,7 @@
   let activeNoiseCleanup = null;
   let activeNoiseType = 'none';
   let activeAlarmNodes = [];
+  let lastAlarmFiredAt = 0;
 
   function defaultState() {
     return {
@@ -95,7 +93,6 @@
       if (!AC) return null;
       audioCtx = new AC();
 
-      // Лимитер защищает от цифрового клиппинга и хрипа при одновременной работе шума и сигнала
       masterCompressor = audioCtx.createDynamicsCompressor();
       masterCompressor.threshold.setValueAtTime(-10, audioCtx.currentTime);
       masterCompressor.knee.setValueAtTime(12, audioCtx.currentTime);
@@ -112,15 +109,11 @@
 
   function stopNoise() {
     if (activeNoiseCleanup) {
-      try {
-        activeNoiseCleanup();
-      } catch (e) {}
+      try { activeNoiseCleanup(); } catch (e) {}
       activeNoiseCleanup = null;
     }
     if (noiseGainNode) {
-      try {
-        noiseGainNode.disconnect();
-      } catch (e) {}
+      try { noiseGainNode.disconnect(); } catch (e) {}
       noiseGainNode = null;
     }
     activeNoiseType = 'none';
@@ -287,8 +280,6 @@
     });
   }
   // --- 2. Логика расчёта времени, переработки и журнала ---
-  let lastAlarmFiredAt = 0;
-
   function getElapsedSeconds() {
     if (state.mode === 'idle') return 0;
     if (state.paused) return Math.max(0, Math.floor(state.pausedElapsed));
@@ -427,8 +418,6 @@
         const intervalSec = Math.max(60, state.overtimeInt * 60);
         const currentStep = Math.floor(overtimeSec / intervalSec) + 1;
 
-        // Защита от ежеминутного звонка: звоним строго при переходе на новый шаг
-        // И не чаще, чем (intervalSec - 5) секунд с прошлого сигнала
         const now = Date.now();
         const minGapMs = Math.max(45000, (intervalSec - 5) * 1000);
 
@@ -638,15 +627,15 @@
         <div class="fw-t-sets">
           <div class="fw-t-srow">
             <span>Поток (мин)</span>
-            <div class="fw-t-sbtns">${PRESETS.workMin.map((v) => `<button type="button" data-work-min="${v}">${v}</button>`).join('')}</div>
+            <div class="fw-t-sbtns">${WORK_PRESETS.map((v) => `<button type="button" data-work-min="${v}">${v}</button>`).join('')}</div>
           </div>
           <div class="fw-t-srow">
             <span>Отдых (%)</span>
-            <div class="fw-t-sbtns">${PRESETS.restPct.map((v) => `<button type="button" data-rest-pct="${v}">${v}%</button>`).join('')}</div>
+            <div class="fw-t-sbtns">${REST_PRESETS.map((v) => `<button type="button" data-rest-pct="${v}">${v}%</button>`).join('')}</div>
           </div>
           <div class="fw-t-srow">
             <span>Сигнал переработки</span>
-            <div class="fw-t-sbtns">${PRESETS.overtimeInt.map((v) => `<button type="button" data-over-int="${v}">${v}м</button>`).join('')}</div>
+            <div class="fw-t-sbtns">${OVERTIME_PRESETS.map((v) => `<button type="button" data-over-int="${v}">${v}м</button>`).join('')}</div>
           </div>
         </div>
 
@@ -756,7 +745,7 @@
       id: 'timer',
       title: 'Таймер потока',
       minHeight: 135,
-      condenseHeight: 335,
+      condenseHeight: 240,
       mount
     });
   }
