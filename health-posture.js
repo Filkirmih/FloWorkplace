@@ -72,17 +72,10 @@
   }
 
   function isInsideShiftHours() {
-    const sw = window.FlowShiftWalk?.getState?.();
-    if (!sw || !sw.start || !sw.end) return true;
-    const now = new Date();
-    const curMin = now.getHours() * 60 + now.getMinutes();
-    const [sh, sm] = sw.start.split(':').map(Number);
-    const [eh, em] = sw.end.split(':').map(Number);
-    const startMin = (sh || 0) * 60 + (sm || 0);
-    let endMin = (eh || 0) * 60 + (em || 0);
-    if (endMin <= startMin) endMin += 1440;
-    const adjCur = curMin < startMin - 180 && endMin > 1440 ? curMin + 1440 : curMin;
-    return adjCur >= startMin && adjCur <= endMin;
+    if (typeof window.FlowShiftWalk?.isWorkingNow === 'function') {
+      return window.FlowShiftWalk.isWorkingNow();
+    }
+    return true;
   }
 
   function injectStyles() {
@@ -90,64 +83,47 @@
     const st = document.createElement('style');
     st.id = 'fw-health-posture-styles';
     st.textContent = [
-      '.hp-visual{display:flex;align-items:center;gap:10px;background:rgba(10,14,22,.48);border:1px solid rgba(229,192,91,.3);border-radius:15px;padding:8px 10px}',
+      '.hp-visual{display:flex;align-items:center;gap:10px;background:rgba(10,14,22,.48);border:1px solid rgba(229,192,91,.3);border-radius:15px;padding:8px 10px;flex-shrink:0}',
       '.hp-svg-box{width:118px;height:94px;flex-shrink:0;border-radius:11px;background:rgba(15,23,42,.65);border:1px solid rgba(255,255,255,.07);display:flex;align-items:center;justify-content:center;overflow:hidden}',
       '.hp-cue-box{flex:1;min-width:0;display:flex;flex-direction:column;gap:5px;text-align:left}',
       '.hp-badge{display:inline-flex;align-items:center;gap:4px;font-size:10px;font-weight:600;padding:2px 7px;border-radius:6px;background:rgba(229,192,91,.18);color:#f3d27a;align-self:flex-start}',
       '.hp-cue-txt{font-size:11.5px;line-height:1.38;color:var(--text)}',
-      '.hp-list{display:flex;flex-direction:column;gap:5px}',
+      '.hp-list{display:flex;flex-direction:column;gap:5px;flex-shrink:0}',
       '.hp-chk{display:flex;align-items:center;gap:8px;padding:6px 9px;border-radius:10px;background:rgba(255,255,255,.035);border:1px solid var(--brd);font-size:11.5px;color:var(--text);cursor:pointer;text-align:left;transition:all .18s}',
       '.hp-chk:hover{background:rgba(255,255,255,.07)}',
       '.hp-chk.done{background:rgba(104,184,142,.15);border-color:rgba(104,184,142,.48);color:#eaf8f0}',
       '.hp-box{width:16px;height:16px;border-radius:5px;border:1.5px solid var(--muted);display:flex;align-items:center;justify-content:center;font-size:10px;flex-shrink:0}',
       '.hp-chk.done .hp-box{background:var(--rest);border-color:var(--rest);color:#081018;font-weight:700}',
-      '.hp-foot{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:11px;color:var(--muted)}',
+      '.hp-foot{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:11px;color:var(--muted);flex-shrink:0}',
       '.hp-seg{display:flex;gap:3px}',
       '.hp-seg button{padding:3px 6px;border-radius:7px;background:rgba(255,255,255,.04);border:1px solid var(--brd);color:var(--muted);font-size:10px}',
       '.hp-seg button.active{background:rgba(229,192,91,.22);border-color:rgba(229,192,91,.55);color:var(--text);font-weight:600}',
       '@keyframes hpAxisPulse{0%,100%{opacity:.45}50%{opacity:1}}',
-      '.hp-axis-line{animation:hpAxisPulse 2.4s infinite ease-in-out}'
+      '.hp-axis-line{animation:hpAxisPulse 2.4s infinite ease-in-out}',
+      '.fw-widget[data-widget-id="health"][data-size="mini"] .hp-list,.fw-widget[data-widget-id="health"][data-size="mini"] .hp-foot{display:none}'
     ].join('');
     document.head.appendChild(st);
   }
+
   const POSTURE_SVG = `
     <svg viewBox="0 0 120 96" width="116" height="92" xmlns="http://w3.org">
-      <!-- Пол -->
       <line x1="8" y1="86" x2="112" y2="86" stroke="rgba(255,255,255,.16)" stroke-width="1.5" stroke-linecap="round"/>
-
-      <!-- ЛЕВАЯ ФИГУРА: Сутулая поза (До) -->
       <g opacity="0.62">
-        <!-- Кресло -->
         <path d="M16 44 L16 68 L34 68 M24 68 L24 85 M18 85 L30 85" stroke="#64748b" stroke-width="2" fill="none" stroke-linecap="round"/>
-        <!-- Ноги -->
         <path d="M22 66 L36 66 L38 84" stroke="#e09f5a" stroke-width="3.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
-        <!-- Сутулая спина -->
         <path d="M22 66 Q17 50 28 38" stroke="#e09f5a" stroke-width="4" fill="none" stroke-linecap="round"/>
-        <!-- Голова вперёд -->
         <circle cx="34" cy="31" r="5.5" fill="#e09f5a"/>
-        <!-- Рука вперёд -->
         <path d="M26 42 L35 52 L43 52" stroke="#f5cbb4" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
         <text x="27" y="15" fill="#e09f5a" font-size="8.5" font-weight="600" text-anchor="middle">Сутуло</text>
       </g>
-
-      <!-- Стрелка перехода -->
       <path d="M51 50 L61 50 M58 47 L61 50 L58 53" stroke="rgba(255,255,255,.45)" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
-
-      <!-- ПРАВАЯ ФИГУРА: Ровная осанка (После) -->
       <g>
-        <!-- Вертикальная ось вытяжения -->
         <line class="hp-axis-line" x1="82" y1="16" x2="82" y2="85" stroke="#68b88e" stroke-width="1.2" stroke-dasharray="2.5 2.5"/>
-        <!-- Кресло -->
         <path d="M74 42 L74 68 L94 68 M83 68 L83 85 M77 85 L89 85" stroke="#94a3b8" stroke-width="2" fill="none" stroke-linecap="round"/>
-        <!-- Ноги под 90° -->
         <path d="M82 66 L96 66 L96 84" stroke="#5b9bd5" stroke-width="3.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
-        <!-- Прямой корпус -->
         <path d="M82 66 L82 37" stroke="#68b88e" stroke-width="4.4" fill="none" stroke-linecap="round"/>
-        <!-- Голова на оси -->
         <circle cx="82" cy="27" r="5.8" fill="#8ce0b3"/>
-        <!-- Стрелка макушки вверх -->
         <path d="M82 19 L82 12 M79.5 14.5 L82 12 L84.5 14.5" stroke="#8ce0b3" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
-        <!-- Рука расслаблена -->
         <path d="M82 40 L84 53 L95 53" stroke="#f5cbb4" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
         <text x="84" y="10" fill="#8ce0b3" font-size="8.5" font-weight="700" text-anchor="middle">Ровно</text>
       </g>
