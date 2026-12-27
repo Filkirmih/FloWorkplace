@@ -16,8 +16,8 @@
     'timer': 112,
     'health': 124,
     'pomodoro': 112,
-    'media-header': 62,
-    'favorites': 82,
+    'media-header': 104,
+    'favorites': 156,
     'radio': 124,
     'player': 124
   };
@@ -26,8 +26,8 @@
     'timer':        { mini: 215, full: 440 },
     'health':       { mini: 195, full: 340 },
     'pomodoro':     { mini: 215, full: 420 },
-    'media-header': { mini: 108, full: 168 },
-    'favorites':    { mini: 108, full: 168 },
+    'media-header': { mini: 96,  full: 168 },
+    'favorites':    { mini: 132, full: 210 },
     'radio':        { mini: 180, full: 330 },
     'player':       { mini: 180, full: 330 }
   };
@@ -265,10 +265,10 @@
       const wVal = Math.min(3, Math.max(1, Number(config.weights[id]) || 1));
       const def = widgets.get(id);
       const isCompact = def && def.isCompactBar && wVal === 1;
-      const targetH = isCompact ? 76 : Math.round(Math.min(245, Math.max(155, availBoardH * 0.28)) * wVal);
-      if (!isCompact) card.style.height = `${targetH}px`;
-      else card.style.removeProperty('height');
-      applyCardMode(card, id, resolveModeForHeight(id, card.offsetHeight || targetH), card.offsetWidth || 600, card.offsetHeight || targetH);
+      const compactH = id === 'media-header' ? 104 : id === 'favorites' ? 168 : 96;
+      const targetH = isCompact ? compactH : Math.round(Math.min(260, Math.max(168, availBoardH * 0.28)) * wVal);
+      card.style.height = `${targetH}px`;
+      applyCardMode(card, id, resolveModeForHeight(id, targetH), card.offsetWidth || 600, targetH);
     });
 
     board.querySelectorAll('.fw-col').forEach((colEl) => {
@@ -283,6 +283,7 @@
         cards.forEach((card) => {
           const id = card.dataset.widgetId;
           card.style.removeProperty('flex-basis');
+          card.style.removeProperty('min-height');
           applyCardMode(card, id, 'normal', card.offsetWidth || 340, card.offsetHeight || 320);
         });
         return;
@@ -300,10 +301,13 @@
         const wVal = Math.min(3, Math.max(1, Number(config.weights[id]) || 1));
         const isCompact = def && def.isCompactBar && wVal === 1;
         if (isCompact) {
-          const h = card.offsetHeight || (id === 'media-header' ? 76 : 94);
+          const minCompact = id === 'media-header' ? 104 : 156;
+          card.style.minHeight = `${minCompact}px`;
+          const h = Math.max(minCompact, card.offsetHeight || minCompact);
           fixedH += h;
           applyCardMode(card, id, resolveModeForHeight(id, h), card.offsetWidth || 320, h);
         } else {
+          card.style.removeProperty('min-height');
           totalWeight += wVal;
           flexList.push({ card, id, wVal, minH: getMinHeightForWidget(id) });
         }
