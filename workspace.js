@@ -36,8 +36,8 @@
     'timer':        { mini: 225, full: 455 },
     'health':       { mini: 205, full: 350 },
     'pomodoro':     { mini: 225, full: 430 },
-    'media-header': { mini: 68,  full: 110 },
-    'favorites':    { mini: 90,  full: 150 },
+    'media-header': { mini: 145, full: 195 },
+    'favorites':    { mini: 145, full: 195 },
     'radio':        { mini: 185, full: 340 },
     'player':       { mini: 185, full: 340 }
   };
@@ -233,6 +233,7 @@
       visible: { ...base.visible, ...(parsed.visible || {}) }
     };
   }
+
   function loadConfig() {
     try {
       let raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(BACKUP_KEY);
@@ -347,7 +348,6 @@
 
     return maxUsedCol;
   }
-
   function getMinHeightForWidget(id) {
     const def = widgets.get(id);
     if (def && typeof def.minHeight === 'number') return def.minHeight;
@@ -457,6 +457,7 @@
     renderWorkspace();
     return true;
   }
+
   function moveWidgetTo(widgetId, targetColIdx, targetItemIdx = null, forceWideStart = null) {
     collapseExpandedWidget();
 
@@ -951,6 +952,7 @@
 
     return card;
   }
+
   function createDropZone(colIdx) {
     const zone = document.createElement('div');
     zone.className = 'fw-drop-zone';
@@ -1230,6 +1232,7 @@
         r++;
       }
     });
+
     const wideRowCount = rowOccupiedCols.length;
     const totalRows = wideRowCount + 1;
     const anyNarrowWidgets = nonEmptyCols.some((origC1) => origC1 >= 1 && bucketItems[origC1 - 1].length > 0);
