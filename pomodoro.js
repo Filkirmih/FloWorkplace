@@ -8,47 +8,22 @@ PRESETS={
 
 let preset='25-5-15',phase='work',round=1,totalRounds=4,
 state='idle',remMs=1500000,endAt=0,workStartedSec=1500,
-useBgNoise=true,sessions=[],lastSec=-1,tickId=null,
-modalEl=null,activeNotif=null,dom={},logClearArmed=false,logClearT=null;
+useBgNoise=true,sessions=[],lastSec=-1,lastTitle='',tickId=null,
+modalEl=null,activeNotif=null,dom={},logClearArmed=false,logClearT=null,
+pendingResume=false;
 
-function injectStyles(){
-  if(document.getElementById('fw-pomo-styles'))return;
-  const st=document.createElement('style');
-  st.id='fw-pomo-styles';
-  st.textContent=[
-    '.pm-wrap{display:flex;flex-direction:column;height:100%;text-align:center;gap:8px}',
-    '.pm-top{display:flex;align-items:center;justify-content:center;gap:8px;min-height:20px}',
-    '.pm-pill{font-size:11px;font-weight:600;padding:2px 8px;border-radius:7px;background:rgba(224,108,117,.18);border:1px solid rgba(224,108,117,.45);color:#f28b93}',
-    '.pm-rst-mini{padding:2px 7px;font-size:10.5px;border-radius:7px;background:rgba(255,255,255,.06);border:1px solid var(--brd);color:var(--muted)}',
-    '.pm-rst-mini:hover{color:var(--text);border-color:rgba(255,255,255,.22)}',
-    '.pomo-modal-bg{position:fixed;inset:0;z-index:98000;background:rgba(6,9,15,.80);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);display:none;align-items:center;justify-content:center;padding:16px}',
-    '.pomo-modal-bg.open{display:flex;animation:pomoFadeIn .25s ease}',
-    '.pomo-modal{width:100%;max-width:460px;background:rgba(21,26,36,.98);border:1px solid rgba(104,184,142,.65);border-radius:26px;padding:28px 24px 24px;box-shadow:0 24px 64px rgba(0,0,0,.85),0 0 38px rgba(104,184,142,.26);display:flex;flex-direction:column;align-items:center;text-align:center;gap:14px;position:relative;animation:pomoPop .3s cubic-bezier(.2,.85,.3,1)}',
-    '.pomo-modal-close{position:absolute;top:14px;right:14px;width:30px;height:30px;border-radius:9px;background:rgba(255,255,255,.06);border:1px solid var(--brd);color:var(--muted);font-size:14px;display:flex;align-items:center;justify-content:center}',
-    '.pomo-modal-close:hover{background:rgba(255,255,255,.12);color:var(--text)}',
-    '.pomo-hero{width:136px;height:136px;filter:drop-shadow(0 10px 24px rgba(224,108,117,.38));animation:pomoBounce 2.2s infinite ease-in-out}',
-    '.pomo-modal-badge{font-size:11.5px;font-weight:600;padding:4px 12px;border-radius:9px;background:rgba(104,184,142,.2);border:1px solid rgba(104,184,142,.45);color:#8ce0b3}',
-    '.pomo-modal-title{font-size:20px;font-weight:600;color:var(--text);line-height:1.3}',
-    '.pomo-modal-desc{font-size:13.5px;color:var(--muted);line-height:1.45;max-width:350px}',
-    '.pomo-modal-acts{display:flex;gap:10px;width:100%;margin-top:6px}',
-    '.pomo-modal-acts button{flex:1;height:42px;border-radius:14px;font-size:13.5px;font-weight:600}',
-    '@keyframes pomoFadeIn{from{opacity:0}to{opacity:1}}',
-    '@keyframes pomoPop{from{transform:scale(.9);opacity:0}to{transform:scale(1);opacity:1}}',
-    '@keyframes pomoBounce{0%,100%{transform:translateY(0) rotate(-2deg)}50%{transform:translateY(-6px) rotate(2deg)}}'
-  ].join('');
-  document.head.appendChild(st);
-}
+const core=()=>window.FlowTimerCore;
 
 const HAPPY_TOMATO_SVG=`<svg class="pomo-hero" viewBox="0 0 140 140" xmlns="http://w3.org">
   <defs>
-    <radialGradient id="tomBody2" cx="38%" cy="32%" r="65%">
+    <radialGradient id="tomBody" cx="38%" cy="32%" r="65%">
       <stop offset="0%" stop-color="#ff8a80"/>
       <stop offset="55%" stop-color="#e05a5a"/>
       <stop offset="100%" stop-color="#a83232"/>
     </radialGradient>
   </defs>
   <ellipse cx="70" cy="128" rx="36" ry="6" fill="rgba(0,0,0,.35)"/>
-  <circle cx="70" cy="76" r="46" fill="url(#tomBody2)"/>
+  <circle cx="70" cy="76" r="46" fill="url(#tomBody)"/>
   <ellipse cx="52" cy="54" rx="11" ry="6" transform="rotate(-28 52 54)" fill="rgba(255,255,255,.32)"/>
   <path d="M70 33 C66 20, 56 16, 48 20 C56 24, 62 28, 66 35 Z" fill="#4caf50"/>
   <path d="M70 33 C74 18, 86 14, 94 19 C85 23, 78 28, 74 35 Z" fill="#68b88e"/>
@@ -62,6 +37,7 @@ const HAPPY_TOMATO_SVG=`<svg class="pomo-hero" viewBox="0 0 140 140" xmlns="http
   <path d="M55 82 Q70 98 85 82 Z" fill="#1b1f29"/>
   <path d="M61 88 Q70 95 79 88 Q70 84 61 88 Z" fill="#ff7675"/>
 </svg>`;
+
 let tomatoIconUrl='';
 function getTomatoIcon(){
   if(tomatoIconUrl)return tomatoIconUrl;
@@ -98,7 +74,6 @@ function phaseSec(p=phase){
   const pr=PRESETS[preset]||PRESETS['25-5-15'];
   return p==='work'?pr.work:p==='long'?pr.long:pr.short;
 }
-
 function closeBrowserNotif(){
   if(activeNotif){try{activeNotif.close()}catch(e){}activeNotif=null}
 }
@@ -187,6 +162,14 @@ function renderLog(){
     logClearArmed=false;sessions=[];renderLog();save();
   };
 }
+
+function updateTab(){
+  if(core()?.getActiveMode()!=='pomodoro')return;
+  const isRest=phase!=='work';
+  const titleText=state==='running'?`${fmt(remMs)} — ${isRest?'Перерыв':'Помидоро'}`:'Flow Workplace';
+  if(titleText!==lastTitle){document.title=titleText;lastTitle=titleText}
+  core()?.setFavicon(isRest?'rest':'crit');
+}
 function renderUI(){
   if(!dom.mode)return;
   const isRest=phase!=='work';
@@ -229,11 +212,7 @@ function renderUI(){
     const nb=dom.container.querySelector('[data-act="bg-toggle"]');
     if(nb)nb.classList.toggle('rest-active',useBgNoise);
   }
-
-  if(window.FlowTimer?.getState?.()==='idle'){
-    document.title=state==='running'?`${fmt(remMs)} — ${isRest?'Перерыв':'Помидоро'}`:'Flow Workplace';
-    window.FlowTimer?.setFavicon?.(isRest?'rest':'crit');
-  }
+  updateTab();
 }
 
 function stopTicker(){if(tickId){clearInterval(tickId);tickId=null}}
@@ -241,7 +220,9 @@ function startTicker(){if(!tickId)tickId=setInterval(tick,500)}
 
 function completePhase(record=true){
   stopTicker();
-  if(phase==='work')window.FlowTimer?.stopBg?.();
+  core()?.clearScheduledSignal();
+  core()?.setWakeLock(false);
+  if(phase==='work')core()?.stopBg(.45);
   const wasWork=phase==='work';
   const doneRound=round;
   let nextPh='work';
@@ -262,6 +243,7 @@ function completePhase(record=true){
   }
   state='idle';endAt=0;remMs=phaseSec(phase)*1000;lastSec=-1;
   renderUI();save();
+  core()?.scheduleSleep(2500);
 
   if(wasWork&&record){
     showCompleteModal(doneRound,nextPh);
@@ -271,6 +253,7 @@ function completePhase(record=true){
 function tick(){
   if(state!=='running')return;
   const now=Date.now();
+  if(phase==='work'&&useBgNoise)core()?.keepWave();
   remMs=Math.max(0,endAt-now);
   const sec=Math.max(0,Math.ceil(remMs/1000));
   if(sec!==lastSec){
@@ -279,50 +262,48 @@ function tick(){
     if(document.visibilityState==='visible')renderUI();
   }
   if(remMs<=0){
-    window.FlowTimer?.playSignal?.();
-    window.FlowTimer?.triggerVibe?.([260,120,260,120,380]);
+    const ok=core()?.isDeadlineMatched(now);
+    core()?.triggerVibe([260,120,260,120,380]);
+    if(!ok){core()?.clearScheduledSignal();core()?.playSignal()}
     completePhase(true);
   }
 }
 
 function start(){
   if(state==='running')return;
-  hideModal();
-  if(window.FlowTimer?.getState?.()==='work')window.FlowTimer?.pauseWork?.();
-  window.FlowTimer?.wakeAudio?.();
+  hideModal();pendingResume=false;
+  core()?.setWakeLock(true);core()?.wakeAudio();
+  core()?.clearScheduledSignal();core()?.clearManualSignal();
   if(remMs<=0)remMs=phaseSec(phase)*1000;
   if(phase==='work')workStartedSec=Math.round(remMs/1000);
   endAt=Date.now()+remMs;
   state='running';lastSec=-1;
-  if(phase==='work'&&useBgNoise){
-    const noise=window.FlowTimer?.getNoise?.();
-    if(noise&&noise!=='none')window.FlowTimer?.startBg?.(noise);
+  if(phase==='work'&&useBgNoise&&core()?.getNoise()!=='none'){
+    core()?.startBg(.6);
   }else{
-    window.FlowTimer?.stopBg?.();
+    core()?.stopBg(.35);
   }
+  core()?.playSignal(remMs/1000,true);
   startTicker();renderUI();save();
 }
 
 function pause(){
+  pendingResume=false;
   if(state==='running')remMs=Math.max(0,endAt-Date.now());
   state='paused';stopTicker();
-  if(phase==='work')window.FlowTimer?.stopBg?.();
+  core()?.clearScheduledSignal();core()?.clearManualSignal();
+  core()?.setWakeLock(false);
+  if(phase==='work')core()?.stopBg(.45);
   renderUI();save();
 }
 
 function resetAll(){
-  hideModal();stopTicker();
-  if(phase==='work')window.FlowTimer?.stopBg?.();
+  hideModal();pendingResume=false;stopTicker();
+  core()?.clearScheduledSignal();core()?.clearManualSignal();
+  core()?.setWakeLock(false);
+  if(phase==='work')core()?.stopBg(.45);
   state='idle';phase='work';round=1;endAt=0;remMs=phaseSec('work')*1000;lastSec=-1;
-  renderUI();save();
-}
-
-function testComplete(){
-  window.FlowTimer?.wakeAudio?.();
-  window.FlowTimer?.playSignal?.();
-  window.FlowTimer?.triggerVibe?.([260,120,260,120,380]);
-  const nextPh=round>=totalRounds?'long':'short';
-  showCompleteModal(round,nextPh);
+  renderUI();save();core()?.scheduleSleep(1500);
 }
 
 function setPreset(k){
@@ -346,8 +327,8 @@ function load(){
     if(d.state==='running'){
       endAt=Number(d.endAt)||0;
       const rem=endAt-now;
-      if(rem>1000){remMs=rem;state='running';startTicker()}
-      else completePhase(phase==='work');
+      if(rem>1000){remMs=rem;state='running';startTicker();core()?.setWakeLock(true);pendingResume=true}
+      else{completePhase(phase==='work');pendingResume=true}
     }else if(d.state==='paused'){
       remMs=Math.max(1000,Number(d.remMs)||phaseSec(phase)*1000);
       state='paused';
@@ -358,14 +339,14 @@ function load(){
 }
 
 function mount(container){
-  injectStyles();dom.container=container;
-  container.innerHTML='<div class="pm-wrap">'+
-    '<div class="pm-top"><div data-role="mode" class="fw-t-mode pomo">Фокус Помидоро</div><span data-role="round" class="pm-pill">🍅 1 / 4</span><button type="button" class="pm-rst-mini" data-act="rst-top" title="Обнулить круги">↺ 1/4</button></div>'+
+  dom.container=container;
+  container.innerHTML='<div class="fw-t-wrap">'+
+    '<div class="fw-t-top"><div data-role="mode" class="fw-t-mode pomo">Фокус Помидоро</div><span data-role="round" class="fw-t-pomo-pill">🍅 1 / 4</span><button type="button" class="fw-t-pomo-rst" data-act="rst-top" title="Обнулить круги">↺ 1/4</button></div>'+
     '<div class="fw-t-disp-wrap pomo-glow" data-role="disp-wrap"><svg class="fw-t-svg" viewBox="0 0 278 96"><text data-role="display" x="139" y="88" text-anchor="middle">25:00</text></svg></div>'+
     '<div class="fw-t-ctrls" data-role="ctrls"></div>'+
     '<div class="fw-t-sets">'+
       '<div class="fw-t-srow"><span>Интервалы:</span><div class="fw-t-sgrp"><button type="button" data-pr="15-3-10">15 / 3 / 10</button><button type="button" data-pr="25-5-15" class="pomo-active">25 / 5 / 15</button><button type="button" data-pr="50-10-20">50 / 10 / 20</button></div></div>'+
-      '<div class="fw-t-srow"><span>Опции:</span><div class="fw-t-sgrp"><button type="button" data-act="bg-toggle" class="rest-active">🌊 Шум потока</button><button type="button" data-act="rst-all">↺ Сброс кругов</button><button type="button" data-act="test">👁 Тест финала</button></div></div>'+
+      '<div class="fw-t-srow"><span>Опции:</span><div class="fw-t-sgrp"><button type="button" data-act="bg-toggle" class="rest-active">🌊 Шум из потока</button><button type="button" data-act="rst-all">↺ Сбросить круги (1/4)</button></div></div>'+
     '</div>'+
     '<div class="fw-t-log" data-role="log"></div></div>';
 
@@ -378,26 +359,38 @@ function mount(container){
 
   container.querySelector('[data-act="rst-top"]').onclick=resetAll;
   container.querySelector('[data-act="rst-all"]').onclick=resetAll;
-  container.querySelector('[data-act="test"]').onclick=testComplete;
-  container.querySelector('[data-act="bg-toggle"]').onclick=()=>{useBgNoise=!useBgNoise;renderUI();save()};
+  container.querySelector('[data-act="bg-toggle"]').onclick=()=>{
+    useBgNoise=!useBgNoise;
+    if(state==='running'&&phase==='work'){
+      if(useBgNoise&&core()?.getNoise()!=='none')core()?.startBg(.5);
+      else core()?.stopBg(.35);
+    }
+    renderUI();save();
+  };
   container.querySelectorAll('[data-pr]').forEach(b=>b.onclick=()=>setPreset(b.dataset.pr));
 
   load();renderLog();renderUI();
 }
 
-window.FlowWorkspace?.registerWidget({
+window.FlowTimerCore?.registerMode({
   id:'pomodoro',
-  title:'🍅 Таймер Помидоро',
-  defaultSpan:1,
-  defaultVisible:false,
+  label:'🍅 Помидоро',
+  defaultActive:false,
   mount,
-  onToggle(isVisible){
-    if(!isVisible){
-      hideModal();
-      if(state==='running')pause();
-    }
+  onActivate(){updateTab()},
+  onDeactivate(){hideModal();if(state==='running')pause()},
+  onVisibility(vis){
+    if(vis){if(state==='running'){lastSec=-1;core()?.setWakeLock(true);core()?.wakeAudio();tick()}updateTab()}
+    else if(state==='running')save();
+  },
+  onPageHide(){if(state==='running')save()},
+  onUnlockAudio(){
+    if(!pendingResume)return;pendingResume=false;core()?.wakeAudio();
+    if(state==='running'){
+      remMs=Math.max(0,endAt-Date.now());
+      if(phase==='work'&&useBgNoise&&core()?.getNoise()!=='none')core()?.startBg(.6);
+      if(remMs>150)core()?.playSignal(remMs/1000,true);
+    }else if(state==='idle'){core()?.playSignal();core()?.triggerVibe([260,120,260,120,380])}
   }
 });
-
-window.FlowPomodoro={start,pause,resetAll,testComplete};
 })();
