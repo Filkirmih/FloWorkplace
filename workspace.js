@@ -677,19 +677,27 @@
         return;
       }
       draggedId = id;
-      card.classList.add('is-dragging');
-      document.body.classList.add('is-dragging-widget');
       if (e.dataTransfer) {
         e.dataTransfer.effectAllowed = 'move';
         e.dataTransfer.setData('text/plain', id);
       }
+      requestAnimationFrame(() => {
+        if (!draggedId) return;
+        card.classList.add('is-dragging');
+        document.body.classList.add('is-dragging-widget');
+        renderWorkspace();
+      });
     });
 
     card.addEventListener('dragend', () => {
+      const wasDragging = Boolean(draggedId);
       draggedId = null;
       card.classList.remove('is-dragging');
       document.body.classList.remove('is-dragging-widget');
       clearDragFeedback();
+      if (wasDragging) {
+        renderWorkspace();
+      }
     });
 
     card.addEventListener('dragover', (e) => {
@@ -727,34 +735,38 @@
       if (config.locked || !draggedId || draggedId === id) return;
       e.preventDefault();
       e.stopPropagation();
+      const currentDrag = draggedId;
+      draggedId = null;
+      document.body.classList.remove('is-dragging-widget');
       clearDragFeedback();
+
       const targetLoc = findWidgetLocation(id);
       if (!targetLoc) return;
 
       const targetSpan = Math.max(1, Number(config.spans[id]) || 1);
-      const draggedSpan = Math.max(1, Number(config.spans[draggedId]) || 1);
+      const draggedSpan = Math.max(1, Number(config.spans[currentDrag]) || 1);
       const rect = card.getBoundingClientRect();
       const relX = (e.clientX - rect.left) / Math.max(1, rect.width);
 
       if (config.pinnedSlots[id] || (targetSpan > 1 && draggedSpan > 1)) {
-        swapWidgets(draggedId, id);
+        swapWidgets(currentDrag, id);
         return;
       }
 
       if (targetSpan > 1 && draggedSpan === 1 && relX <= 0.35) {
         const targetStart = Number(config.spanStarts[id]) || (targetLoc.colIdx + 1);
         if (targetStart > 1) {
-          moveWidgetTo(draggedId, targetStart - 2, null);
+          moveWidgetTo(currentDrag, targetStart - 2, null);
           return;
         } else if (targetSpan < 4) {
           pushHistory();
           config.spanStarts[id] = 2;
-          moveWidgetTo(draggedId, 0, null);
+          moveWidgetTo(currentDrag, 0, null);
           return;
         }
       }
 
-      moveWidgetTo(draggedId, targetLoc.colIdx, targetLoc.itemIdx);
+      moveWidgetTo(currentDrag, targetLoc.colIdx, targetLoc.itemIdx);
     });
 
     if (resizeObserver) {
@@ -798,8 +810,11 @@
       if (config.locked || !draggedId) return;
       e.preventDefault();
       e.stopPropagation();
+      const currentDrag = draggedId;
+      draggedId = null;
+      document.body.classList.remove('is-dragging-widget');
       clearDragFeedback();
-      moveWidgetTo(draggedId, colIdx, null);
+      moveWidgetTo(currentDrag, colIdx, null);
     });
 
     return zone;
@@ -826,8 +841,11 @@
       if (config.locked || !draggedId) return;
       e.preventDefault();
       e.stopPropagation();
+      const currentDrag = draggedId;
+      draggedId = null;
+      document.body.classList.remove('is-dragging-widget');
       clearDragFeedback();
-      pinWidgetToGap(draggedId, row1Based, realColIdx);
+      pinWidgetToGap(currentDrag, row1Based, realColIdx);
     });
 
     return slot;
@@ -883,7 +901,11 @@
     collapseExpandedWidget();
 
     const visibleIds = [...widgets.keys()].filter((id) => config.visible[id]);
-    const rawColCount = getEffectiveColumnCount(visibleIds);
+    const baseColCount = getEffectiveColumnCount(visibleIds);
+    const targetDragCols = draggedId && !config.locked
+      ? ([2, 3, 4].includes(config.colMode) ? config.colMode : Math.min(3, Math.max(2, visibleIds.length)))
+      : 0;
+    const rawColCount = Math.max(baseColCount, targetDragCols);
     ensureColumnCapacity(rawColCount);
 
     for (const [id, cardEl] of mountedCards.entries()) {
@@ -930,7 +952,8 @@
     for (let c1 = 1; c1 <= rawColCount; c1++) {
       const hasNarrow = bucketItems[c1 - 1].length > 0;
       const hasUpperCover = upperEntries.some((w) => c1 >= w.start && c1 < w.start + w.span);
-      if (hasNarrow || hasUpperCover) {
+      const isDragTargetCol = draggedId && !config.locked && c1 <= targetDragCols;
+      if (hasNarrow || hasUpperCover || isDragTargetCol) {
         nonEmptyCols.push(c1);
       }
     }
@@ -1053,8 +1076,11 @@
         if (config.locked || !draggedId) return;
         if (e.target.closest('.fw-widget') || e.target.closest('.fw-drop-zone') || e.target.closest('.fw-gap-slot')) return;
         e.preventDefault();
+        const currentDrag = draggedId;
+        draggedId = null;
+        document.body.classList.remove('is-dragging-widget');
         clearDragFeedback();
-        moveWidgetTo(draggedId, realColIdx, null);
+        moveWidgetTo(currentDrag, realColIdx, null);
       });
 
       const items = bucketItems[realColIdx];
