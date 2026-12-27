@@ -269,6 +269,7 @@
   }
 
   function canFitInColumn(widgetId, targetColIdx) {
+    if (targetColIdx < 0) return true;
     const span = Math.max(1, Number(config.spans[widgetId]) || 1);
     if (span > 1) return true;
 
@@ -357,6 +358,49 @@
 
   function moveWidgetTo(widgetId, targetColIdx, targetItemIdx = null, forceWideStart = null) {
     collapseExpandedWidget();
+
+    // Вставка нового столбца слева от всех существующих (сдвиг столбцов вправо)
+    if (targetColIdx < 0) {
+      pushHistory();
+      delete config.pinnedSlots[widgetId];
+      const loc = findWidgetLocation(widgetId);
+      if (loc) {
+        config.columns[loc.colIdx].splice(loc.itemIdx, 1);
+      }
+      // Удаляем пустой хвостовой столбец, если столбцов больше 3, чтобы не раздувать массив
+      while (config.columns.length > 3 && config.columns[config.columns.length - 1].length === 0) {
+        config.columns.pop();
+      }
+      config.columns.unshift([widgetId]);
+
+      // Сдвигаем привязки широких и закреплённых блоков на 1 столбец вправо
+      Object.keys(config.spanStarts).forEach((k) => {
+        if (k !== widgetId) config.spanStarts[k] = Math.min(4, (Number(config.spanStarts[k]) || 1) + 1);
+      });
+      Object.keys(config.pinnedSlots).forEach((k) => {
+        if (config.pinnedSlots[k]) config.pinnedSlots[k].col = Math.min(3, (config.pinnedSlots[k].col || 0) + 1);
+      });
+
+      const span = Math.max(1, Number(config.spans[widgetId]) || 1);
+      if (span > 1) {
+        config.spanStarts[widgetId] = 1;
+      } else {
+        delete config.spanStarts[widgetId];
+      }
+
+      if ([2, 3].includes(config.colMode)) {
+        const activeCols = config.columns.filter((c) => c.some((id) => config.visible[id])).length;
+        if (activeCols > config.colMode) {
+          config.colMode = Math.min(4, activeCols);
+        }
+      }
+
+      lastMovedId = widgetId;
+      saveConfig();
+      renderWorkspace();
+      return true;
+    }
+
     ensureColumnCapacity(targetColIdx + 1);
     const loc = findWidgetLocation(widgetId);
     const span = Math.max(1, Number(config.spans[widgetId]) || 1);
@@ -380,6 +424,11 @@
       col.push(widgetId);
     } else {
       col.splice(Math.max(0, targetItemIdx), 0, widgetId);
+    }
+
+    // Если пользователь перетащил карточку в 3-й или 4-й столбец при жёстко заданном лимите 2/3, расширяем лимит
+    if ([2, 3].includes(config.colMode) && targetColIdx + 1 > config.colMode) {
+      config.colMode = Math.min(4, targetColIdx + 1);
     }
 
     if (span > 1) {
@@ -779,7 +828,7 @@
   function createDropZone(colIdx) {
     const zone = document.createElement('div');
     zone.className = 'fw-drop-zone';
-    zone.textContent = 'Перетащите блок сюда';
+    zone.textContent = colIdx < 0 ? '← Поставить слева' : 'Перетащите блок сюда';
 
     zone.addEventListener('dragover', (e) => {
       if (config.locked || !draggedId) return;
@@ -787,9 +836,9 @@
       const colEl = zone.closest('.fw-col');
       const sourceLoc = findWidgetLocation(draggedId);
       const wasWide = (Number(config.spans[draggedId]) || 1) > 1;
-      const sameCol = !wasWide && !config.pinnedSlots[draggedId] && sourceLoc && sourceLoc.colIdx === colIdx;
+      const sameCol = colIdx >= 0 && !wasWide && !config.pinnedSlots[draggedId] && sourceLoc && sourceLoc.colIdx === colIdx;
       if (sameCol || canFitInColumn(draggedId, colIdx)) {
-        zone.textContent = 'Перетащите блок сюда';
+        zone.textContent = colIdx < 0 ? '← Поставить слева' : 'Перетащите блок сюда';
         zone.classList.add('is-over');
         if (colEl) colEl.classList.remove('is-full-reject');
       } else {
@@ -801,7 +850,7 @@
 
     zone.addEventListener('dragleave', () => {
       zone.classList.remove('is-over');
-      zone.textContent = 'Перетащите блок сюда';
+      zone.textContent = colIdx < 0 ? '← Поставить слева' : 'Перетащите блок сюда';
       const colEl = zone.closest('.fw-col');
       if (colEl) colEl.classList.remove('is-full-reject');
     });
@@ -902,10 +951,12 @@
 
     const visibleIds = [...widgets.keys()].filter((id) => config.visible[id]);
     const baseColCount = getEffectiveColumnCount(visibleIds);
-    const targetDragCols = draggedId && !config.locked
-      ? ([2, 3, 4].includes(config.colMode) ? config.colMode : Math.min(3, Math.max(2, visibleIds.length)))
+    const isDragging = Boolean(draggedId && !config.locked);
+    // При перетаскивании всегда даём возможность открыть минимум 3 столбца (или 4 в режиме 4 кол.)
+    const maxDragRightCols = isDragging
+      ? (config.colMode === 4 ? 4 : Math.min(3, Math.max(2, visibleIds.length)))
       : 0;
-    const rawColCount = Math.max(baseColCount, targetDragCols);
+    const rawColCount = Math.max(baseColCount, maxDragRightCols);
     ensureColumnCapacity(rawColCount);
 
     for (const [id, cardEl] of mountedCards.entries()) {
@@ -952,11 +1003,25 @@
     for (let c1 = 1; c1 <= rawColCount; c1++) {
       const hasNarrow = bucketItems[c1 - 1].length > 0;
       const hasUpperCover = upperEntries.some((w) => c1 >= w.start && c1 < w.start + w.span);
-      const isDragTargetCol = draggedId && !config.locked && c1 <= targetDragCols;
-      if (hasNarrow || hasUpperCover || isDragTargetCol) {
+      if (hasNarrow || hasUpperCover) {
         nonEmptyCols.push(c1);
       }
     }
+
+    // Если во время перетаскивания занято меньше 3 столбцов — добавляем виртуальный столбец слева (0) и пустые справа
+    if (isDragging) {
+      const maxAllowedDragCols = config.colMode === 4 ? 4 : Math.min(3, Math.max(2, visibleIds.length));
+      if (nonEmptyCols.length < maxAllowedDragCols && !nonEmptyCols.includes(0)) {
+        nonEmptyCols.unshift(0);
+      }
+      for (let c1 = 1; c1 <= maxAllowedDragCols; c1++) {
+        if (nonEmptyCols.length >= maxAllowedDragCols) break;
+        if (!nonEmptyCols.includes(c1)) {
+          nonEmptyCols.push(c1);
+        }
+      }
+    }
+
     if (nonEmptyCols.length === 0 && rawColCount > 0) {
       nonEmptyCols.push(1);
     }
@@ -1026,7 +1091,7 @@
 
     const wideRowCount = rowOccupiedCols.length;
     const totalRows = wideRowCount + 1;
-    const anyNarrowWidgets = nonEmptyCols.some((origC1) => bucketItems[origC1 - 1].length > 0);
+    const anyNarrowWidgets = nonEmptyCols.some((origC1) => origC1 >= 1 && bucketItems[origC1 - 1].length > 0);
 
     if (wideRowCount > 0 && !anyNarrowWidgets) {
       board.style.gridTemplateRows = Array(wideRowCount).fill('minmax(0, 1fr)').join(' ');
@@ -1047,6 +1112,7 @@
     for (let r = 0; r < wideRowCount; r++) {
       const occ = rowOccupiedCols[r] || new Set();
       nonEmptyCols.forEach((origC1, idx) => {
+        if (origC1 < 1) return;
         const mappedC1 = idx + 1;
         const colStartsAtRow = maxRowPerCol[mappedC1] + 1;
         if (!occ.has(mappedC1) && colStartsAtRow > r + 1) {
@@ -1057,7 +1123,7 @@
 
     nonEmptyCols.forEach((origC1, idx) => {
       const mappedC1 = idx + 1;
-      const realColIdx = origC1 - 1;
+      const realColIdx = origC1 - 1; // -1 для левого виртуального столбца
       const startRow = maxRowPerCol[mappedC1] + 1;
       const spanRows = Math.max(1, totalRows - startRow + 1);
 
@@ -1083,7 +1149,7 @@
         moveWidgetTo(currentDrag, realColIdx, null);
       });
 
-      const items = bucketItems[realColIdx];
+      const items = realColIdx >= 0 ? bucketItems[realColIdx] : [];
       colEl.dataset.items = String(items.length);
 
       let hasFlex = false;
