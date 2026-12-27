@@ -1,54 +1,48 @@
-/**
- * Вкладка «Контроль осанки и посадки» (health-posture.js)
- * Стили вынесены в style.css. Кнопка подтверждения осанки закреплена в нижнем футере.
- */
 (() => {
   'use strict';
 
   const STORAGE_KEY = 'flow_health_posture_v1';
 
-  const CHECKLIST = [
-    { id: 'shoulders', title: 'Плечи опущены и расслаблены', sub: 'Не тяните плечи к ушам при работе с клавиатурой' },
-    { id: 'neck',      title: 'Макушка тянется вверх',        sub: 'Подбородок параллелен полу, шея без наклона вперёд' },
-    { id: 'back',      title: 'Поясница опирается на спинку', sub: 'Угол в коленях и локтях около 90°' },
-    { id: 'feet',      title: 'Стопы полностью на полу',      sub: 'Не скрещивайте ноги под стулом' }
+  const POSTURE_CUES = [
+    'Вы сидите уже долгое время — расправьте плечи и макушкой потянитесь вверх.',
+    'Проверьте шею: задвиньте подбородок чуть назад, чтобы уши были над плечами.',
+    'Опустите плечи вниз от ушей, мягко сведите лопатки и сделайте 2 глубоких вдоха.',
+    'Поставьте обе стопы ровно на пол, уберите руку от подбородка и расслабьте челюсть.'
   ];
 
-  function getTodayTag() {
-    const d = new Date();
-    return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
-  }
-
-  function loadState() {
-    const today = getTodayTag();
-    const fallback = {
-      date: today,
-      intervalMin: 30,
-      checksCount: 0,
-      lastCheckAt: Date.now(),
-      lastRemindAt: 0,
-      checkedIds: []
-    };
-    try {
-      const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
-      if (!raw || typeof raw !== 'object') return fallback;
-      const intervalMin = [20, 30, 45, 60].includes(Number(raw.intervalMin)) ? Number(raw.intervalMin) : 30;
-      if (raw.date !== today) return { ...fallback, intervalMin };
-      return {
-        date: today,
-        intervalMin,
-        checksCount: Math.max(0, Number(raw.checksCount) || 0),
-        lastCheckAt: Number(raw.lastCheckAt) || Date.now(),
-        lastRemindAt: Number(raw.lastRemindAt) || 0,
-        checkedIds: Array.isArray(raw.checkedIds) ? raw.checkedIds : []
-      };
-    } catch (e) {
-      return fallback;
-    }
-  }
+  const CHECKLIST = [
+    { id: 'neck', text: 'Макушкой вверх, подбородок чуть на себя' },
+    { id: 'shoulders', text: 'Опустить плечи от ушей и свести лопатки' },
+    { id: 'breath', text: '2 глубоких выдоха и расслабить челюсть' }
+  ];
 
   let state = loadState();
   let paneEl = null;
+  let checkedIds = new Set();
+  let cueIndex = 0;
+  let holdTimer = null;
+  let holdLeftSec = 0;
+  let remindTimer = null;
+
+  function getTodayKey() {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
+  function loadState() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
+      const today = getTodayKey();
+      return {
+        dateKey: today,
+        checksToday: raw?.dateKey === today ? Math.max(0, Number(raw.checksToday) || 0) : 0,
+        remindMin: [0, 20, 30, 45, 60].includes(Number(raw?.remindMin)) ? Number(raw.remindMin) : 30,
+        nextRemindAt: Number(raw?.nextRemindAt) || 0
+      };
+    } catch (e) {
+      return { dateKey: getTodayKey(), checksToday: 0, remindMin: 30, nextRemindAt: 0 };
+    }
+  }
 
   function saveState() {
     try {
@@ -56,119 +50,232 @@
     } catch (e) {}
   }
 
-  function ensureFreshDay() {
-    const today = getTodayTag();
-    if (state.date !== today) {
-      state.date = today;
-      state.checksCount = 0;
-      state.lastCheckAt = Date.now();
-      state.lastRemindAt = 0;
-      state.checkedIds = [];
+  function ensureToday() {
+    const today = getTodayKey();
+    if (state.dateKey !== today) {
+      state.dateKey = today;
+      state.checksToday = 0;
       saveState();
     }
   }
 
-  function updateTabBadge() {
-    ensureFreshDay();
-    const minAgo = Math.max(0, Math.floor((Date.now() - state.lastCheckAt) / 60000));
-    window.FlowHealthCore?.setTabSub('posture', `${state.checksCount} проверок · ${minAgo}м`);
+  function scheduleNextReminder(fromNow = true) {
+    if (state.remindMin <= 0) {
+      state.nextRemindAt = 0;
+      saveState();
+      return;
+    }
+    if (fromNow || !state.nextRemindAt || state.nextRemindAt <= Date.now()) {
+      state.nextRemindAt = Date.now() + state.remindMin * 60 * 1000;
+      saveState();
+    }
   }
 
-  function confirmPosture() {
-    ensureFreshDay();
-    state.checksCount++;
-    state.lastCheckAt = Date.now();
-    state.checkedIds = CHECKLIST.map((c) => c.id);
-    saveState();
-    window.FlowHealthCore?.setTabAlert('posture', false);
-    window.FlowHealthCore?.playSoftCue?.();
-    updateTabBadge();
+  function isInsideShiftHours() {
+    if (typeof window.FlowShiftWalk?.isWorkingNow === 'function') {
+      return window.FlowShiftWalk.isWorkingNow();
+    }
+    return true;
+  }
+
+  function injectStyles() {
+    if (document.getElementById('fw-health-posture-styles')) return;
+    const st = document.createElement('style');
+    st.id = 'fw-health-posture-styles';
+    st.textContent = [
+      '.hp-visual{display:flex;align-items:center;gap:10px;background:rgba(10,14,22,.48);border:1px solid rgba(229,192,91,.3);border-radius:15px;padding:8px 10px;flex-shrink:0}',
+      '.hp-svg-box{width:118px;height:94px;flex-shrink:0;border-radius:11px;background:rgba(15,23,42,.65);border:1px solid rgba(255,255,255,.07);display:flex;align-items:center;justify-content:center;overflow:hidden}',
+      '.hp-cue-box{flex:1;min-width:0;display:flex;flex-direction:column;gap:5px;text-align:left}',
+      '.hp-badge{display:inline-flex;align-items:center;gap:4px;font-size:10px;font-weight:600;padding:2px 7px;border-radius:6px;background:rgba(229,192,91,.18);color:#f3d27a;align-self:flex-start}',
+      '.hp-cue-txt{font-size:11.5px;line-height:1.38;color:var(--text)}',
+      '.hp-list{display:flex;flex-direction:column;gap:5px;flex-shrink:0}',
+      '.hp-chk{display:flex;align-items:center;gap:8px;padding:6px 9px;border-radius:10px;background:rgba(255,255,255,.035);border:1px solid var(--brd);font-size:11.5px;color:var(--text);cursor:pointer;text-align:left;transition:all .18s}',
+      '.hp-chk:hover{background:rgba(255,255,255,.07)}',
+      '.hp-chk.done{background:rgba(104,184,142,.15);border-color:rgba(104,184,142,.48);color:#eaf8f0}',
+      '.hp-box{width:16px;height:16px;border-radius:5px;border:1.5px solid var(--muted);display:flex;align-items:center;justify-content:center;font-size:10px;flex-shrink:0}',
+      '.hp-chk.done .hp-box{background:var(--rest);border-color:var(--rest);color:#081018;font-weight:700}',
+      '.hp-foot{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:11px;color:var(--muted);flex-shrink:0}',
+      '.hp-seg{display:flex;gap:3px}',
+      '.hp-seg button{padding:3px 6px;border-radius:7px;background:rgba(255,255,255,.04);border:1px solid var(--brd);color:var(--muted);font-size:10px}',
+      '.hp-seg button.active{background:rgba(229,192,91,.22);border-color:rgba(229,192,91,.55);color:var(--text);font-weight:600}',
+      '@keyframes hpAxisPulse{0%,100%{opacity:.45}50%{opacity:1}}',
+      '.hp-axis-line{animation:hpAxisPulse 2.4s infinite ease-in-out}',
+      '.fw-widget[data-widget-id="health"][data-size="mini"] .hp-list,.fw-widget[data-widget-id="health"][data-size="mini"] .hp-foot{display:none}'
+    ].join('');
+    document.head.appendChild(st);
+  }
+
+  const POSTURE_SVG = `
+    <svg viewBox="0 0 120 96" width="116" height="92" xmlns="http://${'www.w3.org/2000/svg'}">
+      <line x1="8" y1="86" x2="112" y2="86" stroke="rgba(255,255,255,.16)" stroke-width="1.5" stroke-linecap="round"/>
+      <g opacity="0.62">
+        <path d="M16 44 L16 68 L34 68 M24 68 L24 85 M18 85 L30 85" stroke="#64748b" stroke-width="2" fill="none" stroke-linecap="round"/>
+        <path d="M22 66 L36 66 L38 84" stroke="#e09f5a" stroke-width="3.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M22 66 Q17 50 28 38" stroke="#e09f5a" stroke-width="4" fill="none" stroke-linecap="round"/>
+        <circle cx="34" cy="31" r="5.5" fill="#e09f5a"/>
+        <path d="M26 42 L35 52 L43 52" stroke="#f5cbb4" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+        <text x="27" y="15" fill="#e09f5a" font-size="8.5" font-weight="600" text-anchor="middle">Сутуло</text>
+      </g>
+      <path d="M51 50 L61 50 M58 47 L61 50 L58 53" stroke="rgba(255,255,255,.45)" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+      <g>
+        <line class="hp-axis-line" x1="82" y1="16" x2="82" y2="85" stroke="#68b88e" stroke-width="1.2" stroke-dasharray="2.5 2.5"/>
+        <path d="M74 42 L74 68 L94 68 M83 68 L83 85 M77 85 L89 85" stroke="#94a3b8" stroke-width="2" fill="none" stroke-linecap="round"/>
+        <path d="M82 66 L96 66 L96 84" stroke="#5b9bd5" stroke-width="3.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M82 66 L82 37" stroke="#68b88e" stroke-width="4.4" fill="none" stroke-linecap="round"/>
+        <circle cx="82" cy="27" r="5.8" fill="#8ce0b3"/>
+        <path d="M82 19 L82 12 M79.5 14.5 L82 12 L84.5 14.5" stroke="#8ce0b3" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M82 40 L84 53 L95 53" stroke="#f5cbb4" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+        <text x="84" y="10" fill="#8ce0b3" font-size="8.5" font-weight="700" text-anchor="middle">Ровно</text>
+      </g>
+    </svg>
+  `;
+
+  function syncNavSub() {
+    ensureToday();
+    if (holdLeftSec > 0) {
+      window.FlowHealthCore?.setTabSub('posture', `Тянем: ${holdLeftSec}с`);
+    } else {
+      window.FlowHealthCore?.setTabSub('posture', `${state.checksToday} раз`);
+    }
+  }
+
+  function checkPostureReminder() {
+    if (window.FlowHealthCore?.isTabEnabled?.('posture') === false) return;
+    ensureToday();
+    if (holdLeftSec <= 0) syncNavSub();
+    if (state.remindMin <= 0 || !state.nextRemindAt) return;
+    if (Date.now() < state.nextRemindAt) return;
+
+    scheduleNextReminder(true);
+    if (!isInsideShiftHours()) return;
+
+    cueIndex = (cueIndex + 1) % POSTURE_CUES.length;
+    checkedIds.clear();
     render();
-    window.FlowHealthCore?.refreshFooter?.();
+
+    window.FlowHealthCore?.notify({
+      tabId: 'posture',
+      title: '🪑 Проверьте осанку и плечи',
+      body: POSTURE_CUES[cueIndex],
+      accent: '#e5c05b',
+      bg: '#2a1f10',
+      tagLabel: 'КОНТРОЛЬ ОСАНКИ'
+    });
   }
 
-  function renderFooter(footEl) {
-    if (!footEl) return;
-    footEl.innerHTML = `
-      <button type="button" class="fw-btn-warn hp-foot-btn" id="hp-confirm-btn">✅ Спина ровная · Сбросить таймер</button>
-    `;
-    footEl.querySelector('#hp-confirm-btn').onclick = confirmPosture;
+  function completePostureCheck() {
+    ensureToday();
+    clearInterval(holdTimer);
+    holdTimer = null;
+    holdLeftSec = 0;
+    state.checksToday += 1;
+    scheduleNextReminder(true);
+    saveState();
+    checkedIds.clear();
+    cueIndex = (cueIndex + 1) % POSTURE_CUES.length;
+    window.FlowHealthCore?.setTabAlert('posture', false);
+    window.FlowHealthCore?.playSoftCue();
+    render();
+  }
+
+  function start15SecStretch() {
+    if (holdTimer) {
+      clearInterval(holdTimer);
+      holdTimer = null;
+      holdLeftSec = 0;
+      render();
+      return;
+    }
+    holdLeftSec = 15;
+    render();
+    holdTimer = setInterval(() => {
+      holdLeftSec -= 1;
+      if (holdLeftSec <= 0) {
+        completePostureCheck();
+      } else {
+        render();
+      }
+    }, 1000);
   }
 
   function render() {
+    syncNavSub();
     if (!paneEl) return;
-    ensureFreshDay();
-    const minAgo = Math.max(0, Math.floor((Date.now() - state.lastCheckAt) / 60000));
-    const remMin = Math.max(0, state.intervalMin - minAgo);
+
+    const remMinLeft = state.remindMin > 0 && state.nextRemindAt > Date.now()
+      ? Math.max(1, Math.ceil((state.nextRemindAt - Date.now()) / 60000))
+      : 0;
+
+    const checklistHtml = CHECKLIST.map(item => {
+      const done = checkedIds.has(item.id);
+      return `<button type="button" class="hp-chk ${done ? 'done' : ''}" data-pchk="${item.id}">
+        <span class="hp-box">${done ? '✓' : ''}</span>
+        <span>${item.text}</span>
+      </button>`;
+    }).join('');
 
     paneEl.innerHTML = `
-      <div class="hp-top">
-        <div class="hp-timer-box">
-          <div class="fw-h-muted">Прошло без проверки</div>
-          <div class="hp-big">${minAgo} мин <span style="font-size:11px;font-weight:400;color:var(--muted)">(${remMin > 0 ? `напомню через ${remMin}м` : 'пора проверить!'})</span></div>
-        </div>
-        <div class="hp-seg">
-          ${[20, 30, 45, 60].map((m) => `<button type="button" class="${state.intervalMin === m ? 'active' : ''}" data-hp-int="${m}">${m}м</button>`).join('')}
+      <div class="hp-visual">
+        <div class="hp-svg-box">${POSTURE_SVG}</div>
+        <div class="hp-cue-box">
+          <span class="hp-badge">🪑 Выпрямлений сегодня: ${state.checksToday}</span>
+          <div class="hp-cue-txt">${POSTURE_CUES[cueIndex]}</div>
         </div>
       </div>
 
-      <div class="hp-list">
-        ${CHECKLIST.map((item) => {
-          const done = state.checkedIds.includes(item.id);
-          return `<div class="hp-item ${done ? 'done' : ''}" data-hp-chk="${item.id}">
-            <div class="hp-chk">${done ? '✓' : ''}</div>
-            <div class="hp-itxt">
-              <div class="hp-ititle">${item.title}</div>
-              <div class="hp-isub">${item.sub}</div>
-            </div>
-          </div>`;
-        }).join('')}
+      <div class="hp-list">${checklistHtml}</div>
+
+      <div class="fw-h-row">
+        <button type="button" class="fw-h-btn amber" id="hp-done-btn" style="flex:1">
+          ✓ Спина ровная (+1)
+        </button>
+        <button type="button" class="fw-h-btn ${holdLeftSec > 0 ? 'mint' : 'sec'}" id="hp-stretch-btn">
+          ${holdLeftSec > 0 ? `⏳ ${holdLeftSec} сек...` : '🧘 Вытянуться 15с'}
+        </button>
+      </div>
+
+      <div class="hp-foot">
+        <span>Сигнал${remMinLeft ? ` (${remMinLeft}м)` : ''}:</span>
+        <div class="hp-seg">
+          ${[0, 20, 30, 45, 60].map(min =>
+            `<button type="button" data-prem="${min}" class="${state.remindMin === min ? 'active' : ''}">${min === 0 ? 'Выкл' : min + 'м'}</button>`
+          ).join('')}
+        </div>
       </div>
     `;
 
-    paneEl.querySelectorAll('[data-hp-int]').forEach((b) => {
-      b.onclick = () => {
-        state.intervalMin = Number(b.dataset.hpInt) || 30;
-        saveState();
-        render();
-      };
-    });
-
-    paneEl.querySelectorAll('[data-hp-chk]').forEach((el) => {
-      el.onclick = () => {
-        const id = el.dataset.hpChk;
-        const idx = state.checkedIds.indexOf(id);
-        if (idx >= 0) state.checkedIds.splice(idx, 1);
-        else state.checkedIds.push(id);
-        saveState();
-        if (state.checkedIds.length === CHECKLIST.length) {
-          confirmPosture();
+    paneEl.querySelectorAll('[data-pchk]').forEach(btn => {
+      btn.onclick = () => {
+        const id = btn.dataset.pchk;
+        checkedIds.has(id) ? checkedIds.delete(id) : checkedIds.add(id);
+        if (checkedIds.size === CHECKLIST.length) {
+          completePostureCheck();
         } else {
           render();
         }
       };
     });
+
+    paneEl.querySelector('#hp-done-btn').onclick = completePostureCheck;
+    paneEl.querySelector('#hp-stretch-btn').onclick = start15SecStretch;
+
+    paneEl.querySelectorAll('[data-prem]').forEach(btn => {
+      btn.onclick = () => {
+        state.remindMin = Number(btn.dataset.prem);
+        scheduleNextReminder(true);
+        saveState();
+        render();
+      };
+    });
   }
 
-  function checkPostureReminder() {
-    if (window.FlowShiftWalk?.isWorkingNow && !window.FlowShiftWalk.isWorkingNow()) return;
-    if (!window.FlowHealthCore?.isTabEnabled?.('posture')) return;
-    ensureFreshDay();
-    const now = Date.now();
-    const minAgo = (now - state.lastCheckAt) / 60000;
-    const remAgo = (now - state.lastRemindAt) / 60000;
-    if (minAgo >= state.intervalMin && remAgo >= state.intervalMin) {
-      state.lastRemindAt = now;
-      state.checkedIds = [];
-      saveState();
-      window.FlowHealthCore?.notify({
-        tabId: 'posture',
-        title: '🪑 Проверьте осанку и положение спины',
-        body: 'Расправьте плечи, выпрямите шею и обопритесь поясницей на спинку кресла.',
-        accent: '#e5c05b',
-        bg: '#2a1f10',
-        tagLabel: 'КОНТРОЛЬ ОСАНКИ'
-      });
+  function mount(container) {
+    injectStyles();
+    paneEl = container;
+    scheduleNextReminder(false);
+    render();
+    if (!remindTimer) {
+      remindTimer = setInterval(checkPostureReminder, 20000);
     }
   }
 
@@ -176,21 +283,13 @@
     id: 'posture',
     icon: '🪑',
     label: 'Осанка',
-    defaultSub: '0 проверок',
-    mount(pane) {
-      paneEl = pane;
-      updateTabBadge();
-      render();
-      setInterval(() => {
-        checkPostureReminder();
-        updateTabBadge();
-        if (paneEl && paneEl.classList.contains('open')) render();
-      }, 30000);
-    },
-    renderFooter,
-    onActivate() {
-      updateTabBadge();
-      render();
-    }
+    defaultSub: '0 раз',
+    mount,
+    onActivate: render
   });
+
+  window.FlowHealthPosture = {
+    completeCheck: completePostureCheck,
+    getState: () => structuredClone(state)
+  };
 })();
