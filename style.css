@@ -1,3 +1,876 @@
+:root {
+  --bg: #0d1015;
+  --card: rgba(22, 26, 35, .74);
+  --card-solid: #151a24;
+  --text: #e6e8ec;
+  --muted: #9aa1b0;
+  --work: #5b9bd5;
+  --rest: #68b88e;
+  --w1: #e5c05b;
+  --w2: #e09f5a;
+  --w3: #e05a5a;
+  --brd: rgba(255, 255, 255, .1);
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  -webkit-tap-highlight-color: transparent;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, .11) transparent;
+}
+
+html, body {
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  background: var(--bg);
+  color: var(--text);
+  overflow: hidden;
+}
+
+body {
+  padding: 10px 14px 12px;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Живой фон с волнами и пульсацией */
+#ambient-bg {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  contain: strict;
+  pointer-events: none;
+  background: linear-gradient(135deg, #090d16 0%, #111d2e 50%, #0a192f 100%);
+}
+
+.bg-glow {
+  position: absolute;
+  top: 18%;
+  left: 50%;
+  width: 360px;
+  height: 360px;
+  margin-left: -180px;
+  border-radius: 50%;
+  will-change: transform;
+  backface-visibility: hidden;
+  animation: bgBreathe 7s infinite ease-in-out;
+  background: radial-gradient(circle, rgba(91, 155, 213, .22) 0%, rgba(91, 155, 213, 0) 70%);
+}
+
+.flow-waves {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: 200%;
+  height: 62%;
+  will-change: transform;
+  backface-visibility: hidden;
+  animation: waveMove 14s infinite linear;
+}
+
+.flow-waves.wave-back {
+  height: 70%;
+  opacity: .65;
+  animation: waveMove 20s infinite linear reverse;
+}
+
+.flow-waves svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+body.paused-anim .bg-glow,
+body.paused-anim .flow-waves,
+body.bg-sleep * {
+  animation-play-state: paused !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bg-glow,
+  .flow-waves {
+    animation: none !important;
+  }
+}
+
+@keyframes bgBreathe {
+  0%, 100% { transform: scale3d(.88, .88, 1); }
+  50% { transform: scale3d(1.22, 1.22, 1); }
+}
+
+@keyframes waveMove {
+  0% { transform: translate3d(0, 0, 0); }
+  100% { transform: translate3d(-50%, 0, 0); }
+}
+
+.fw-shell {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  max-width: 1920px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+}
+
+/* Верхняя панель управления */
+.fw-topbar {
+  background: var(--card);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid var(--brd);
+  border-radius: 16px;
+  padding: 6px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .32);
+  flex-shrink: 0;
+}
+
+.fw-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: .4px;
+  color: var(--text);
+}
+
+.fw-brand-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--work);
+  box-shadow: 0 0 12px var(--work);
+}
+
+.fw-brand-sub {
+  font-size: 11px;
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.fw-top-actions {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.fw-top-btn {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 9px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text);
+  background: rgba(255, 255, 255, .05);
+  border: 1px solid var(--brd);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: background .2s, border-color .2s, transform .12s, opacity .2s;
+}
+
+.fw-top-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, .1);
+  border-color: rgba(255, 255, 255, .22);
+}
+
+.fw-top-btn:active:not(:disabled) {
+  transform: scale(.97);
+}
+
+.fw-top-btn:disabled {
+  opacity: .38;
+  cursor: default;
+}
+
+.fw-top-btn.is-locked {
+  border-color: rgba(104, 184, 142, .55);
+  background: rgba(104, 184, 142, .16);
+  color: #eaf8f0;
+}
+
+/* Рабочая сетка */
+.fw-board {
+  flex: 1 1 0;
+  min-height: 0;
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(var(--cols, 3), minmax(240px, 1fr));
+  gap: 12px;
+  padding: 2px;
+  overflow: visible;
+}
+
+.fw-board[data-cols="1"] {
+  max-width: 620px;
+  margin: 0 auto;
+}
+
+.fw-board[data-cols="2"] {
+  max-width: 1260px;
+  margin: 0 auto;
+}
+
+.fw-col {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow: visible;
+}
+
+/* Свободная зона сброса в каждой колонке */
+.fw-drop-zone {
+  flex: 0 0 0px;
+  min-height: 0px;
+  opacity: 0;
+  border-radius: 20px;
+  border: 1px dashed rgba(91, 155, 213, .45);
+  background: rgba(91, 155, 213, .06);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11.5px;
+  color: var(--text);
+  pointer-events: none;
+  transition: all .18s ease;
+}
+
+.fw-col:not(.has-flex-widget) .fw-drop-zone {
+  flex: 1 1 28px;
+  min-height: 28px;
+  opacity: 0.3;
+  border-color: rgba(255, 255, 255, .08);
+  background: transparent;
+  color: transparent;
+}
+
+body.is-dragging-widget .fw-board:not(.is-locked) .fw-drop-zone {
+  flex: 0 0 46px !important;
+  min-height: 46px !important;
+  opacity: 1 !important;
+  pointer-events: auto;
+  border-color: rgba(91, 155, 213, .55);
+  background: rgba(91, 155, 213, .1);
+  color: var(--text);
+}
+
+.fw-drop-zone.is-over {
+  border-color: var(--rest) !important;
+  background: rgba(104, 184, 142, .22) !important;
+  color: #eaf8f0 !important;
+}
+
+/* Слот для вставки карточки в пустой промежуток между широкими блоками */
+.fw-gap-slot {
+  display: none;
+  border-radius: 20px;
+  border: 1px dashed rgba(91, 155, 213, .55);
+  background: rgba(91, 155, 213, .1);
+  align-items: center;
+  justify-content: center;
+  font-size: 11.5px;
+  color: var(--text);
+  min-height: 64px;
+  transition: all .18s ease;
+}
+
+body.is-dragging-widget .fw-board:not(.is-locked) .fw-gap-slot {
+  display: flex;
+}
+
+.fw-gap-slot.is-over {
+  border-color: var(--rest) !important;
+  background: rgba(104, 184, 142, .22) !important;
+  color: #eaf8f0 !important;
+}
+
+.fw-col.is-full-reject .fw-drop-zone,
+.fw-widget.is-full-reject {
+  border-color: var(--w3) !important;
+  background: rgba(224, 90, 90, .14) !important;
+  color: #ffecec !important;
+}
+
+/* Карточка виджета */
+.fw-widget {
+  background: var(--card);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid var(--brd);
+  border-radius: 20px;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, .3);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  isolation: isolate;
+  transition: border-color .3s, box-shadow .3s, opacity .2s;
+  position: relative;
+}
+
+.fw-widget.is-wide-card {
+  grid-column: var(--wide-start, 1) / span var(--wide-span, 2);
+  grid-row: var(--wide-row, 1) / span 1;
+  align-self: stretch;
+  min-height: 0;
+}
+
+.fw-widget.is-compact-bar {
+  flex: 0 1 auto;
+  min-height: 64px;
+}
+
+.fw-widget.is-flex-panel {
+  flex: 1 1 120px;
+  min-height: 120px;
+}
+
+.fw-widget.is-wide-card.is-flex-panel {
+  height: calc(clamp(185px, 28vh, 255px) * var(--wide-weight, 1)) !important;
+  min-height: 175px !important;
+}
+
+/* Режим раскрытого окна поверх стола */
+.fw-modal-backdrop-card {
+  position: fixed;
+  inset: 0;
+  z-index: 8400;
+  background: rgba(6, 9, 15, .74);
+  backdrop-filter: blur(6px);
+  display: none;
+}
+.fw-modal-backdrop-card.open {
+  display: block;
+}
+
+.fw-widget.is-expanded-overlay {
+  position: fixed !important;
+  top: 50% !important;
+  left: 50% !important;
+  transform: translate(-50%, -50%) !important;
+  width: min(1140px, 94vw) !important;
+  height: min(780px, 90vh) !important;
+  min-height: min(620px, 85vh) !important;
+  max-width: 95vw !important;
+  max-height: 92vh !important;
+  z-index: 9500 !important;
+  background: rgba(21, 26, 36, .98) !important;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, .85), 0 0 0 1px rgba(91, 155, 213, .55) !important;
+}
+
+.fw-widget.is-expanded-overlay .fw-t-disp-wrap {
+  height: 110px !important;
+}
+.fw-widget.is-expanded-overlay .fw-t-ctrls button {
+  padding: 11px 16px !important;
+  font-size: 14.5px !important;
+}
+.fw-widget.is-expanded-overlay .fw-t-box {
+  padding: 8px 11px !important;
+}
+.fw-widget.is-expanded-overlay .fw-t-chip {
+  padding: 6px 6px !important;
+  font-size: 12px !important;
+}
+.fw-widget.is-expanded-overlay .fw-t-srow button {
+  padding: 6px 6px !important;
+  font-size: 11px !important;
+}
+
+.fw-widget.is-dragging {
+  opacity: .45;
+}
+
+.fw-widget.is-drag-over {
+  border-color: var(--work);
+  box-shadow: 0 0 0 2px rgba(91, 155, 213, .45), 0 8px 22px rgba(0, 0, 0, .35);
+}
+
+.fw-widget.is-just-moved {
+  animation: fwHighlightDrop 1.2s ease-out;
+}
+
+@keyframes fwHighlightDrop {
+  0% {
+    border-color: var(--rest);
+    box-shadow: 0 0 0 3px rgba(104, 184, 142, .55), 0 12px 28px rgba(0, 0, 0, .45);
+  }
+  100% {
+    border-color: var(--brd);
+    box-shadow: 0 8px 22px rgba(0, 0, 0, .3);
+  }
+}
+
+.fw-widget.overtime-1 {
+  border-color: var(--w1);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, .35), 0 0 18px rgba(229, 192, 91, .22);
+}
+.fw-widget.overtime-2 {
+  border-color: var(--w2);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, .35), 0 0 20px rgba(224, 159, 90, .26);
+}
+.fw-widget.overtime-3 {
+  border-color: var(--w3);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, .35), 0 0 24px rgba(224, 90, 90, .32);
+}
+
+.fw-w-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px 5px;
+  border-bottom: 1px solid rgba(255, 255, 255, .06);
+  flex-shrink: 0;
+  user-select: none;
+}
+
+.fw-w-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.fw-drag-handle {
+  cursor: grab;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1;
+  padding: 2px 3px;
+  border-radius: 5px;
+}
+
+.fw-drag-handle:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, .08);
+}
+
+/* В закрытой сетке и в развёрнутом окне скрываем кнопки редактирования размеров/позиции */
+.fw-board.is-locked .fw-drag-handle,
+.fw-board.is-locked .fw-w-actions [data-act="dec-h"],
+.fw-board.is-locked .fw-w-actions [data-act="inc-h"],
+.fw-board.is-locked .fw-w-actions [data-act="dec-w"],
+.fw-board.is-locked .fw-w-actions [data-act="inc-w"],
+.fw-board.is-locked .fw-w-actions [data-act="hide"],
+.fw-board.is-locked .fw-span-badge,
+.fw-widget.is-expanded-overlay .fw-drag-handle,
+.fw-widget.is-expanded-overlay .fw-w-actions [data-act="dec-h"],
+.fw-widget.is-expanded-overlay .fw-w-actions [data-act="inc-h"],
+.fw-widget.is-expanded-overlay .fw-w-actions [data-act="dec-w"],
+.fw-widget.is-expanded-overlay .fw-w-actions [data-act="inc-w"],
+.fw-widget.is-expanded-overlay .fw-w-actions [data-act="hide"],
+.fw-widget.is-expanded-overlay .fw-span-badge {
+  display: none !important;
+}
+
+.fw-w-title {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .5px;
+  text-transform: uppercase;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Цветной бейдж текущего формата карточки: Пульт / Рабочий / Полный */
+.fw-condensed-pill {
+  display: inline-block;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 6px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.fw-widget[data-size="mini"] .fw-condensed-pill {
+  color: #7dd3fc;
+  background: rgba(56, 189, 248, .18);
+  border: 1px solid rgba(56, 189, 248, .35);
+}
+
+.fw-widget[data-size="normal"] .fw-condensed-pill {
+  color: #8ce0b3;
+  background: rgba(104, 184, 142, .18);
+  border: 1px solid rgba(104, 184, 142, .35);
+}
+
+.fw-widget[data-size="full"] .fw-condensed-pill {
+  color: #d8b4fe;
+  background: rgba(167, 139, 250, .18);
+  border: 1px solid rgba(167, 139, 250, .35);
+}
+
+.fw-board.is-locked .fw-condensed-pill {
+  display: none !important;
+}
+
+.fw-w-actions {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.fw-span-badge {
+  font-size: 10px;
+  color: var(--muted);
+  padding: 0 3px;
+  font-variant-numeric: tabular-nums;
+}
+
+.fw-w-icon-btn {
+  background: rgba(255, 255, 255, .04);
+  border: 1px solid rgba(255, 255, 255, .08);
+  color: var(--muted);
+  font-size: 11px;
+  min-width: 21px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 6px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.fw-w-icon-btn:hover:not(:disabled) {
+  color: var(--text);
+  background: rgba(255, 255, 255, .12);
+  border-color: rgba(255, 255, 255, .2);
+}
+
+.fw-w-icon-btn:disabled {
+  opacity: .3;
+  cursor: default;
+}
+
+.fw-w-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: clamp(5px, 0.8vh, 8px) clamp(8px, 1vw, 12px) clamp(8px, 1vh, 11px);
+  overflow: hidden;
+}
+
+body.is-dragging-widget .fw-w-body {
+  pointer-events: none !important;
+}
+
+.fw-widget.is-expanded-overlay .fw-w-body {
+  padding: 14px 16px;
+  overflow-y: auto;
+}
+
+/* =========================================================================
+   3 РЕЖИМА КАРТОЧЕК: NORMAL / FULL И ПЛАВНОЕ МАСШТАБИРОВАНИЕ ЗДОРОВЬЯ
+   ========================================================================= */
+
+.fw-widget[data-widget-id="timer"][data-size="normal"] .fw-t-vol,
+.fw-widget[data-widget-id="timer"][data-size="normal"] .fw-t-log {
+  display: none !important;
+}
+
+.fw-widget[data-widget-id="timer"][data-size="normal"] .fw-t-wrap {
+  justify-content: space-between !important;
+}
+
+.fw-h-body {
+  flex: 1 1 0 !important;
+  min-height: 0 !important;
+  display: flex !important;
+  flex-direction: column !important;
+  overflow: hidden !important;
+  container-type: size;
+}
+
+.fw-h-pane {
+  display: none !important;
+}
+
+.fw-h-pane.open {
+  flex: 1 1 0 !important;
+  min-height: 0 !important;
+  height: 100% !important;
+  display: flex !important;
+  flex-direction: column !important;
+  justify-content: space-between !important;
+  gap: clamp(3px, 1.8cqh, 8px) !important;
+  overflow-y: auto !important;
+  overflow-x: hidden !important;
+  padding-right: 2px;
+}
+
+/* Плавное сжатие всех кнопок и элементов внутри Офисного здоровья под высоту карточки */
+.fw-widget[data-widget-id="health"] .fw-h-tab {
+  padding: clamp(3px, 1.2cqh, 6px) 4px !important;
+}
+
+.fw-widget[data-widget-id="health"] .fw-h-bar {
+  padding: clamp(2px, 0.9cqh, 4px) 8px !important;
+}
+
+.fw-widget[data-widget-id="health"] .fw-h-btn,
+.fw-widget[data-widget-id="health"] .hw-coffee-btn,
+.fw-widget[data-widget-id="health"] .hw-undo-btn,
+.fw-widget[data-widget-id="health"] .hw-cfg-toggle {
+  height: clamp(25px, 7.5cqh, 31px) !important;
+  font-size: clamp(10.5px, 3cqh, 11.5px) !important;
+}
+
+.fw-widget[data-widget-id="health"] .hw-pbtn {
+  height: clamp(27px, 8.5cqh, 36px) !important;
+  font-size: clamp(11px, 3.2cqh, 12px) !important;
+}
+
+.fw-widget[data-widget-id="health"] .hw-hero,
+.fw-widget[data-widget-id="health"] .hp-visual,
+.fw-widget[data-widget-id="health"] .hx-card {
+  padding: clamp(5px, 2cqh, 10px) 10px !important;
+  gap: clamp(4px, 1.6cqh, 8px) !important;
+}
+
+.fw-widget[data-widget-id="health"] .hw-glass {
+  width: clamp(40px, 12cqh, 54px) !important;
+  height: clamp(52px, 18cqh, 76px) !important;
+}
+
+.fw-widget[data-widget-id="health"] .he-stage {
+  height: clamp(74px, 28cqh, 124px) !important;
+}
+
+.fw-widget[data-widget-id="health"] .hp-svg-box {
+  width: clamp(86px, 24cqh, 116px) !important;
+  height: clamp(68px, 21cqh, 92px) !important;
+}
+
+.fw-widget[data-widget-id="health"] .hp-list {
+  gap: clamp(3px, 1.1cqh, 5px) !important;
+}
+
+.fw-widget[data-widget-id="health"] .hp-chk {
+  padding: clamp(3px, 1.3cqh, 6px) 9px !important;
+  font-size: clamp(10.5px, 3cqh, 11.5px) !important;
+}
+
+.fw-widget[data-widget-id="health"] .hx-anim-box {
+  width: clamp(78px, 22cqh, 106px) !important;
+  height: clamp(68px, 20cqh, 94px) !important;
+}
+
+.fw-widget[data-widget-id="health"] .hx-steps {
+  padding: clamp(4px, 1.4cqh, 6px) 8px !important;
+  font-size: clamp(10px, 2.8cqh, 11px) !important;
+}
+
+.fw-widget[data-widget-id="health"] .he-foot,
+.fw-widget[data-widget-id="health"] .hp-foot,
+.fw-widget[data-widget-id="health"] .hx-foot {
+  font-size: clamp(10px, 2.7cqh, 11px) !important;
+}
+
+.fw-widget[data-widget-id="health"] .he-seg button,
+.fw-widget[data-widget-id="health"] .hp-seg button,
+.fw-widget[data-widget-id="health"] .hx-seg button {
+  padding: clamp(2px, 0.7cqh, 3px) 6px !important;
+  font-size: clamp(9.5px, 2.5cqh, 10px) !important;
+}
+
+/* Режим «Рабочий» для Офисного здоровья: убираем второстепенные настройки и логи */
+.fw-widget[data-widget-id="health"][data-size="normal"] .hw-logs,
+.fw-widget[data-widget-id="health"][data-size="normal"] .he-desc,
+.fw-widget[data-widget-id="health"][data-size="normal"] .he-foot,
+.fw-widget[data-widget-id="health"][data-size="normal"] .hp-foot,
+.fw-widget[data-widget-id="health"][data-size="normal"] .hx-foot,
+.fw-widget[data-widget-id="health"][data-size="normal"] .hx-stealth {
+  display: none !important;
+}
+
+/* Плавное пропорциональное сжатие элементов Таймера */
+.fw-t-shell {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.fw-t-slot {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.fw-t-wrap {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: clamp(3px, 0.5vh, 7px) !important;
+}
+
+.fw-t-top {
+  min-height: 13px !important;
+  flex-shrink: 0;
+}
+
+.fw-t-mode {
+  font-size: clamp(10px, 1.2vh, 12.5px) !important;
+}
+
+.fw-t-hint {
+  font-size: clamp(9.5px, 1.1vh, 11.5px) !important;
+  min-height: 11px !important;
+  flex-shrink: 0;
+}
+
+.fw-t-disp-wrap {
+  margin: 0 !important;
+  flex: 0 1 auto;
+  height: clamp(42px, 8vh, 92px) !important;
+  min-height: 40px !important;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.fw-t-svg {
+  height: 100% !important;
+  max-height: 100% !important;
+  width: auto !important;
+  max-width: 100% !important;
+}
+
+.fw-t-ctrls {
+  flex-shrink: 0;
+  margin-bottom: 0 !important;
+}
+
+.fw-t-ctrls button {
+  padding: clamp(5px, 0.75vh, 10px) 12px !important;
+  font-size: clamp(11px, 1.25vh, 14px) !important;
+  border-radius: 10px !important;
+}
+
+.fw-t-box {
+  padding: clamp(3px, 0.5vh, 7px) 8px !important;
+  border-radius: 12px !important;
+  flex-shrink: 0;
+}
+
+.fw-t-bhdr {
+  font-size: clamp(9px, 1.05vh, 11.5px) !important;
+  margin-bottom: 3px !important;
+}
+
+.fw-t-chip {
+  padding: clamp(2.5px, 0.4vh, 6px) 3px !important;
+  font-size: clamp(9px, 1.05vh, 11.5px) !important;
+}
+
+.fw-t-vol {
+  padding: clamp(2.5px, 0.4vh, 6px) 8px !important;
+  font-size: clamp(9px, 1.05vh, 11.5px) !important;
+  flex-shrink: 0;
+}
+
+.fw-t-sets {
+  gap: 3px !important;
+  flex-shrink: 0;
+}
+
+.fw-t-srow {
+  font-size: clamp(9.5px, 1.05vh, 12px) !important;
+}
+
+.fw-t-srow button {
+  padding: clamp(2.5px, 0.4vh, 6px) 3px !important;
+  font-size: clamp(8.5px, 1vh, 10.5px) !important;
+}
+
+.fw-t-log {
+  flex: 1 1 48px !important;
+  min-height: 46px !important;
+  max-height: none !important;
+  padding: 4px 8px !important;
+  font-size: 10.5px !important;
+}
+
+/* Адаптация списков Радио и Плеера */
+.pc-pane {
+  min-height: 0 !important;
+  max-height: none !important;
+  height: 100% !important;
+  flex: 1 1 auto;
+  border: none !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  gap: clamp(4px, 0.6vh, 8px) !important;
+}
+
+.pc-top-slot {
+  min-height: 0 !important;
+  gap: 4px !important;
+}
+
+.r-gchip {
+  padding: clamp(2px, 0.35vh, 4px) 6px !important;
+  font-size: clamp(9px, 1vh, 10.5px) !important;
+}
+
+.pc-item {
+  height: clamp(32px, 4vh, 42px) !important;
+  min-height: 32px !important;
+}
+
+.pc-fav-top {
+  height: clamp(84px, 10.5vh, 106px) !important;
+  min-height: 76px !important;
+}
+
+.pc-fcol {
+  max-height: 100% !important;
+  height: 100% !important;
+}
+
+/* Общие элементы управления и тонкие ползунки со свечением */
+button {
+  border: none;
+  border-radius: 10px;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform .12s, background .2s, border-color .2s, box-shadow .2s;
+}
+
+button:active {
+  transform: scale(.97);
+}
+
 input[type="range"] {
   -webkit-appearance: none;
   appearance: none;
@@ -72,4 +945,488 @@ input[type="range"]::-moz-range-thumb {
 input[type="range"].rest-slider::-moz-range-thumb {
   background: var(--rest);
   box-shadow: 0 0 3px rgba(104, 184, 142, .28);
+}
+
+/* Едва заметные тонкие скроллбары */
+::-webkit-scrollbar {
+  width: 3px;
+  height: 3px;
+  background: transparent;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, .11);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(91, 155, 213, .38);
+}
+
+/* Модальное окно настроек модулей и JSON */
+.fw-modal-bg {
+  position: fixed;
+  inset: 0;
+  z-index: 9000;
+  background: rgba(6, 9, 15, .74);
+  backdrop-filter: blur(8px);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.fw-modal-bg.open {
+  display: flex;
+}
+
+.fw-modal {
+  width: 100%;
+  max-width: 460px;
+  background: var(--card-solid);
+  border: 1px solid rgba(255, 255, 255, .16);
+  border-radius: 22px;
+  padding: 18px;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, .65);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.fw-modal-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.fw-modal-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  max-height: 52vh;
+  overflow-y: auto;
+}
+
+.fw-modal-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 11px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, .04);
+  border: 1px solid var(--brd);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.fw-modal-item:hover {
+  background: rgba(255, 255, 255, .07);
+}
+
+.fw-modal-left {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.fw-modal-col-badge {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.fw-modal-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--brd);
+}
+
+@media (max-width: 820px) {
+  html, body {
+    height: auto;
+    min-height: 100vh;
+    overflow-y: auto;
+  }
+  .fw-shell {
+    height: auto;
+  }
+  .fw-board {
+    display: flex;
+    flex-direction: column;
+  }
+  .fw-col {
+    height: auto;
+  }
+  .fw-brand-sub {
+    display: none;
+  }
+}
+
+input:-webkit-autofill,
+input:-webkit-autofill:hover,
+input:-webkit-autofill:focus {
+  -webkit-text-fill-color: var(--text) !important;
+  -webkit-box-shadow: 0 0 0 1000px #0d121c inset !important;
+  caret-color: var(--text);
+  transition: background-color 99999s ease-in-out 0s;
+}
+
+/* =========================================================================
+   4. ЕДИНЫЙ ФОРМАТ КНОПОК КАК В МЕДИАПЛЕЕРЕ (РАЗНЫЙ ТОЛЬКО ЦВЕТ И РАЗМЕР)
+   ========================================================================= */
+
+.fw-top-btn,
+.fw-w-icon-btn,
+.fw-t-ctrls button,
+.fw-t-swbtn,
+.fw-t-chip,
+.fw-t-srow button,
+.fw-t-mini,
+.pch-btn,
+.pch-fav,
+.mp-btn,
+.r-cbtn,
+.r-sbtn,
+.r-ubtn,
+.r-gchip,
+.fw-h-btn,
+.fw-h-pill-btn,
+.fw-h-tab,
+.hw-pbtn,
+.hw-coffee-btn,
+.hw-undo-btn,
+.hw-cfg-toggle,
+.he-mbtn,
+.he-seg button,
+.hp-chk,
+.hp-seg button,
+.hx-tbtn,
+.hx-fchip,
+.hx-seg button,
+.sw-cfg-btn,
+.sw-seg button,
+.sw-btn-save,
+.sw-btn-hide {
+  border-radius: 10px !important;
+  box-shadow: none !important;
+  font-weight: 600 !important;
+  letter-spacing: .2px !important;
+  transition: background .18s, border-color .18s, color .18s, transform .12s !important;
+}
+
+.fw-btn-prim,
+.pch-btn.play,
+.r-sbtn,
+.mp-btn.sec,
+.fw-h-btn,
+.hw-pbtn,
+.fw-t-swbtn.active,
+.fw-t-chip.active,
+.fw-t-srow button.active,
+.fw-h-tab[data-htab="water"].active,
+.sw-seg button.active {
+  background: linear-gradient(180deg, rgba(91, 155, 213, .34), rgba(91, 155, 213, .18)) !important;
+  border: 1px solid rgba(91, 155, 213, .6) !important;
+  color: #eef5fc !important;
+}
+
+.fw-btn-rest,
+.pch-btn.play.on,
+.pch-btn.on,
+.mp-btn,
+.r-ubtn,
+.r-gchip.active,
+.fw-t-chip.rest-active,
+.fw-h-btn.mint,
+.fw-h-pill-btn.on,
+.he-mbtn.active,
+.he-seg button.active,
+.hp-chk.done,
+.fw-h-tab[data-htab="eyes"].active,
+.sw-btn-save {
+  background: linear-gradient(180deg, rgba(104, 184, 142, .34), rgba(104, 184, 142, .18)) !important;
+  border: 1px solid rgba(104, 184, 142, .62) !important;
+  color: #eaf8f0 !important;
+}
+
+.fw-btn-pomo,
+.fw-t-swbtn.pomo-active,
+.fw-t-chip.pomo-active,
+.fw-t-srow button.pomo-active {
+  background: linear-gradient(180deg, rgba(224, 108, 117, .34), rgba(224, 108, 117, .18)) !important;
+  border: 1px solid rgba(224, 108, 117, .62) !important;
+  color: #fdebec !important;
+}
+
+.fw-btn-warn,
+.fw-t-srow button.warn-active,
+.fw-h-btn.amber,
+.hw-coffee-btn,
+.hp-seg button.active,
+.fw-h-tab[data-htab="posture"].active {
+  background: linear-gradient(180deg, rgba(229, 192, 91, .34), rgba(229, 192, 91, .18)) !important;
+  border: 1px solid rgba(229, 192, 91, .62) !important;
+  color: #fdf6df !important;
+}
+
+.fw-h-btn.violet,
+.hx-tbtn.active,
+.hx-fchip.active,
+.hx-seg button.active,
+.fw-h-tab[data-htab="exercises"].active {
+  background: linear-gradient(180deg, rgba(167, 139, 250, .34), rgba(167, 139, 250, .18)) !important;
+  border: 1px solid rgba(167, 139, 250, .62) !important;
+  color: #f3e8ff !important;
+}
+
+.fw-top-btn,
+.fw-btn-sec,
+.pch-btn,
+.pch-fav,
+.r-cbtn,
+.mp-btn.clr,
+.fw-h-btn.sec,
+.fw-h-pill-btn,
+.hw-undo-btn,
+.hw-cfg-toggle,
+.sw-cfg-btn,
+.sw-btn-hide {
+  background: rgba(255, 255, 255, .06) !important;
+  border: 1px solid var(--brd) !important;
+  color: var(--muted) !important;
+  font-weight: 500 !important;
+}
+
+.fw-top-btn,
+.fw-btn-sec,
+.r-cbtn,
+.fw-h-btn.sec,
+.hw-cfg-toggle,
+.sw-cfg-btn {
+  color: var(--text) !important;
+}
+
+/* =========================================================================
+   5. МЕДИАЦЕНТР И ВСЕ 6 ПУЛЬТОВ (ПРИОРИТЕТ ВЫШЕ СТИЛЕЙ ИЗ JS)
+   ========================================================================= */
+
+body .fw-board .fw-widget[data-widget-id="media-header"] .pc-header {
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr) auto !important;
+  align-items: center !important;
+  gap: 7px 10px !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="media-header"] .pch-id {
+  grid-column: 1 / 2 !important;
+  min-width: 0 !important;
+  gap: 8px !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="media-header"] .pch-cov {
+  width: 38px !important;
+  height: 38px !important;
+  border-radius: 10px !important;
+  font-size: 18px !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="media-header"] .pch-fav {
+  width: 30px !important;
+  height: 30px !important;
+  font-size: 14px !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="media-header"] .pch-vol {
+  display: flex !important;
+  grid-column: 2 / 3 !important;
+  width: 118px !important;
+  max-width: 118px !important;
+  height: 30px !important;
+  padding: 0 8px !important;
+  gap: 5px !important;
+  border-radius: 10px !important;
+  font-size: 11px !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="media-header"] .pch-mid {
+  grid-column: 1 / -1 !important;
+  min-width: 0 !important;
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center !important;
+  gap: 8px !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="media-header"] .pch-ctrl {
+  flex-shrink: 0 !important;
+  gap: 4px !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="media-header"] .pch-btn {
+  height: 28px !important;
+  padding: 0 8px !important;
+  font-size: 11.5px !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="media-header"] .pch-btn.play {
+  min-width: 84px !important;
+  padding: 0 10px !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="media-header"] .pch-seek {
+  flex: 1 1 0 !important;
+  min-width: 50px !important;
+  gap: 6px !important;
+  font-size: 10px !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="media-header"].is-wide-card .pc-header,
+body .fw-widget[data-widget-id="media-header"].is-expanded-overlay .pc-header {
+  display: flex !important;
+  flex-wrap: nowrap !important;
+  gap: 14px !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="media-header"].is-wide-card .pch-mid,
+body .fw-widget[data-widget-id="media-header"].is-expanded-overlay .pch-mid {
+  flex-direction: column !important;
+  flex: 2 1 240px !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="media-header"].is-wide-card .pch-vol,
+body .fw-widget[data-widget-id="media-header"].is-expanded-overlay .pch-vol {
+  width: auto !important;
+  max-width: 210px !important;
+  height: 32px !important;
+}
+
+/* Все 6 пультов ([data-size="mini"]) */
+body .fw-board .fw-widget[data-size="mini"] .fw-w-body {
+  padding: 6px 10px !important;
+  justify-content: center !important;
+  overflow: hidden !important;
+}
+
+body .fw-board .fw-widget[data-size="mini"] .pc-phdr,
+body .fw-board .fw-widget[data-size="mini"] .mp-hint {
+  display: none !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="media-header"][data-size="mini"] .pc-header {
+  display: flex !important;
+  flex-wrap: nowrap !important;
+  gap: 6px !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="media-header"][data-size="mini"] .pch-sub,
+body .fw-board .fw-widget[data-widget-id="media-header"][data-size="mini"] .pch-fav,
+body .fw-board .fw-widget[data-widget-id="media-header"][data-size="mini"] .pch-seek,
+body .fw-board .fw-widget[data-widget-id="media-header"][data-size="mini"] #uShufBtn,
+body .fw-board .fw-widget[data-widget-id="media-header"][data-size="mini"] #uRepBtn,
+body .fw-board .fw-widget[data-widget-id="media-header"][data-size="mini"] #rVolLabel {
+  display: none !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="media-header"][data-size="mini"] .pch-mid {
+  flex: 0 0 auto !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="media-header"][data-size="mini"] .pch-btn {
+  height: 26px !important;
+  padding: 0 6px !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="media-header"][data-size="mini"] .pch-btn.play {
+  min-width: 64px !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="media-header"][data-size="mini"] .pch-vol {
+  width: 82px !important;
+  max-width: 82px !important;
+  height: 26px !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="favorites"][data-size="mini"] .pc-fav-top {
+  height: 60px !important;
+  min-height: 60px !important;
+  gap: 8px !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="favorites"][data-size="mini"] .pc-fcol {
+  padding: 5px 8px !important;
+  min-height: 0 !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="favorites"][data-size="mini"] .pc-flist {
+  overflow: hidden !important;
+  -webkit-mask-image: none !important;
+  mask-image: none !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="favorites"][data-size="mini"] .pc-flist::after,
+body .fw-board .fw-widget[data-widget-id="favorites"][data-size="mini"] .pc-fitem:nth-child(n+2) {
+  display: none !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-switch,
+body .fw-board .fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-hint,
+body .fw-board .fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-box,
+body .fw-board .fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-vol,
+body .fw-board .fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-sets,
+body .fw-board .fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-log {
+  display: none !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-wrap {
+  flex-direction: row !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 8px !important;
+  height: auto !important;
+  min-height: 38px !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-disp-wrap {
+  flex: 0 0 auto !important;
+  width: auto !important;
+  height: 34px !important;
+  min-height: 34px !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-ctrls button {
+  min-width: auto !important;
+  padding: 5px 10px !important;
+  font-size: 11.5px !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="player"][data-size="mini"] .pc-list,
+body .fw-board .fw-widget[data-widget-id="player"][data-size="mini"] #mpSearch,
+body .fw-board .fw-widget[data-widget-id="player"][data-size="mini"] #mpSClr,
+body .fw-board .fw-widget[data-widget-id="radio"][data-size="mini"] .pc-list,
+body .fw-board .fw-widget[data-widget-id="radio"][data-size="mini"] .r-ubox {
+  display: none !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="player"][data-size="mini"] .mp-btn {
+  flex: 1 !important;
+  height: 30px !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="radio"][data-size="mini"] .r-genres {
+  display: flex !important;
+  flex-wrap: nowrap !important;
+  overflow: hidden !important;
+  gap: 4px !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="radio"][data-size="mini"] .r-gchip:nth-child(n+5) {
+  display: none !important;
 }
