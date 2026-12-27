@@ -89,7 +89,7 @@
     }
   }
 
-    function isInsideShiftHours() {
+  function isInsideShiftHours() {
     if (typeof window.FlowShiftWalk?.isWorkingNow === 'function') {
       return window.FlowShiftWalk.isWorkingNow();
     }
@@ -101,16 +101,17 @@
     const st = document.createElement('style');
     st.id = 'fw-health-eyes-styles';
     st.textContent = [
-      '.he-modes{display:grid;grid-template-columns:repeat(3,1fr);gap:5px}',
+      '.he-modes{display:grid;grid-template-columns:repeat(3,1fr);gap:5px;flex-shrink:0}',
       '.he-mbtn{height:30px;padding:0 4px;border-radius:9px;background:rgba(255,255,255,.04);border:1px solid var(--brd);color:var(--muted);font-size:10.5px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
       '.he-mbtn.active{background:rgba(104,184,142,.22);border-color:rgba(104,184,142,.6);color:var(--text);font-weight:600}',
-      '.he-stage{position:relative;width:100%;height:126px;border-radius:15px;background:radial-gradient(circle at 50% 50%,rgba(16,38,29,.85) 0%,rgba(9,13,22,.92) 100%);border:1px solid rgba(104,184,142,.32);overflow:hidden;display:flex;align-items:center;justify-content:center;cursor:pointer;transition:border-color .2s}',
+      '.he-stage{position:relative;width:100%;height:126px;flex-shrink:0;border-radius:15px;background:radial-gradient(circle at 50% 50%,rgba(16,38,29,.85) 0%,rgba(9,13,22,.92) 100%);border:1px solid rgba(104,184,142,.32);overflow:hidden;display:flex;align-items:center;justify-content:center;cursor:pointer;transition:border-color .2s}',
       '.he-stage:hover{border-color:rgba(104,184,142,.7)}',
       '.he-stage canvas{width:100%;height:100%;display:block}',
       '.he-overlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:10px;text-align:center;pointer-events:none}',
       '.he-cue{font-size:12.5px;font-weight:600;color:#eaf8f0;text-shadow:0 2px 10px rgba(0,0,0,.85)}',
       '.he-timer{font-size:11px;font-weight:600;color:#8ce0b3;font-variant-numeric:tabular-nums;background:rgba(0,0,0,.5);padding:2px 9px;border-radius:8px;border:1px solid rgba(104,184,142,.38)}',
-      '.he-foot{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:11px;color:var(--muted)}',
+      '.he-desc{text-align:left;flex-shrink:0}',
+      '.he-foot{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:11px;color:var(--muted);flex-shrink:0}',
       '.he-seg{display:flex;gap:3px}',
       '.he-seg button{padding:3px 6px;border-radius:7px;background:rgba(255,255,255,.04);border:1px solid var(--brd);color:var(--muted);font-size:10px}',
       '.he-seg button.active{background:rgba(104,184,142,.22);border-color:rgba(104,184,142,.55);color:var(--text);font-weight:600}',
@@ -123,7 +124,9 @@
       '.he-fs-canvas{width:100%;height:100%;display:block}',
       '.he-fs-bottom{position:absolute;bottom:28px;left:50%;transform:translateX(-50%);z-index:10;width:min(640px,92vw);padding:12px 20px;border-radius:16px;background:rgba(13,18,28,.82);backdrop-filter:blur(12px);border:1px solid rgba(104,184,142,.38);text-align:center;pointer-events:none}',
       '.he-fs-cue{font-size:18px;font-weight:600;color:#f4f7fb;line-height:1.35}',
-      '.he-fs-sub{font-size:12.5px;color:var(--muted);margin-top:4px}'
+      '.he-fs-sub{font-size:12.5px;color:var(--muted);margin-top:4px}',
+      '.fw-widget[data-widget-id="health"][data-size="mini"] .he-stage{height:64px}',
+      '.fw-widget[data-widget-id="health"][data-size="mini"] .he-desc,.fw-widget[data-widget-id="health"][data-size="mini"] .he-foot{display:none}'
     ].join('');
     document.head.appendChild(st);
   }
@@ -222,7 +225,7 @@
     if (!targetCanvas || !targetCtx) return;
     const rect = targetCanvas.getBoundingClientRect();
     const w = Math.max(220, Math.floor(rect.width || (isFullscreen ? window.innerWidth : 280)));
-    const h = Math.max(110, Math.floor(rect.height || (isFullscreen ? window.innerHeight : 126)));
+    const h = Math.max(60, Math.floor(rect.height || (isFullscreen ? window.innerHeight : 126)));
     if (targetCanvas.width !== w || targetCanvas.height !== h) {
       targetCanvas.width = w;
       targetCanvas.height = h;
@@ -234,12 +237,11 @@
     const m = MODES[state.mode];
     const t = running ? elapsedSec : (nowMs * 0.001);
 
-    // Оси координат
     targetCtx.strokeStyle = isFullscreen ? 'rgba(104, 184, 142, 0.12)' : 'rgba(104, 184, 142, 0.08)';
     targetCtx.lineWidth = 1;
     targetCtx.beginPath();
     targetCtx.moveTo(24, cy); targetCtx.lineTo(w - 24, cy);
-    targetCtx.moveTo(cx, 24); targetCtx.lineTo(cx, h - 24);
+    targetCtx.moveTo(cx, 12); targetCtx.lineTo(cx, h - 12);
     targetCtx.stroke();
 
     const drawOrb = (x, y, r, color1, color2, coreAlpha = 1) => {
@@ -265,7 +267,7 @@
       const phase = (t % 3.5) / 3.5;
       const blink = phase > 0.78 ? Math.sin(((phase - 0.78) / 0.22) * Math.PI) : 0;
       const eyeW = isFullscreen ? Math.min(240, w * 0.24) : Math.min(82, w * 0.28);
-      const eyeH = Math.max(3, (1 - blink * 0.92) * (isFullscreen ? 78 : 28));
+      const eyeH = Math.max(3, (1 - blink * 0.92) * (isFullscreen ? 78 : Math.min(28, h * 0.24)));
 
       targetCtx.strokeStyle = 'rgba(104, 184, 142, 0.65)';
       targetCtx.lineWidth = isFullscreen ? 3 : 2;
@@ -275,7 +277,7 @@
       targetCtx.quadraticCurveTo(cx, cy + eyeH * 1.6, cx - eyeW, cy);
       targetCtx.stroke();
 
-      const orbR = (isFullscreen ? 26 : 10) * (1 - blink * 0.5);
+      const orbR = (isFullscreen ? 26 : Math.min(10, h * 0.12)) * (1 - blink * 0.5);
       drawOrb(cx, cy, orbR, 'rgba(104, 184, 142, 0.95)', 'rgba(56, 189, 248, 0.35)');
     } else if (m.id === 'figure8') {
       const rx = isFullscreen ? w * 0.41 : w * 0.36;
@@ -297,16 +299,14 @@
       const oy = cy + Math.sin(ang * 2) * ry * 0.68;
       drawOrb(ox, oy, isFullscreen ? 20 : 11, 'rgba(56, 189, 248, 0.98)', 'rgba(104, 184, 142, 0.45)');
     } else {
-      // Режим Фокус (0..35 сек) + Пальминг (35..50 сек)
       if (running && elapsedSec >= 35) {
         targetCtx.fillStyle = 'rgba(4, 7, 13, 0.86)';
         targetCtx.fillRect(0, 0, w, h);
         const baseR = isFullscreen ? 36 : 16;
         drawOrb(cx, cy, baseR + Math.sin(t * 2) * 5, 'rgba(167, 139, 250, 0.45)', 'rgba(91, 155, 213, 0.16)', 0.5);
       } else {
-        // Глубокий 3D-туннель перспективы, чтобы точка уходила визуально максимально далеко
-        const wave = (Math.sin(t * 0.85) + 1) * 0.5; // 1 = очень близко, 0 = глубоко вдали
-        const depthCurve = Math.pow(wave, 1.85); // Нелинейное удаление в бесконечность
+        const wave = (Math.sin(t * 0.85) + 1) * 0.5;
+        const depthCurve = Math.pow(wave, 1.85);
 
         if (isFullscreen) {
           const maxRing = Math.min(w, h) * 0.44;
@@ -319,7 +319,6 @@
             targetCtx.stroke();
           });
 
-          // Диагональные линии перспективы в точку схода
           targetCtx.strokeStyle = 'rgba(91, 155, 213, 0.1)';
           targetCtx.beginPath();
           targetCtx.moveTo(cx - maxRing, cy - maxRing * 0.6); targetCtx.lineTo(cx + maxRing, cy + maxRing * 0.6);
@@ -328,7 +327,7 @@
         }
 
         const minR = isFullscreen ? 2.2 : 3.0;
-        const maxR = isFullscreen ? 68 : 24;
+        const maxR = isFullscreen ? 68 : 20;
         const rad = minR + depthCurve * (maxR - minR);
         drawOrb(cx, cy, rad, 'rgba(104, 184, 142, 0.95)', 'rgba(56, 189, 248, 0.35)');
       }
@@ -378,7 +377,7 @@
     }
   }
 
-    function animLoop(nowMs) {
+  function animLoop(nowMs) {
     if (!running) {
       rafId = null;
       return;
@@ -423,7 +422,7 @@
         </div>
       </div>
 
-      <div class="fw-h-muted" style="text-align:left">${m.desc}</div>
+      <div class="fw-h-muted he-desc">${m.desc}</div>
 
       <div class="fw-h-row">
         <button type="button" class="fw-h-btn ${running ? 'sec' : 'mint'}" id="he-toggle-run" style="flex:1">
