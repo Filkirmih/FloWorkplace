@@ -321,6 +321,7 @@ window.FlowTimerCore={
   getSignalVol:()=>signalVolume,setSignalVol:v=>{signalVolume=v},
   wakeAudio,scheduleSleep,startBg,stopBg,previewBg,keepWave,
   playSignal,clearManualSignal,clearScheduledSignal,isDeadlineMatched,
-  setWakeLock,triggerVibe,setFavicon,formatTime,sendNotif
+  setWakeLock,triggerVibe,setFavicon,formatTime,sendNotif,
+  paintSlider:(el,pct,c)=>{if(el)el.style.setProperty('--track-bg',`linear-gradient(to right,${c} 0%,${c} ${pct}%,rgba(255,255,255,.35) ${pct}%,rgba(255,255,255,.35) 100%)`)}
 };
 })();
