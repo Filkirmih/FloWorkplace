@@ -1057,3 +1057,354 @@ input:-webkit-autofill:focus {
   caret-color: var(--text);
   transition: background-color 99999s ease-in-out 0s;
 }
+/* =========================================================================
+   4. ЕДИНЫЙ ФОРМАТ КНОПОК КАК В МЕДИАПЛЕЕРЕ (РАЗНЫЙ ТОЛЬКО ЦВЕТ И РАЗМЕР)
+   ========================================================================= */
+
+.fw-top-btn,
+.fw-w-icon-btn,
+.fw-t-ctrls button,
+.fw-t-swbtn,
+.fw-t-chip,
+.fw-t-srow button,
+.fw-t-mini,
+.pch-btn,
+.pch-fav,
+.mp-btn,
+.r-cbtn,
+.r-sbtn,
+.r-ubtn,
+.r-gchip,
+.fw-h-btn,
+.fw-h-pill-btn,
+.fw-h-tab,
+.hw-pbtn,
+.hw-coffee-btn,
+.hw-undo-btn,
+.hw-cfg-toggle,
+.he-mbtn,
+.he-seg button,
+.hp-chk,
+.hp-seg button,
+.hx-tbtn,
+.hx-fchip,
+.hx-seg button,
+.sw-cfg-btn,
+.sw-seg button,
+.sw-btn-save,
+.sw-btn-hide {
+  border-radius: 10px !important;
+  box-shadow: none !important;
+  font-weight: 600 !important;
+  letter-spacing: .2px !important;
+  transition: background .18s, border-color .18s, color .18s, transform .12s !important;
+}
+
+.fw-btn-prim,
+.pch-btn.play,
+.r-sbtn,
+.mp-btn.sec,
+.fw-h-btn,
+.hw-pbtn,
+.fw-t-swbtn.active,
+.fw-t-chip.active,
+.fw-t-srow button.active,
+.fw-h-tab[data-htab="water"].active,
+.sw-seg button.active {
+  background: linear-gradient(180deg, rgba(91, 155, 213, .34), rgba(91, 155, 213, .18)) !important;
+  border: 1px solid rgba(91, 155, 213, .6) !important;
+  color: #eef5fc !important;
+}
+
+.fw-btn-rest,
+.pch-btn.play.on,
+.pch-btn.on,
+.mp-btn,
+.r-ubtn,
+.r-gchip.active,
+.fw-t-chip.rest-active,
+.fw-h-btn.mint,
+.fw-h-pill-btn.on,
+.he-mbtn.active,
+.he-seg button.active,
+.hp-chk.done,
+.fw-h-tab[data-htab="eyes"].active,
+.sw-btn-save {
+  background: linear-gradient(180deg, rgba(104, 184, 142, .34), rgba(104, 184, 142, .18)) !important;
+  border: 1px solid rgba(104, 184, 142, .62) !important;
+  color: #eaf8f0 !important;
+}
+
+.fw-btn-pomo,
+.fw-t-swbtn.pomo-active,
+.fw-t-chip.pomo-active,
+.fw-t-srow button.pomo-active {
+  background: linear-gradient(180deg, rgba(224, 108, 117, .34), rgba(224, 108, 117, .18)) !important;
+  border: 1px solid rgba(224, 108, 117, .62) !important;
+  color: #fdebec !important;
+}
+
+.fw-btn-warn,
+.fw-t-srow button.warn-active,
+.fw-h-btn.amber,
+.hw-coffee-btn,
+.hp-seg button.active,
+.fw-h-tab[data-htab="posture"].active {
+  background: linear-gradient(180deg, rgba(229, 192, 91, .34), rgba(229, 192, 91, .18)) !important;
+  border: 1px solid rgba(229, 192, 91, .62) !important;
+  color: #fdf6df !important;
+}
+
+.fw-h-btn.violet,
+.hx-tbtn.active,
+.hx-fchip.active,
+.hx-seg button.active,
+.fw-h-tab[data-htab="exercises"].active {
+  background: linear-gradient(180deg, rgba(167, 139, 250, .34), rgba(167, 139, 250, .18)) !important;
+  border: 1px solid rgba(167, 139, 250, .62) !important;
+  color: #f3e8ff !important;
+}
+
+.fw-top-btn,
+.fw-btn-sec,
+.pch-btn,
+.pch-fav,
+.r-cbtn,
+.mp-btn.clr,
+.fw-h-btn.sec,
+.fw-h-pill-btn,
+.hw-undo-btn,
+.hw-cfg-toggle,
+.sw-cfg-btn,
+.sw-btn-hide {
+  background: rgba(255, 255, 255, .06) !important;
+  border: 1px solid var(--brd) !important;
+  color: var(--muted) !important;
+  font-weight: 500 !important;
+}
+
+.fw-top-btn,
+.fw-btn-sec,
+.r-cbtn,
+.fw-h-btn.sec,
+.hw-cfg-toggle,
+.sw-cfg-btn {
+  color: var(--text) !important;
+}
+
+/* =========================================================================
+   5. МЕДИАЦЕНТР И ВСЕ 6 ПУЛЬТОВ (ПРИОРИТЕТ ВЫШЕ СТИЛЕЙ ИЗ JS)
+   ========================================================================= */
+
+body .fw-board .fw-widget[data-widget-id="media-header"] .pc-header {
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr) auto !important;
+  align-items: center !important;
+  gap: 7px 10px !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="media-header"] .pch-id {
+  grid-column: 1 / 2 !important;
+  min-width: 0 !important;
+  gap: 8px !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="media-header"] .pch-cov {
+  width: 38px !important;
+  height: 38px !important;
+  border-radius: 10px !important;
+  font-size: 18px !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="media-header"] .pch-fav {
+  width: 30px !important;
+  height: 30px !important;
+  font-size: 14px !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="media-header"] .pch-vol {
+  display: flex !important;
+  grid-column: 2 / 3 !important;
+  width: 118px !important;
+  max-width: 118px !important;
+  height: 30px !important;
+  padding: 0 8px !important;
+  gap: 5px !important;
+  border-radius: 10px !important;
+  font-size: 11px !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="media-header"] .pch-mid {
+  grid-column: 1 / -1 !important;
+  min-width: 0 !important;
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center !important;
+  gap: 8px !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="media-header"] .pch-ctrl {
+  flex-shrink: 0 !important;
+  gap: 4px !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="media-header"] .pch-btn {
+  height: 28px !important;
+  padding: 0 8px !important;
+  font-size: 11.5px !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="media-header"] .pch-btn.play {
+  min-width: 84px !important;
+  padding: 0 10px !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="media-header"] .pch-seek {
+  flex: 1 1 0 !important;
+  min-width: 50px !important;
+  gap: 6px !important;
+  font-size: 10px !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="media-header"].is-wide-card .pc-header,
+body .fw-widget[data-widget-id="media-header"].is-expanded-overlay .pc-header {
+  display: flex !important;
+  flex-wrap: nowrap !important;
+  gap: 14px !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="media-header"].is-wide-card .pch-mid,
+body .fw-widget[data-widget-id="media-header"].is-expanded-overlay .pch-mid {
+  flex-direction: column !important;
+  flex: 2 1 240px !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="media-header"].is-wide-card .pch-vol,
+body .fw-widget[data-widget-id="media-header"].is-expanded-overlay .pch-vol {
+  width: auto !important;
+  max-width: 210px !important;
+  height: 32px !important;
+}
+
+/* Все 6 пультов ([data-size="mini"]) */
+body .fw-board .fw-widget[data-size="mini"] .fw-w-body {
+  padding: 6px 10px !important;
+  justify-content: center !important;
+  overflow: hidden !important;
+}
+
+body .fw-board .fw-widget[data-size="mini"] .pc-phdr,
+body .fw-board .fw-widget[data-size="mini"] .mp-hint {
+  display: none !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="media-header"][data-size="mini"] .pc-header {
+  display: flex !important;
+  flex-wrap: nowrap !important;
+  gap: 6px !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="media-header"][data-size="mini"] .pch-sub,
+body .fw-board .fw-widget[data-widget-id="media-header"][data-size="mini"] .pch-fav,
+body .fw-board .fw-widget[data-widget-id="media-header"][data-size="mini"] .pch-seek,
+body .fw-board .fw-widget[data-widget-id="media-header"][data-size="mini"] #uShufBtn,
+body .fw-board .fw-widget[data-widget-id="media-header"][data-size="mini"] #uRepBtn,
+body .fw-board .fw-widget[data-widget-id="media-header"][data-size="mini"] #rVolLabel {
+  display: none !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="media-header"][data-size="mini"] .pch-mid {
+  flex: 0 0 auto !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="media-header"][data-size="mini"] .pch-btn {
+  height: 26px !important;
+  padding: 0 6px !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="media-header"][data-size="mini"] .pch-btn.play {
+  min-width: 64px !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="media-header"][data-size="mini"] .pch-vol {
+  width: 82px !important;
+  max-width: 82px !important;
+  height: 26px !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="favorites"][data-size="mini"] .pc-fav-top {
+  height: 60px !important;
+  min-height: 60px !important;
+  gap: 8px !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="favorites"][data-size="mini"] .pc-fcol {
+  padding: 5px 8px !important;
+  min-height: 0 !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="favorites"][data-size="mini"] .pc-flist {
+  overflow: hidden !important;
+  -webkit-mask-image: none !important;
+  mask-image: none !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="favorites"][data-size="mini"] .pc-flist::after,
+body .fw-board .fw-widget[data-widget-id="favorites"][data-size="mini"] .pc-fitem:nth-child(n+2) {
+  display: none !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-switch,
+body .fw-board .fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-hint,
+body .fw-board .fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-box,
+body .fw-board .fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-vol,
+body .fw-board .fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-sets,
+body .fw-board .fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-log {
+  display: none !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-wrap {
+  flex-direction: row !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 8px !important;
+  height: auto !important;
+  min-height: 38px !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-disp-wrap {
+  flex: 0 0 auto !important;
+  width: auto !important;
+  height: 34px !important;
+  min-height: 34px !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-ctrls button {
+  min-width: auto !important;
+  padding: 5px 10px !important;
+  font-size: 11.5px !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="player"][data-size="mini"] .pc-list,
+body .fw-board .fw-widget[data-widget-id="player"][data-size="mini"] #mpSearch,
+body .fw-board .fw-widget[data-widget-id="player"][data-size="mini"] #mpSClr,
+body .fw-board .fw-widget[data-widget-id="radio"][data-size="mini"] .pc-list,
+body .fw-board .fw-widget[data-widget-id="radio"][data-size="mini"] .r-ubox {
+  display: none !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="player"][data-size="mini"] .mp-btn {
+  flex: 1 !important;
+  height: 30px !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="radio"][data-size="mini"] .r-genres {
+  display: flex !important;
+  flex-wrap: nowrap !important;
+  overflow: hidden !important;
+  gap: 4px !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="radio"][data-size="mini"] .r-gchip:nth-child(n+5) {
+  display: none !important;
+}
