@@ -643,6 +643,7 @@ body.is-dragging-widget .fw-w-body {
   min-height: 11px !important;
   flex-shrink: 0;
 }
+
 .fw-t-disp-wrap {
   margin: 0 !important;
   flex: 0 1 auto;
@@ -660,7 +661,6 @@ body.is-dragging-widget .fw-w-body {
   width: auto !important;
   max-width: 100% !important;
 }
-
 .fw-t-ctrls {
   flex-shrink: 0;
   margin-bottom: 0 !important;
@@ -669,7 +669,7 @@ body.is-dragging-widget .fw-w-body {
 .fw-t-ctrls button {
   padding: clamp(5px, 0.75vh, 10px) 12px !important;
   font-size: clamp(11px, 1.25vh, 14px) !important;
-  border-radius: 12px !important;
+  border-radius: 10px !important;
 }
 
 .fw-t-box {
@@ -756,10 +756,10 @@ body.is-dragging-widget .fw-w-body {
 /* Общие элементы управления */
 button {
   border: none;
-  border-radius: 14px;
+  border-radius: 10px;
   cursor: pointer;
   touch-action: manipulation;
-  transition: transform .12s, background .25s, border-color .25s, box-shadow .25s;
+  transition: transform .12s, background .2s, border-color .2s, box-shadow .2s;
 }
 
 button:active {
@@ -962,7 +962,6 @@ input:-webkit-autofill:focus {
   transition: background .18s, border-color .18s, color .18s, transform .12s !important;
 }
 
-/* Синий акцент (Старт потока, Играть, Найти, Вода) */
 .fw-btn-prim,
 .pch-btn.play,
 .r-sbtn,
@@ -979,7 +978,6 @@ input:-webkit-autofill:focus {
   color: #eef5fc !important;
 }
 
-/* Мятный / зелёный акцент (Отдых, Активный трек, + Файлы, + URL, Глаза) */
 .fw-btn-rest,
 .pch-btn.play.on,
 .pch-btn.on,
@@ -999,7 +997,6 @@ input:-webkit-autofill:focus {
   color: #eaf8f0 !important;
 }
 
-/* Коралловый акцент (Помидоро) */
 .fw-btn-pomo,
 .fw-t-swbtn.pomo-active,
 .fw-t-chip.pomo-active,
@@ -1009,7 +1006,6 @@ input:-webkit-autofill:focus {
   color: #fdebec !important;
 }
 
-/* Янтарный акцент (Осанка, Кофе, Стоп-кран) */
 .fw-btn-warn,
 .fw-t-srow button.warn-active,
 .fw-h-btn.amber,
@@ -1021,7 +1017,6 @@ input:-webkit-autofill:focus {
   color: #fdf6df !important;
 }
 
-/* Фиолетовый акцент (Разминка) */
 .fw-h-btn.violet,
 .hx-tbtn.active,
 .hx-fchip.active,
@@ -1032,7 +1027,6 @@ input:-webkit-autofill:focus {
   color: #f3e8ff !important;
 }
 
-/* Нейтральные второстепенные кнопки (как ⏮, ⏭, ☆ в плеере) */
 .fw-top-btn,
 .fw-btn-sec,
 .pch-btn,
@@ -1061,10 +1055,9 @@ input:-webkit-autofill:focus {
 }
 
 /* =========================================================================
-   5. МЕДИАЦЕНТР И ПУЛЬТЫ (ПРИОРИТЕТ ВЫШЕ СТИЛЕЙ ИЗ JS)
+   5. МЕДИАЦЕНТР И ВСЕ 6 ПУЛЬТОВ (ПРИОРИТЕТ ВЫШЕ СТИЛЕЙ ИЗ JS)
    ========================================================================= */
 
-/* 1. МЕДИАЦЕНТР: возвращаем громкость в 1-ю строку даже на узкой ширине < 430px */
 body .fw-board .fw-widget[data-widget-id="media-header"] .pc-header {
   display: grid !important;
   grid-template-columns: minmax(0, 1fr) auto !important;
@@ -1135,7 +1128,6 @@ body .fw-board .fw-widget[data-widget-id="media-header"] .pch-seek {
   font-size: 10px !important;
 }
 
-/* Широкий Медиацентр (2+ столбца) */
 body .fw-board .fw-widget[data-widget-id="media-header"].is-wide-card .pc-header,
 body .fw-widget[data-widget-id="media-header"].is-expanded-overlay .pc-header {
   display: flex !important;
@@ -1156,7 +1148,7 @@ body .fw-widget[data-widget-id="media-header"].is-expanded-overlay .pch-vol {
   height: 32px !important;
 }
 
-/* 2. ПУЛЬТЫ ([data-size="mini"]) ДЛЯ ВСЕХ 6 КАРТОЧЕК */
+/* Все 6 пультов ([data-size="mini"]) */
 body .fw-board .fw-widget[data-size="mini"] .fw-w-body {
   padding: 6px 10px !important;
   justify-content: center !important;
@@ -1168,7 +1160,6 @@ body .fw-board .fw-widget[data-size="mini"] .mp-hint {
   display: none !important;
 }
 
-/* А. Медиацентр в пульте */
 body .fw-board .fw-widget[data-widget-id="media-header"][data-size="mini"] .pc-header {
   display: flex !important;
   flex-wrap: nowrap !important;
@@ -1203,7 +1194,28 @@ body .fw-board .fw-widget[data-widget-id="media-header"][data-size="mini"] .pch-
   height: 26px !important;
 }
 
-/* Б. Таймер фокуса в пульте: Режим + Цифры + Кнопка в 1 линию */
+body .fw-board .fw-widget[data-widget-id="favorites"][data-size="mini"] .pc-fav-top {
+  height: 60px !important;
+  min-height: 60px !important;
+  gap: 8px !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="favorites"][data-size="mini"] .pc-fcol {
+  padding: 5px 8px !important;
+  min-height: 0 !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="favorites"][data-size="mini"] .pc-flist {
+  overflow: hidden !important;
+  -webkit-mask-image: none !important;
+  mask-image: none !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="favorites"][data-size="mini"] .pc-flist::after,
+body .fw-board .fw-widget[data-widget-id="favorites"][data-size="mini"] .pc-fitem:nth-child(n+2) {
+  display: none !important;
+}
+
 body .fw-board .fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-switch,
 body .fw-board .fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-hint,
 body .fw-board .fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-box,
@@ -1235,7 +1247,6 @@ body .fw-board .fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-ctrls 
   font-size: 11.5px !important;
 }
 
-/* В. Музыка и Радио в пульте: убираем обрезанные списки и поиск */
 body .fw-board .fw-widget[data-widget-id="player"][data-size="mini"] .pc-list,
 body .fw-board .fw-widget[data-widget-id="player"][data-size="mini"] #mpSearch,
 body .fw-board .fw-widget[data-widget-id="player"][data-size="mini"] #mpSClr,
