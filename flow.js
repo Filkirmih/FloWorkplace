@@ -5,7 +5,7 @@ NOISE_LABELS={none:'Без шума',brown:'Водопад',rain:'Дождь',dr
 NOISE_TYPES=['none','brown','rain','drone'],SIGNAL_TYPES=['gong','bowl','chime','pulse'];
 
 let state='idle',ratio=5,stopKranSec=2700,lastStopKranMilestone=0,
-elapsedMs=0,targetRestMs=0,workStartAt=0,restEndAt=0,lastRenderedSec=-1,
+elapsedMs=0,targetRestMs=0,workStartAt=0,restStartAt=0,restEndAt=0,lastRenderedSec=-1,
 isWideDigits=false;
 
 let hitCount=0,nextTriggerSec=0,lastBaseSec=0,lastAnchorState='',lastTitle='';
@@ -43,7 +43,6 @@ function showAnchorToast(hits,nextStepSec){
   el.querySelector('[data-anc="rest"]').onclick=()=>{hideToast();finishToRest()};
   core()?.sendNotif(hits,'⚓ '+titles[lvl],bodyTxt);
 }
-
 function updateTabAndProgression(){
   if(core()?.getActiveMode()!=='flow')return;
   const elSec=Math.floor(elapsedMs/1000);
@@ -103,7 +102,6 @@ function setOvertimeUI(m=0,p=0){
     dom.mode.textContent='Пора сделать выдох';dom.mode.className='fw-t-mode warn-'+l;
   }else if(state==='work'){dom.mode.textContent='В потоке (темп 85%)';dom.mode.className='fw-t-mode work'}
 }
-
 function renderControls(){
   if(!dom.dispWrap||!dom.mode||!dom.ctrls)return;
   dom.dispWrap.classList.toggle('rest-glow',state==='rest');
@@ -153,7 +151,7 @@ function startWork(){
   if(state==='work')return;
   pendingResume=false;resetRestConfirm();core()?.setWakeLock(true);core()?.wakeAudio();
   core()?.clearScheduledSignal();core()?.clearManualSignal();
-  elapsedMs=0;workStartAt=Date.now();lastRenderedSec=0;lastStopKranMilestone=0;state='work';
+  elapsedMs=0;workStartAt=Date.now();restStartAt=0;lastRenderedSec=0;lastStopKranMilestone=0;state='work';
   startTicker();core()?.startBg(.6);setDisplayText('00:00');renderControls();saveSessionState();updateTabAndProgression();
 }
 function pauseWork(){
@@ -169,9 +167,11 @@ function finishToRest(){
   pendingResume=false;resetRestConfirm();hideToast();
   core()?.setWakeLock(true);core()?.wakeAudio();core()?.stopBg(.45);
   if(state==='work')elapsedMs=Math.max(0,Date.now()-workStartAt);
-  const fmt=core()?.formatTime||(ms=>'00:00');
+  const now=Date.now(),fmt=core()?.formatTime||(ms=>'00:00');
   const ws=Math.max(0,Math.floor(elapsedMs/1000)),wt=fmt(elapsedMs);
-  targetRestMs=Math.max(10000,Math.round(elapsedMs/ratio));restEndAt=Date.now()+targetRestMs;
+  targetRestMs=Math.max(10000,Math.round(elapsedMs/ratio));
+  restStartAt=now;
+  restEndAt=now+targetRestMs;
   const rs=Math.max(0,Math.floor(targetRestMs/1000)),rt=fmt(targetRestMs);
   core()?.addSession?.({work:wt,rest:rt,workSec:ws,restSec:rs,mode:'flow'});
   state='rest';lastRenderedSec=Math.ceil(targetRestMs/1000);
@@ -183,11 +183,17 @@ function endRest(){
     restConfirmTimer=setTimeout(()=>{restConfirmArmed=false;if(state==='rest')renderControls()},3000);
     return;
   }
+  const now=Date.now(),fmt=core()?.formatTime||(ms=>'00:00');
+  const actualRestMs=restStartAt>0?Math.max(1000,now-restStartAt):0;
+  if(actualRestMs>0){
+    const actualRs=Math.max(1,Math.floor(actualRestMs/1000));
+    core()?.updateLatestSession?.({rest:fmt(actualRestMs),restSec:actualRs});
+  }
   resetRestConfirm();core()?.clearScheduledSignal();core()?.triggerVibe([140,80,140]);stopAll(true);core()?.playSignal();
 }
 function stopAll(keep=false){
   pendingResume=false;resetRestConfirm();stopTicker();core()?.clearManualSignal();if(!keep)core()?.clearScheduledSignal();hideToast();
-  state='idle';elapsedMs=0;targetRestMs=0;workStartAt=0;restEndAt=0;lastStopKranMilestone=0;
+  state='idle';elapsedMs=0;targetRestMs=0;workStartAt=0;restStartAt=0;restEndAt=0;lastStopKranMilestone=0;
   core()?.setWakeLock(false);core()?.stopBg(.45);setDisplayText('00:00');renderControls();saveSessionState();updateTabAndProgression();
   core()?.scheduleSleep(keep?4500:1500);
 }
@@ -245,7 +251,7 @@ function savePrefs(){
   }))}catch(e){}
 }
 function saveSessionState(){
-  try{localStorage.setItem(SESSION_KEY,JSON.stringify({state,elapsedMs,targetRestMs,workStartAt,restEndAt,savedAt:Date.now(),lastStopKranMilestone}))}catch(e){}
+  try{localStorage.setItem(SESSION_KEY,JSON.stringify({state,elapsedMs,targetRestMs,workStartAt,restStartAt,restEndAt,savedAt:Date.now(),lastStopKranMilestone}))}catch(e){}
 }
 function loadPrefsAndSession(){
   const c=core(),fmt=c?.formatTime||(ms=>'00:00');
@@ -275,9 +281,10 @@ function loadPrefsAndSession(){
       setDisplayText(fmt(elapsedMs));renderControls();
     }else if(d.state==='rest'){
       restEndAt=Number(d.restEndAt)||((Number(d.savedAt)||now)+(Number(d.targetRestMs)||0));
+      restStartAt=Number(d.restStartAt)||(restEndAt-(Number(d.targetRestMs)||0));
       const rem=restEndAt-now;
       if(rem>1000){targetRestMs=rem;state='rest';lastRenderedSec=-1;setDisplayText(fmt(targetRestMs));renderControls();startTicker();c?.setWakeLock(true);pendingResume=true;saveSessionState()}
-      else{state='idle';elapsedMs=0;targetRestMs=0;workStartAt=0;restEndAt=0;lastStopKranMilestone=0;setDisplayText('00:00');renderControls();saveSessionState();pendingResume=true}
+      else{state='idle';elapsedMs=0;targetRestMs=0;workStartAt=0;restStartAt=0;restEndAt=0;lastStopKranMilestone=0;setDisplayText('00:00');renderControls();saveSessionState();pendingResume=true}
     }
   }catch(e){}
   updateTabAndProgression();
