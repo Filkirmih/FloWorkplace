@@ -1,7 +1,6 @@
 /**
  * Ядро рабочего пространства Flow Workplace (workspace.js)
- * Точная вставка карточек в верхние промежутки между широкими блоками (pinnedSlots),
- * обмен местами широких блоков, постоянное сохранение и Undo ("Шаг назад").
+ * Часть 1: Состояние, шина событий, история шагов (Undo), JSON и математика сетки.
  */
 
 (function () {
@@ -14,6 +13,9 @@
     'flow_workplace_config_v16',
     'flow_workplace_config_v15'
   ];
+
+  // Префиксы ключей, которые не попадают даже в полный бэкап (для будущего Сейфа)
+  const SECRET_STORAGE_PREFIXES = ['flow_vault_'];
 
   const COMPACT_BAR_WIDGETS = new Set(['media-header', 'favorites']);
 
@@ -41,6 +43,13 @@
     'player': { col: 2, order: 1 }
   };
 
+  function normalizeDefaultSpan(raw) {
+    const n = Number(raw);
+    if (!Number.isFinite(n) || n <= 1) return 1;
+    if (n <= 4) return Math.round(n);
+    return Math.max(1, Math.min(4, Math.round(n / 4)));
+  }
+
   function buildHomeConfig() {
     return {
       locked: false,
@@ -59,7 +68,7 @@
         'player': 1
       },
       spanStarts: {},
-      pinnedSlots: {}, // { [widgetId]: { row: 1..N, col: 0..3 } } — для вставки в верхние промежутки
+      pinnedSlots: {},
       visible: {
         'timer': true,
         'media-header': true,
@@ -118,7 +127,7 @@
     });
   }
 
-  // --- 2. История шагов (Undo / Шаг назад) ---
+  // --- 2. История шагов (Undo) ---
   function pushHistory() {
     const snapshot = JSON.stringify(config);
     if (historyStack.length && historyStack[historyStack.length - 1] === snapshot) {
@@ -131,20 +140,36 @@
     updateToolbarUI();
   }
 
+  function notifyVisibilityDiff(prevVisible, nextVisible) {
+    widgets.forEach((def, id) => {
+      const wasVis = Boolean(prevVisible[id]);
+      const isVis = Boolean(nextVisible[id]);
+      if (wasVis !== isVis && typeof def.onToggle === 'function') {
+        try {
+          def.onToggle(isVis);
+        } catch (e) {
+          console.error('[FlowWorkspace] Ошибка в onToggle виджета:', id, e);
+        }
+      }
+    });
+  }
+
   function undoLayout() {
     if (!historyStack.length) return;
     collapseExpandedWidget();
     const prevRaw = historyStack.pop();
     try {
+      const prevVisible = { ...config.visible };
       const parsed = JSON.parse(prevRaw);
       config = sanitizeConfig(parsed);
       saveConfig();
+      notifyVisibilityDiff(prevVisible, config.visible);
       renderWorkspace();
     } catch (e) {}
     updateToolbarUI();
   }
 
-  // --- 3. Постоянное сохранение и восстановление конфигурации ---
+  // --- 3. Сохранение и восстановление конфигурации ---
   function sanitizeConfig(parsed) {
     const base = buildHomeConfig();
     if (!parsed || typeof parsed !== 'object') return base;
@@ -190,68 +215,7 @@
     } catch (e) {}
   }
 
-  // --- 4. Раскрытие блока поверх фона ---
-  function expandWidget(id) {
-    if (expandedId === id) {
-      collapseExpandedWidget();
-      return;
-    }
-    collapseExpandedWidget();
-    const card = mountedCards.get(id);
-    const backdrop = document.getElementById('fw-card-backdrop');
-    if (!card || !backdrop || !card.parentNode) return;
-
-    expandedId = id;
-    expandedPlaceholder = document.createComment('fw-expanded-slot');
-    card.parentNode.insertBefore(expandedPlaceholder, card);
-
-    card.draggable = false;
-    card.classList.remove('is-condensed', 'is-wide-card');
-    card.classList.add('is-expanded-overlay');
-    document.body.appendChild(card);
-    backdrop.classList.add('open');
-
-    const expBtn = card.querySelector('[data-act="expand"]');
-    if (expBtn) {
-      expBtn.textContent = '✕ Свернуть';
-      expBtn.title = 'Закрыть окно просмотра';
-    }
-  }
-
-  function collapseExpandedWidget() {
-    if (!expandedId) return;
-    const card = mountedCards.get(expandedId);
-    const backdrop = document.getElementById('fw-card-backdrop');
-    if (card) {
-      card.classList.remove('is-expanded-overlay');
-      card.draggable = !config.locked;
-
-      const visibleIds = [...widgets.keys()].filter((id) => config.visible[id]);
-      const colCount = getEffectiveColumnCount(visibleIds);
-      const effSpan = Math.min(colCount, Math.max(1, Number(config.spans[expandedId]) || 1));
-      if (effSpan > 1 || config.pinnedSlots[expandedId]) {
-        card.classList.add('is-wide-card');
-      }
-
-      if (expandedPlaceholder && expandedPlaceholder.parentNode) {
-        expandedPlaceholder.parentNode.insertBefore(card, expandedPlaceholder);
-        expandedPlaceholder.remove();
-      }
-      const expBtn = card.querySelector('[data-act="expand"]');
-      if (expBtn) {
-        expBtn.textContent = '⤢';
-        expBtn.title = 'Раскрыть / свернуть окно';
-      }
-      const def = widgets.get(expandedId);
-      const threshold = (def && def.condenseHeight) || CONDENSE_HEIGHTS[expandedId] || 175;
-      card.classList.toggle('is-condensed', card.offsetHeight > 0 && card.offsetHeight < threshold);
-    }
-    expandedPlaceholder = null;
-    if (backdrop) backdrop.classList.remove('open');
-    expandedId = null;
-  }
-
-  // --- 5. Управление сеткой, обмен местами и перемещения ---
+  // --- 4. Управление сеткой и перемещениями ---
   function findWidgetLocation(id) {
     for (let c = 0; c < config.columns.length; c++) {
       const idx = config.columns[c].indexOf(id);
@@ -370,7 +334,6 @@
     return true;
   }
 
-  // Вставка карточки непосредственно в верхний промежуток (слот "Поставить сюда")
   function pinWidgetToGap(widgetId, row1Based, colIdx) {
     collapseExpandedWidget();
     ensureColumnCapacity(colIdx + 1);
@@ -382,7 +345,6 @@
     }
     config.columns[colIdx].unshift(widgetId);
 
-    // Если блок был широким — подгоняем до 1 ячейки, чтобы он точно встал в этот слот
     config.spans[widgetId] = 1;
     delete config.spanStarts[widgetId];
     config.pinnedSlots[widgetId] = { row: row1Based, col: colIdx };
@@ -492,7 +454,7 @@
     config = buildHomeConfig();
     config.locked = currentLocked;
 
-    widgets.forEach((_, id) => {
+    widgets.forEach((def, id) => {
       if (typeof currentVisible[id] === 'boolean') {
         config.visible[id] = currentVisible[id];
       }
@@ -502,23 +464,64 @@
         ensureColumnCapacity(targetCol + 1);
         config.columns[targetCol].push(id);
       }
+      if (def.defaultSpan > 1) {
+        config.spans[id] = def.defaultSpan;
+      }
     });
 
     saveConfig();
     renderWorkspace();
   }
-  // --- 6. Регистрация и создание карточек виджетов ---
+
+  function setWidgetVisible(id, isVisible) {
+    const def = widgets.get(id);
+    if (!def) return;
+    const nextVis = Boolean(isVisible);
+    const prevVis = Boolean(config.visible[id]);
+    if (prevVis === nextVis) return;
+
+    if (!nextVis && expandedId === id) {
+      collapseExpandedWidget();
+    }
+
+    pushHistory();
+    config.visible[id] = nextVis;
+
+    if (!nextVis) {
+      config.spans[id] = 1;
+      delete config.spanStarts[id];
+      delete config.pinnedSlots[id];
+    } else if (def.defaultSpan > 1 && (!config.spans[id] || config.spans[id] <= 1)) {
+      config.spans[id] = def.defaultSpan;
+    }
+
+    saveConfig();
+    if (typeof def.onToggle === 'function') {
+      try {
+        def.onToggle(nextVis);
+      } catch (e) {
+        console.error('[FlowWorkspace] Ошибка в onToggle виджета:', id, e);
+      }
+    }
+    renderWorkspace();
+  }
+
   function registerWidget(def) {
     if (!def || !def.id || typeof def.mount !== 'function') return;
+
+    const normalizedSpan = normalizeDefaultSpan(def.defaultSpan);
+    const isFirstSeen = !findWidgetLocation(def.id) && typeof config.visible[def.id] !== 'boolean';
 
     widgets.set(def.id, {
       id: def.id,
       title: def.title || def.id,
+      defaultSpan: normalizedSpan,
       isCompactBar: Boolean(def.isCompactBar) || COMPACT_BAR_WIDGETS.has(def.id),
       minHeight: typeof def.minHeight === 'number' ? def.minHeight : MIN_WIDGET_HEIGHTS[def.id],
       condenseHeight: typeof def.condenseHeight === 'number' ? def.condenseHeight : CONDENSE_HEIGHTS[def.id],
       defaultVisible: def.defaultVisible !== false,
-      mount: def.mount
+      mount: def.mount,
+      onToggle: typeof def.onToggle === 'function' ? def.onToggle : null
     });
 
     if (!findWidgetLocation(def.id)) {
@@ -532,15 +535,76 @@
       }
     }
 
-    if (!config.spans[def.id]) {
-      config.spans[def.id] = 1;
+    if (isFirstSeen || !config.spans[def.id]) {
+      config.spans[def.id] = normalizedSpan;
     }
+
     if (typeof config.visible[def.id] !== 'boolean') {
       config.visible[def.id] = def.defaultVisible !== false;
     }
 
     saveConfig();
     renderWorkspace();
+  }
+  // --- 5. Раскрытие блока поверх фона и отрисовка карточек ---
+  function expandWidget(id) {
+    if (expandedId === id) {
+      collapseExpandedWidget();
+      return;
+    }
+    collapseExpandedWidget();
+    const card = mountedCards.get(id);
+    const backdrop = document.getElementById('fw-card-backdrop');
+    if (!card || !backdrop || !card.parentNode) return;
+
+    expandedId = id;
+    expandedPlaceholder = document.createComment('fw-expanded-slot');
+    card.parentNode.insertBefore(expandedPlaceholder, card);
+
+    card.draggable = false;
+    card.classList.remove('is-condensed', 'is-wide-card');
+    card.classList.add('is-expanded-overlay');
+    document.body.appendChild(card);
+    backdrop.classList.add('open');
+
+    const expBtn = card.querySelector('[data-act="expand"]');
+    if (expBtn) {
+      expBtn.textContent = '✕ Свернуть';
+      expBtn.title = 'Закрыть окно просмотра';
+    }
+  }
+
+  function collapseExpandedWidget() {
+    if (!expandedId) return;
+    const card = mountedCards.get(expandedId);
+    const backdrop = document.getElementById('fw-card-backdrop');
+    if (card) {
+      card.classList.remove('is-expanded-overlay');
+      card.draggable = !config.locked;
+
+      const visibleIds = [...widgets.keys()].filter((id) => config.visible[id]);
+      const colCount = getEffectiveColumnCount(visibleIds);
+      const effSpan = Math.min(colCount, Math.max(1, Number(config.spans[expandedId]) || 1));
+      if (effSpan > 1 || config.pinnedSlots[expandedId]) {
+        card.classList.add('is-wide-card');
+      }
+
+      if (expandedPlaceholder && expandedPlaceholder.parentNode) {
+        expandedPlaceholder.parentNode.insertBefore(card, expandedPlaceholder);
+        expandedPlaceholder.remove();
+      }
+      const expBtn = card.querySelector('[data-act="expand"]');
+      if (expBtn) {
+        expBtn.textContent = '⤢';
+        expBtn.title = 'Раскрыть / свернуть окно';
+      }
+      const def = widgets.get(expandedId);
+      const threshold = (def && def.condenseHeight) || CONDENSE_HEIGHTS[expandedId] || 175;
+      card.classList.toggle('is-condensed', card.offsetHeight > 0 && card.offsetHeight < threshold);
+    }
+    expandedPlaceholder = null;
+    if (backdrop) backdrop.classList.remove('open');
+    expandedId = null;
   }
 
   function clearDragFeedback() {
@@ -600,14 +664,7 @@
 
     card.querySelector('[data-act="hide"]').addEventListener('click', (e) => {
       e.stopPropagation();
-      if (expandedId === id) collapseExpandedWidget();
-      pushHistory();
-      config.visible[id] = false;
-      config.spans[id] = 1;
-      delete config.spanStarts[id];
-      delete config.pinnedSlots[id];
-      saveConfig();
-      renderWorkspace();
+      setWidgetVisible(id, false);
     });
 
     card.addEventListener('dragstart', (e) => {
@@ -679,13 +736,11 @@
       const rect = card.getBoundingClientRect();
       const relX = (e.clientX - rect.left) / Math.max(1, rect.width);
 
-      // 1. Если целевой блок закреплён в верхнем слоте или оба блока широкие — меняем их местами
       if (config.pinnedSlots[id] || (targetSpan > 1 && draggedSpan > 1)) {
         swapWidgets(draggedId, id);
         return;
       }
 
-      // 2. Обычный блок брошен в левую треть широкого блока — ставим ПЕРЕД ним
       if (targetSpan > 1 && draggedSpan === 1 && relX <= 0.35) {
         const targetStart = Number(config.spanStarts[id]) || (targetLoc.colIdx + 1);
         if (targetStart > 1) {
@@ -839,7 +894,6 @@
       }
     }
 
-    // 1. Собираем широкие блоки (span > 1) и закреплённые верхние слоты (pinnedSlots)
     const upperEntries = [];
     const seenUpper = new Set();
 
@@ -872,7 +926,6 @@
       });
     }
 
-    // 2. Скрываем полностью пустые столбцы
     const nonEmptyCols = [];
     for (let c1 = 1; c1 <= rawColCount; c1++) {
       const hasNarrow = bucketItems[c1 - 1].length > 0;
@@ -896,11 +949,9 @@
     updateToolbarUI();
     board.innerHTML = '';
 
-    // 3. Распределяем верхние блоки (широкие и закреплённые в промежутках) по строкам
     const rowOccupiedCols = [];
     const maxRowPerCol = new Array(visibleColCount + 1).fill(0);
 
-    // Сначала размещаем широкие блоки
     const wideFirst = upperEntries.filter((e) => e.span > 1);
     const pinnedNext = upperEntries.filter((e) => e.span === 1);
 
@@ -934,7 +985,6 @@
       }
     });
 
-    // Затем размещаем закреплённые в промежутках карточки в их желаемые ряды
     pinnedNext.forEach((entry) => {
       entry.mappedStart = colMap.get(entry.start) || 1;
       entry.mappedSpan = 1;
@@ -971,7 +1021,6 @@
       }
     });
 
-    // 4. Подсвечиваемые приёмники в оставшихся свободных промежутках верхних рядов
     for (let r = 0; r < wideRowCount; r++) {
       const occ = rowOccupiedCols[r] || new Set();
       nonEmptyCols.forEach((origC1, idx) => {
@@ -983,7 +1032,6 @@
       });
     }
 
-    // 5. Вертикальные столбцы под верхними рядами
     nonEmptyCols.forEach((origC1, idx) => {
       const mappedC1 = idx + 1;
       const realColIdx = origC1 - 1;
@@ -1030,7 +1078,7 @@
     lastMovedId = null;
   }
 
-  // --- 7. Верхняя панель, модальное окно и JSON-бэкап ---
+  // --- 6. Верхняя панель, модальное окно и JSON-бэкап ---
   function updateToolbarUI() {
     const undoBtn = document.getElementById('fw-undo-btn');
     if (undoBtn) {
@@ -1087,15 +1135,7 @@
         <span class="fw-modal-col-badge">${info}</span>
       `;
       row.querySelector('input').addEventListener('change', (e) => {
-        pushHistory();
-        config.visible[def.id] = e.target.checked;
-        if (!e.target.checked) {
-          config.spans[def.id] = 1;
-          delete config.spanStarts[def.id];
-          delete config.pinnedSlots[def.id];
-        }
-        saveConfig();
-        renderWorkspace();
+        setWidgetVisible(def.id, e.target.checked);
       });
       list.appendChild(row);
     });
@@ -1108,27 +1148,32 @@
     if (modal) modal.classList.remove('open');
   }
 
-  function exportJson() {
+  function exportJson(includePersonalData = false) {
     const payload = {
       app: 'Flow Workplace',
-      version: 20,
+      version: 21,
+      exportMode: includePersonalData ? 'full-backup' : 'layout-only',
       exportedAt: new Date().toISOString(),
-      workspaceConfig: config,
-      storage: {}
+      workspaceConfig: config
     };
 
-    for (let i = 0; i < localStorage.length; i++) {
-      const k = localStorage.key(i);
-      if (k && k.startsWith('flow_')) {
+    if (includePersonalData) {
+      payload.storage = {};
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (!k || !k.startsWith('flow_')) continue;
+        if (k === STORAGE_KEY || k === BACKUP_KEY) continue;
+        if (SECRET_STORAGE_PREFIXES.some((prefix) => k.startsWith(prefix))) continue;
         payload.storage[k] = localStorage.getItem(k);
       }
     }
 
+    const prefixName = includePersonalData ? 'flow-workplace-backup' : 'flow-workplace-layout';
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `flow-workplace-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `${prefixName}-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
   }
@@ -1141,9 +1186,9 @@
         const data = JSON.parse(e.target.result);
         if (data && data.storage && typeof data.storage === 'object') {
           Object.entries(data.storage).forEach(([k, v]) => {
-            if (k.startsWith('flow_') && typeof v === 'string') {
-              localStorage.setItem(k, v);
-            }
+            if (!k.startsWith('flow_') || typeof v !== 'string') return;
+            if (SECRET_STORAGE_PREFIXES.some((prefix) => k.startsWith(prefix))) return;
+            localStorage.setItem(k, v);
           });
         }
         if (data && data.workspaceConfig) {
@@ -1178,7 +1223,8 @@
     const closeBtn = document.getElementById('fw-modal-close');
     const modalBg = document.getElementById('fw-settings-modal');
     const cardBackdrop = document.getElementById('fw-card-backdrop');
-    const exportBtn = document.getElementById('fw-export-json');
+    const exportLayoutBtn = document.getElementById('fw-export-layout');
+    const exportBackupBtn = document.getElementById('fw-export-backup');
     const importBtn = document.getElementById('fw-import-json');
     const importFile = document.getElementById('fw-import-file');
     const resetBtn = document.getElementById('fw-reset-layout');
@@ -1214,7 +1260,8 @@
         }
       }
     });
-    if (exportBtn) exportBtn.addEventListener('click', exportJson);
+    if (exportLayoutBtn) exportLayoutBtn.addEventListener('click', () => exportJson(false));
+    if (exportBackupBtn) exportBackupBtn.addEventListener('click', () => exportJson(true));
     if (importBtn && importFile) {
       importBtn.addEventListener('click', () => importFile.click());
       importFile.addEventListener('change', (e) => {
@@ -1226,6 +1273,7 @@
       resetBtn.addEventListener('click', () => {
         collapseExpandedWidget();
         pushHistory();
+        const prevVisible = { ...config.visible };
         config = buildHomeConfig();
         saveConfig();
         for (const card of mountedCards.values()) {
@@ -1233,6 +1281,7 @@
           card.remove();
         }
         mountedCards.clear();
+        notifyVisibilityDiff(prevVisible, config.visible);
         renderWorkspace();
         closeSettings();
       });
@@ -1255,6 +1304,7 @@
 
   window.FlowWorkspace = {
     registerWidget,
+    setWidgetVisible,
     restoreHomeLayout,
     undoLayout,
     expandWidget,
