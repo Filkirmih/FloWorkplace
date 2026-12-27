@@ -4,7 +4,7 @@
   <link id="initFav" rel="icon" type="image/svg+xml">
   <script>
     document.getElementById('initFav').href = 'data:image/svg+xml,' +
-      encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">' +
+      encodeURIComponent('<svg xmlns="http://w3.org" viewBox="0 0 64 64">' +
       '<defs><linearGradient id="g" x1="0%" y1="100%" x2="100%" y2="0%">' +
       '<stop offset="0%" stop-color="#6d5dfc"/>' +
       '<stop offset="55%" stop-color="#a29bfe"/>' +
@@ -24,15 +24,15 @@
 </head>
 <body>
   <div id="ambient-bg">
-    <div class="bg-glow"></div>
+    <div id="bg-glow" class="bg-glow"></div>
     <div class="flow-waves wave-back">
       <svg viewBox="0 0 2880 320" preserveAspectRatio="none">
-        <path fill="#38bdf8" fill-opacity=".14" d="M0,160 C360,90 360,230 720,160 C1080,90 1080,230 1440,160 C1800,90 1800,230 2160,160 C2520,90 2520,230 2880,160 L2880,320 L0,320 Z" />
+        <path id="wave-path-1" fill="#38bdf8" fill-opacity=".14" d="M0,160 C360,90 360,230 720,160 C1080,90 1080,230 1440,160 C1800,90 1800,230 2160,160 C2520,90 2520,230 2880,160 L2880,320 L0,320 Z" />
       </svg>
     </div>
     <div class="flow-waves">
       <svg viewBox="0 0 2880 320" preserveAspectRatio="none">
-        <path fill="#00d2ff" fill-opacity=".2" d="M0,175 C360,245 360,105 720,175 C1080,245 1080,105 1440,175 C1800,245 1800,105 2160,175 C2520,245 2520,105 2880,175 L2880,320 L0,320 Z" />
+        <path id="wave-path-2" fill="#00d2ff" fill-opacity=".2" d="M0,175 C360,245 360,105 720,175 C1080,245 1080,105 1440,175 C1800,245 1800,105 2160,175 C2520,245 2520,105 2880,175 L2880,320 L0,320 Z" />
       </svg>
     </div>
   </div>
@@ -77,8 +77,6 @@
 
   <script src="workspace.js"></script>
   <script src="timer.js"></script>
-  <script src="flow.js"></script>
-  <script src="pomodoro.js"></script>
   <script src="radio.js"></script>
   <script src="player.js"></script>
   <script src="shift-walk.js"></script>
