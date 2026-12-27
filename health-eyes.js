@@ -102,7 +102,7 @@
     st.id = 'fw-health-eyes-styles';
     st.textContent = [
       '.he-modes{display:grid;grid-template-columns:repeat(3,1fr);gap:5px;flex-shrink:0}',
-      '.he-mbtn{height:30px;padding:0 4px;border-radius:9px;background:rgba(255,255,255,.04);border:1px solid var(--brd);color:var(--muted);font-size:10.5px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+      '.he-mbtn{height:clamp(24px,6.8cqh,30px);padding:0 4px;border-radius:10px;background:rgba(255,255,255,.04);border:1px solid var(--brd);color:var(--muted);font-size:10.5px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
       '.he-mbtn.active{background:rgba(104,184,142,.22);border-color:rgba(104,184,142,.6);color:var(--text);font-weight:600}',
       '.he-stage{position:relative;width:100%;height:126px;flex-shrink:0;border-radius:15px;background:radial-gradient(circle at 50% 50%,rgba(16,38,29,.85) 0%,rgba(9,13,22,.92) 100%);border:1px solid rgba(104,184,142,.32);overflow:hidden;display:flex;align-items:center;justify-content:center;cursor:pointer;transition:border-color .2s}',
       '.he-stage:hover{border-color:rgba(104,184,142,.7)}',
@@ -130,6 +130,7 @@
     ].join('');
     document.head.appendChild(st);
   }
+
   function syncNavSub() {
     ensureToday();
     if (running) {
@@ -142,6 +143,7 @@
   }
 
   function checkEyesReminder() {
+    if (window.FlowHealthCore?.isTabEnabled?.('eyes') === false) return;
     ensureToday();
     if (!running) syncNavSub();
     if (running || state.remindMin <= 0 || !state.nextRemindAt) return;
