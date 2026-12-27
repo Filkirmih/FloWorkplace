@@ -46,9 +46,9 @@
     st.textContent = [
       '.fw-h-shell{display:flex;flex-direction:column;height:100%;min-height:0;gap:8px}',
       '.fw-h-nav{display:grid;grid-template-columns:repeat(4,1fr);gap:5px;flex-shrink:0}',
-      '.fw-h-tab{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:6px 4px;border-radius:11px;background:rgba(10,14,22,.5);border:1px solid var(--brd);color:var(--muted);transition:all .2s;position:relative;min-width:0}',
+      '.fw-h-tab{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:6px 4px;border-radius:10px;background:rgba(10,14,22,.5);border:1px solid var(--brd);color:var(--muted);transition:all .2s;position:relative;min-width:0}',
       '.fw-h-tab:hover{background:rgba(255,255,255,.07);color:var(--text)}',
-      '.fw-h-tab.active{background:rgba(91,155,213,.22);border-color:rgba(91,155,213,.62);color:var(--text);box-shadow:0 4px 14px rgba(91,155,213,.16)}',
+      '.fw-h-tab.active{background:rgba(91,155,213,.22);border-color:rgba(91,155,213,.62);color:var(--text)}',
       '.fw-h-tab[data-htab="water"].active{background:rgba(56,189,248,.2);border-color:rgba(56,189,248,.6)}',
       '.fw-h-tab[data-htab="eyes"].active{background:rgba(104,184,142,.22);border-color:rgba(104,184,142,.6)}',
       '.fw-h-tab[data-htab="posture"].active{background:rgba(229,192,91,.2);border-color:rgba(229,192,91,.6)}',
@@ -59,23 +59,19 @@
       '.fw-h-dot{position:absolute;top:5px;right:5px;width:6px;height:6px;border-radius:50%;background:var(--w1);box-shadow:0 0 8px var(--w1);display:none}',
       '.fw-h-tab.has-alert .fw-h-dot{display:block}',
       '.fw-h-bar{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:4px 8px;border-radius:10px;background:rgba(10,14,22,.4);border:1px solid rgba(255,255,255,.06);font-size:10.5px;color:var(--muted);flex-shrink:0}',
-      '.fw-h-pill-btn{padding:2px 7px;border-radius:7px;font-size:10.5px;background:rgba(255,255,255,.05);border:1px solid var(--brd);color:var(--muted);display:inline-flex;align-items:center;gap:4px}',
+      '.fw-h-pill-btn{padding:2px 7px;border-radius:10px;font-size:10.5px;background:rgba(255,255,255,.05);border:1px solid var(--brd);color:var(--muted);display:inline-flex;align-items:center;gap:4px}',
       '.fw-h-pill-btn.on{background:rgba(104,184,142,.18);border-color:rgba(104,184,142,.48);color:#aef0cc}',
       '.fw-h-body{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}',
-      '.fw-h-pane{flex:1;min-height:0;display:flex;flex-direction:column;gap:8px;overflow-y:auto;padding-right:2px}',
       '.fw-h-card{background:rgba(10,14,22,.44);border:1px solid var(--brd);border-radius:14px;padding:10px 12px;display:flex;flex-direction:column;gap:8px}',
       '.fw-h-row{display:flex;align-items:center;justify-content:space-between;gap:8px}',
       '.fw-h-title{font-size:12.5px;font-weight:600;color:var(--text)}',
       '.fw-h-muted{font-size:11px;color:var(--muted);line-height:1.4}',
-      '.fw-h-btn{height:30px;padding:0 11px;border-radius:10px;font-size:11.5px;font-weight:600;background:rgba(91,155,213,.24);border:1px solid rgba(91,155,213,.55);color:#eef5fc;display:inline-flex;align-items:center;justify-content:center;gap:5px}',
-      '.fw-h-btn.mint{background:rgba(104,184,142,.24);border-color:rgba(104,184,142,.55);color:#eaf8f0}',
-      '.fw-h-btn.amber{background:rgba(229,192,91,.24);border-color:rgba(229,192,91,.55);color:#fdf6df}',
-      '.fw-h-btn.violet{background:rgba(167,139,250,.24);border-color:rgba(167,139,250,.55);color:#f3e8ff}',
-      '.fw-h-btn.sec{background:rgba(255,255,255,.06);border-color:var(--brd);color:var(--text);font-weight:500}',
-      '.fw-widget[data-widget-id="health"].is-condensed:not(.is-expanded-overlay) .fw-h-bar,',
-      '.fw-widget[data-widget-id="health"].is-condensed:not(.is-expanded-overlay) .fw-h-body{display:none!important}',
-      '.fw-widget[data-widget-id="health"].is-condensed:not(.is-expanded-overlay) .fw-h-shell{justify-content:center}',
-      '.fw-widget[data-widget-id="health"].is-condensed:not(.is-expanded-overlay) .fw-h-nav{grid-template-columns:repeat(2,1fr)}'
+      '.fw-h-btn{height:30px;padding:0 11px;border-radius:10px;font-size:11.5px;font-weight:600;display:inline-flex;align-items:center;justify-content:center;gap:5px}',
+      '.fw-widget[data-widget-id="health"][data-size="mini"] .fw-h-bar,',
+      '.fw-widget[data-widget-id="health"][data-size="mini"] .fw-h-body{display:none!important}',
+      '.fw-widget[data-widget-id="health"][data-size="mini"] .fw-h-shell{justify-content:center}',
+      '.fw-widget[data-widget-id="health"][data-size="mini"] .fw-h-nav{grid-template-columns:repeat(4,1fr);gap:4px}',
+      '.fw-widget[data-widget-id="health"][data-size="mini"] .fw-h-tab{padding:4px 2px}'
     ].join('');
     document.head.appendChild(st);
   }
@@ -115,6 +111,7 @@
     x.fillText(String(subText || 'Flow Workplace · Офисное здоровье').slice(0, 38), 26, 118);
     return c.toDataURL('image/png');
   }
+
   function deliverReminder(payload) {
     const { tabId, title, body, accent = '#5b9bd5', bg = '#102236', tagLabel = 'ОФИСНОЕ ЗДОРОВЬЕ' } = payload;
     setTabAlert(tabId, true);
@@ -214,7 +211,9 @@
   function showActivePane() {
     tabs.forEach(t => {
       if (t.paneEl) {
-        t.paneEl.style.display = t.id === prefs.activeTab ? 'flex' : 'none';
+        const isOpen = t.id === prefs.activeTab;
+        t.paneEl.classList.toggle('open', isOpen);
+        t.paneEl.style.display = isOpen ? 'flex' : 'none';
       }
     });
   }
@@ -248,9 +247,10 @@
   function mountTabPane(def) {
     if (!dom.body || def.mounted) return;
     def.mounted = true;
+    const isOpen = def.id === prefs.activeTab;
     const pane = document.createElement('div');
-    pane.className = 'fw-h-pane';
-    pane.style.display = def.id === prefs.activeTab ? 'flex' : 'none';
+    pane.className = 'fw-h-pane' + (isOpen ? ' open' : '');
+    pane.style.display = isOpen ? 'flex' : 'none';
     dom.body.appendChild(pane);
     def.paneEl = pane;
     def.mount(pane);
@@ -314,8 +314,7 @@
     title: 'Офисное здоровье',
     defaultSpan: 1,
     defaultVisible: true,
-    minHeight: 150,
-    condenseHeight: 230,
+    minHeight: 130,
     mount
   });
 
