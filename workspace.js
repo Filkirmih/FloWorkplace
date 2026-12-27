@@ -300,13 +300,19 @@
         const def = widgets.get(id);
         const wVal = Math.min(3, Math.max(1, Number(config.weights[id]) || 1));
         const isCompact = def && def.isCompactBar && wVal === 1;
-        if (isCompact) {
-          const minCompact = id === 'media-header' ? 104 : 156;
+      if (isCompact) {
+          const fullCompact = id === 'media-header' ? 104 : 156;
+          const miniCompact = id === 'media-header' ? 78 : 68;
+          const tightCol = cards.length >= 4 || colH < 560;
+          const minCompact = tightCol ? miniCompact : fullCompact;
           card.style.minHeight = `${minCompact}px`;
-          const h = Math.max(minCompact, card.offsetHeight || minCompact);
+          if (tightCol) card.style.height = `${minCompact}px`;
+          else card.style.removeProperty('height');
+          const h = tightCol ? minCompact : Math.max(minCompact, card.offsetHeight || minCompact);
           fixedH += h;
           applyCardMode(card, id, resolveModeForHeight(id, h), card.offsetWidth || 320, h);
-        } else {
+        }        
+          else {
           card.style.removeProperty('min-height');
           totalWeight += wVal;
           flexList.push({ card, id, wVal, minH: getMinHeightForWidget(id) });
