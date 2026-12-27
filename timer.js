@@ -1,5 +1,8 @@
 (() => {
 const PREFS_KEY='flow_timer_prefs_v1',
+UNIFIED_LOG_KEY='flow_unified_sessions_v1',
+LEGACY_FLOW_KEY='flow_timer_session_v1',
+LEGACY_POMO_KEY='flow_pomodoro_v1',
 BG_BASE_GAIN={brown:.34,rain:.28,drone:.075},
 NOISE_LABELS={none:'Без шума',brown:'Водопад',rain:'Дождь',drone:'Эмбиент'},
 NOISE_TYPES=['none','brown','rain','drone'],SIGNAL_TYPES=['gong','bowl','chime','pulse'];
@@ -76,6 +79,9 @@ function injectStyles(){
     '.fw-t-ltip{text-align:center;font-size:10.5px;opacity:.62;margin-top:4px}',
     '.fw-t-litem{display:flex;justify-content:space-between;align-items:center;gap:6px;padding:3px 4px;border-radius:7px;transition:background .15s}',
     '.fw-t-litem.armed{background:rgba(224,90,90,.16);color:var(--text)}',
+    '.fw-t-ltag{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:500;padding:1px 6px;border-radius:6px}',
+    '.fw-t-ltag.flow{background:rgba(91,155,213,.16);color:#9ac6ee}',
+    '.fw-t-ltag.pomo{background:rgba(224,108,117,.16);color:#f29aa1}',
     '.anc-toast{position:fixed;top:18px;right:18px;z-index:99999;width:350px;max-width:calc(100vw - 36px);background:rgba(17,22,33,.96);backdrop-filter:blur(16px);border-radius:18px;padding:14px 16px;box-shadow:0 16px 40px rgba(0,0,0,.65);display:flex;flex-direction:column;gap:10px;transform:translateY(-20px);opacity:0;pointer-events:none;transition:transform .28s cubic-bezier(.2,.8,.2,1),opacity .25s}',
     '.anc-toast.show{transform:translateY(0);opacity:1;pointer-events:auto}',
     '.anc-toast.lvl-1{border:1px solid rgba(104,184,142,.75);box-shadow:0 16px 40px rgba(0,0,0,.65),0 0 24px rgba(104,184,142,.26)}',
@@ -143,6 +149,12 @@ function triggerVibe(pat){try{if('vibrate'in navigator)navigator.vibrate(pat)}ca
 function formatTime(ms){
   const s=Math.max(0,Math.floor(ms/1000)),h=Math.floor(s/3600),m=Math.floor((s%3600)/60),sec=s%60;
   return h>0?`${h}:${String(m).padStart(2,'0')}:${String(sec).padStart(2,'0')}`:`${String(m).padStart(2,'0')}:${String(sec).padStart(2,'0')}`;
+}
+function formatSpan(sec){
+  const s=Math.max(0,Math.round(Number(sec)||0));
+  if(s<=0)return'0 мин';
+  const h=Math.floor(s/3600),m=Math.floor((s%3600)/60);
+  return h>0?h+' ч'+(m>0?' '+m+' мин':''):(m>0?m+' мин':s+' сек');
 }
 
 function wakeAudio(){
@@ -230,6 +242,148 @@ async function setWakeLock(a){
   }catch(e){}
 }
 
+// --- Единый журнал фактических сессий (Поток + Помидоро) ---
+let unifiedSessions=[],logContainers=new Set(),
+logClearArmed=false,logClearT=null,armedLogId='',rowArmT=null,holdT=null,holdX=0,holdY=0;
+
+function parseLegacySec(str){
+  if(typeof str!=='string')return 0;
+  const p=str.split(':').map(Number);
+  if(p.length===3)return(p[0]||0)*3600+(p[1]||0)*60+(p[2]||0);
+  if(p.length===2)return(p[0]||0)*60+(p[1]||0);
+  return 0;
+}
+
+function loadUnifiedSessions(){
+  try{
+    const raw=localStorage.getItem(UNIFIED_LOG_KEY);
+    if(raw){
+      const arr=JSON.parse(raw);
+      if(Array.isArray(arr)){unifiedSessions=arr.slice(0,80);return}
+    }
+    const migrated=[];
+    const flRaw=JSON.parse(localStorage.getItem(LEGACY_FLOW_KEY)||'null');
+    if(flRaw&&Array.isArray(flRaw.sessions)){
+      flRaw.sessions.forEach((s,idx)=>{
+        const ws=typeof s.workSec==='number'?s.workSec:parseLegacySec(s.work);
+        const rs=typeof s.restSec==='number'?s.restSec:parseLegacySec(s.rest);
+        migrated.push({id:'mig_f_'+idx+'_'+Date.now(),mode:'flow',workSec:ws,restSec:rs,restPending:false,ts:Date.now()-idx*60000});
+      });
+    }
+    const pmRaw=JSON.parse(localStorage.getItem(LEGACY_POMO_KEY)||'null');
+    if(pmRaw&&Array.isArray(pmRaw.sessions)){
+      pmRaw.sessions.forEach((s,idx)=>{
+        const ws=typeof s.workSec==='number'?s.workSec:parseLegacySec(s.work);
+        const rs=typeof s.restSec==='number'?s.restSec:parseLegacySec(s.rest);
+        migrated.push({id:'mig_p_'+idx+'_'+Date.now(),mode:'pomodoro',workSec:ws,restSec:rs,restPending:false,ts:Date.now()-(idx+100)*60000});
+      });
+    }
+    unifiedSessions=migrated.slice(0,80);
+    saveUnifiedSessions();
+  }catch(e){}
+}
+
+function saveUnifiedSessions(){
+  try{localStorage.setItem(UNIFIED_LOG_KEY,JSON.stringify(unifiedSessions.slice(0,80)))}catch(e){}
+}
+
+function addSessionEntry({mode='flow',workSec=0,restSec=0,restPending=false}){
+  const id='s_'+Date.now()+'_'+Math.random().toString(36).slice(2,6);
+  unifiedSessions.unshift({
+    id,
+    mode:mode==='pomodoro'?'pomodoro':'flow',
+    workSec:Math.max(0,Math.round(Number(workSec)||0)),
+    restSec:Math.max(0,Math.round(Number(restSec)||0)),
+    restPending:Boolean(restPending),
+    ts:Date.now()
+  });
+  if(unifiedSessions.length>80)unifiedSessions.length=80;
+  saveUnifiedSessions();
+  renderAllLogs();
+  return id;
+}
+
+function updateSessionRest(id,restSec,restPending=false){
+  if(!id)return;
+  const item=unifiedSessions.find(x=>x.id===id);
+  if(!item)return;
+  item.restSec=Math.max(0,Math.round(Number(restSec)||0));
+  item.restPending=Boolean(restPending);
+  saveUnifiedSessions();
+  renderAllLogs();
+}
+
+function renderLogInto(box){
+  if(!box)return;
+  if(!unifiedSessions.length){
+    box.innerHTML='<div class="fw-t-lempty"><div>Завершённые сессии появятся здесь</div><div class="fw-t-ltip">Удерживайте строку для удаления</div></div>';
+    return;
+  }
+  const totW=unifiedSessions.reduce((a,s)=>a+(s.workSec||0),0);
+  const totR=unifiedSessions.reduce((a,s)=>a+(s.restSec||0),0);
+  const rowsHtml=unifiedSessions.map(s=>{
+    const armed=s.id===armedLogId;
+    const isPomo=s.mode==='pomodoro';
+    const tag=`<span class="fw-t-ltag ${isPomo?'pomo':'flow'}">${isPomo?'🍅 Помидоро':'🌊 Поток'}</span>`;
+    const wStr=formatTime(s.workSec*1000);
+    const rStr=s.restPending?'идёт отдых...':(s.restSec>0?formatTime(s.restSec*1000):'без отдыха');
+    const right=armed
+      ?`<button type="button" class="fw-t-mini del" data-del-sid="${s.id}">Удалить</button>`
+      :`<span>Фокус: ${wStr} → Отдых: ${rStr}</span>`;
+    return`<div class="fw-t-litem${armed?' armed':''}" data-sid="${s.id}">${tag}${right}</div>`;
+  }).join('');
+
+  box.innerHTML=`<div class="fw-t-lhdr"><div class="fw-t-lstats">`+
+    `<span>Сессий: <span class="st-c">${unifiedSessions.length}</span></span>`+
+    `<span>· Фокус: <span class="st-w">${formatSpan(totW)}</span></span>`+
+    `<span>· Отдых: <span class="st-r">${formatSpan(totR)}</span></span>`+
+    `</div><button type="button" class="fw-t-mini ${logClearArmed?'warn':''}" data-ulog-clr="1">${logClearArmed?'Точно?':'Очистить'}</button></div>`+
+    `<div class="fw-t-llist">${rowsHtml}<div class="fw-t-ltip">Удерживайте строку для удаления</div></div>`;
+
+  const clrBtn=box.querySelector('[data-ulog-clr]');
+  if(clrBtn)clrBtn.onclick=()=>{
+    clearTimeout(holdT);clearTimeout(rowArmT);armedLogId='';
+    if(!logClearArmed){
+      logClearArmed=true;renderAllLogs();clearTimeout(logClearT);
+      logClearT=setTimeout(()=>{logClearArmed=false;if(unifiedSessions.length)renderAllLogs()},3000);
+      return;
+    }
+    logClearArmed=false;unifiedSessions=[];saveUnifiedSessions();renderAllLogs();
+  };
+  const listEl=box.querySelector('.fw-t-llist');
+  if(listEl)listEl.addEventListener('scroll',()=>{clearTimeout(holdT);holdT=null});
+  box.querySelectorAll('[data-del-sid]').forEach(btn=>{
+    btn.onclick=e=>{
+      e.stopPropagation();
+      const sid=btn.dataset.delSid;
+      clearTimeout(rowArmT);armedLogId='';
+      unifiedSessions=unifiedSessions.filter(x=>x.id!==sid);
+      saveUnifiedSessions();renderAllLogs();
+    };
+  });
+  box.querySelectorAll('[data-sid]').forEach(row=>{
+    const sid=row.dataset.sid;
+    row.addEventListener('pointerdown',e=>{
+      if(e.target.closest('button')||sid===armedLogId)return;
+      clearTimeout(holdT);holdX=e.clientX;holdY=e.clientY;
+      holdT=setTimeout(()=>{
+        holdT=null;logClearArmed=false;armedLogId=sid;triggerVibe(45);renderAllLogs();
+        clearTimeout(rowArmT);rowArmT=setTimeout(()=>{if(armedLogId===sid){armedLogId='';renderAllLogs()}},3500);
+      },550);
+    });
+    row.addEventListener('pointermove',e=>{if(holdT&&(Math.abs(e.clientX-holdX)>10||Math.abs(e.clientY-holdY)>10)){clearTimeout(holdT);holdT=null}});
+    row.addEventListener('pointerup',()=>{clearTimeout(holdT);holdT=null});
+    row.addEventListener('pointercancel',()=>{clearTimeout(holdT);holdT=null});
+    row.addEventListener('contextmenu',e=>e.preventDefault());
+  });
+}
+
+function renderAllLogs(){logContainers.forEach(renderLogInto)}
+function attachLogContainer(el){
+  if(!el)return;
+  logContainers.add(el);
+  renderLogInto(el);
+}
 function renderTabs(){
   if(!dom.switchBar)return;
   dom.switchBar.innerHTML=[...modes.values()].map(m=>{
@@ -281,6 +435,7 @@ function registerMode(def){
 
 function mount(container,card){
   injectStyles();cardEl=card;dom.container=container;
+  loadUnifiedSessions();
   try{
     const p=JSON.parse(localStorage.getItem(PREFS_KEY)||'null');
     if(p&&typeof p.activeMode==='string')activeMode=p.activeMode;
@@ -323,7 +478,8 @@ window.FlowTimerCore={
   getSignalVol:()=>signalVolume,setSignalVol:v=>{signalVolume=v},
   wakeAudio,scheduleSleep,startBg,stopBg,previewBg,keepWave,
   playSignal,clearManualSignal,clearScheduledSignal,isDeadlineMatched,
-  setWakeLock,triggerVibe,setFavicon,formatTime,sendNotif,
+  setWakeLock,triggerVibe,setFavicon,formatTime,formatSpan,sendNotif,
+  addSessionEntry,updateSessionRest,attachLogContainer,
   paintSlider:(el,pct,c)=>{if(el)el.style.setProperty('--track-bg',`linear-gradient(to right,${c} 0%,${c} ${pct}%,rgba(255,255,255,.35) ${pct}%,rgba(255,255,255,.35) 100%)`)}
 };
 })();
