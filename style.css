@@ -493,7 +493,7 @@ body.is-dragging-widget .fw-w-foot { pointer-events: none; }
 .fw-widget.is-expanded-overlay .fw-w-body { padding: 14px 16px; }
 
 /* =========================================================================
-   ЕДИНЫЙ ФОРМАТ КНОПОК (КАК В МЕДИАПЛЕЕРЕ)
+   ЕДИНЫЙ ФОРМАТ КНОПОК
    ========================================================================= */
 button {
   border: none;
@@ -1063,151 +1063,6 @@ input[type="range"].rest-slider::-moz-range-thumb { background: var(--rest); }
 /* =========================================================================
    ВКЛАДКА «ГЛАЗА» (HEALTH-EYES)
    ========================================================================= */
-.he-modes {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 5px;
-  flex-shrink: 0;
-}
-
-.he-mbtn {
-  height: var(--btn-sm-h);
-  padding: 0 8px;
-  font-size: 11px;
-  font-weight: 500;
-  background: rgba(255, 255, 255, .05);
-  border: 1px solid var(--brd);
-  color: var(--muted);
-}
-
-.he-mbtn.active {
-  background: linear-gradient(180deg, rgba(104, 184, 142, .34), rgba(104, 184, 142, .18));
-  border-color: rgba(104, 184, 142, .62);
-  color: #eaf8f0;
-  font-weight: 600;
-}
-
-.he-stage {
-  position: relative;
-  width: 100%;
-  flex: 1 1 92px;
-  min-height: 86px;
-  max-height: 150px;
-  border-radius: 13px;
-  background: radial-gradient(circle at 50% 50%, rgba(16, 36, 30, .75), rgba(10, 14, 22, .88));
-  border: 1px solid rgba(104, 184, 142, .25);
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 3px;
-}
-
-.he-grid-lines {
-  position: absolute;
-  inset: 0;
-  background-image:
-    linear-gradient(to right, rgba(255, 255, 255, .04) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(255, 255, 255, .04) 1px, transparent 1px);
-  background-size: 24px 24px;
-  pointer-events: none;
-}
-
-.he-dot {
-  position: absolute;
-  width: 15px;
-  height: 15px;
-  border-radius: 50%;
-  background: radial-gradient(circle at 35% 35%, #bbf7d0, #22c55e);
-  box-shadow: 0 0 14px rgba(74, 222, 128, .75);
-  transform: translate(-50%, -50%);
-  pointer-events: none;
-}
-
-.he-step-title {
-  position: relative;
-  z-index: 2;
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--text);
-  text-shadow: 0 2px 8px rgba(0, 0, 0, .85);
-}
-
-.he-step-timer {
-  position: relative;
-  z-index: 2;
-  font-size: 19px;
-  font-weight: 700;
-  color: #8ce0b3;
-  font-variant-numeric: tabular-nums;
-  text-shadow: 0 2px 8px rgba(0, 0, 0, .85);
-}
-
-.he-desc {
-  font-size: 11px;
-  color: var(--muted);
-  line-height: 1.35;
-  text-align: center;
-  padding: 0 4px;
-  flex-shrink: 0;
-}
-
-.he-foot-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  font-size: 11px;
-  color: var(--muted);
-  flex-shrink: 0;
-}
-
-.he-seg {
-  display: flex;
-  gap: 3px;
-}
-
-.he-seg button {
-  padding: 2px 6px;
-  font-size: 10px;
-  font-weight: 500;
-  border-radius: 6px;
-  background: rgba(255, 255, 255, .05);
-  border: 1px solid var(--brd);
-  color: var(--muted);
-}
-
-.he-seg button.active {
-  background: linear-gradient(180deg, rgba(104, 184, 142, .34), rgba(104, 184, 142, .18));
-  border-color: rgba(104, 184, 142, .62);
-  color: #eaf8f0;
-  font-weight: 600;
-}
-
-.he-act-btn {
-  flex: 1;
-  min-width: 0;
-  height: var(--btn-h);
-  padding: 0 10px;
-  font-size: 11.5px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-}
-
-.he-rst-btn {
-  height: var(--btn-h);
-  padding: 0 10px;
-  font-size: 11.5px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-/* =========================================================================
-   ВКЛАДКА «ГЛАЗА» (HEALTH-EYES)
-   ========================================================================= */
 .he-modes { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; flex-shrink: 0; }
 .he-mbtn {
   height: var(--btn-sm-h); padding: 0 8px; font-size: 11px; font-weight: 500;
@@ -1312,167 +1167,6 @@ input[type="range"].rest-slider::-moz-range-thumb { background: var(--rest); }
 .hx-foot-add, .hx-foot-close { height: var(--btn-h); padding: 0 10px; font-size: 11.5px; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; }
 
 /* =========================================================================
-   МОДУЛЬ ТАЙМЕРОВ «ПОТОК» И «ПОМИДОРО» (TIMER.JS)
-   ========================================================================= */
-.fw-t-mini-bar { display: none; align-items: center; justify-content: space-between; gap: 8px; width: 100%; }
-.fw-widget[data-size="mini"] .fw-t-mini-bar { display: flex; }
-.fw-widget[data-size="mini"] .fw-t-wrap { display: none; }
-.fw-t-mini-time { font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--text); }
-.fw-t-mini-btn { height: var(--btn-sm-h); padding: 0 12px; font-size: 11.5px; }
-
-.fw-t-wrap { display: flex; flex-direction: column; height: 100%; min-height: 0; gap: 7px; text-align: center; }
-.fw-t-mode { align-self: center; font-size: 10.5px; font-weight: 700; letter-spacing: 1.4px; padding: 3px 11px; border-radius: 999px; border: 1px solid var(--brd); }
-.fw-t-mode.work { color: #9ac6ee; background: rgba(91, 155, 213, .16); border-color: rgba(91, 155, 213, .45); }
-.fw-t-mode.rest { color: #8ce0b3; background: rgba(104, 184, 142, .16); border-color: rgba(104, 184, 142, .45); }
-.fw-t-mode.pomo { color: #f6a4ab; background: rgba(224, 108, 117, .16); border-color: rgba(224, 108, 117, .45); }
-
-.fw-t-time {
-  font-size: clamp(32px, 4.2vw, 48px); font-weight: 700; line-height: 1.05;
-  letter-spacing: -1px; font-variant-numeric: tabular-nums; color: var(--text); flex-shrink: 0;
-}
-.fw-t-time.rest { color: #8ce0b3; }
-.fw-t-time.pomo { color: #f6a4ab; }
-.fw-t-time.w1 { color: var(--w1); }
-.fw-t-time.w2 { color: var(--w2); }
-.fw-t-time.w3 { color: var(--w3); }
-
-.fw-t-presets { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; flex-shrink: 0; }
-.fw-t-pre { height: var(--btn-sm-h); font-size: 11px; font-weight: 500; background: rgba(255, 255, 255, .05); border: 1px solid var(--brd); color: var(--muted); }
-.fw-t-pre.active { background: linear-gradient(180deg, rgba(224, 108, 117, .34), rgba(224, 108, 117, .18)); border-color: rgba(224, 108, 117, .62); color: #fdebec; font-weight: 600; }
-
-.fw-t-sbox {
-  display: flex; flex-direction: column; gap: 4px; padding: 6px 9px;
-  border-radius: 11px; background: rgba(10, 14, 22, .42); border: 1px solid rgba(255, 255, 255, .06); flex-shrink: 0;
-}
-.fw-t-shdr { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); }
-.fw-t-sval { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
-
-.fw-t-aud { display: flex; gap: 6px; flex-shrink: 0; }
-.fw-t-th { flex: 1; height: var(--btn-sm-h); padding: 0 8px; font-size: 11px; font-weight: 500; background: rgba(255, 255, 255, .05); border: 1px solid var(--brd); color: var(--muted); }
-.fw-t-th:hover { color: var(--text); background: rgba(255, 255, 255, .1); }
-.fw-t-mut { width: 32px; height: var(--btn-sm-h); font-size: 12px; background: rgba(255, 255, 255, .05); border: 1px solid var(--brd); color: var(--text); }
-.fw-t-mut.muted { opacity: .5; }
-
-.fw-t-laps {
-  flex: 1 1 54px; min-height: 44px; display: flex; flex-direction: column; gap: 4px;
-  padding: 6px 8px; border-radius: 11px; background: rgba(10, 14, 22, .35); border: 1px solid rgba(255, 255, 255, .05); overflow: hidden;
-}
-.fw-widget[data-size="normal"] .fw-t-laps { display: none; }
-.fw-t-lhdr { display: flex; justify-content: space-between; align-items: center; font-size: 10.5px; color: var(--muted); flex-shrink: 0; }
-.fw-t-lclr { background: transparent; border: none; color: var(--muted); font-size: 10.5px; font-weight: 500; text-decoration: underline; }
-.fw-t-llist { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 3px; }
-.fw-t-litem { display: flex; justify-content: space-between; font-size: 11px; color: var(--text); padding: 2px 3px; }
-.fw-t-ldot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--work); margin-right: 6px; }
-.fw-t-litem.rest .fw-t-ldot { background: var(--rest); }
-.fw-t-litem.pomo .fw-t-ldot { background: var(--pomo); }
-
-.fw-t-btn { flex: 1; min-width: 0; height: var(--btn-h); padding: 0 8px; font-size: 11.5px; white-space: nowrap; }
-.fw-t-btn-sm { height: var(--btn-h); padding: 0 10px; font-size: 11.5px; flex-shrink: 0; }
-/* =========================================================================
-   МОДУЛЬ «ОНЛАЙН-РАДИО» (RADIO.JS)
-   ========================================================================= */
-.fw-r-mini-bar { display: none; align-items: center; gap: 8px; width: 100%; }
-.fw-widget[data-size="mini"] .fw-r-mini-bar { display: flex; }
-.fw-widget[data-size="mini"] .fw-r-now,
-.fw-widget[data-size="mini"] .fw-r-add-box,
-.fw-widget[data-size="mini"] .fw-r-list { display: none; }
-.fw-r-mbtn { height: var(--btn-sm-h); padding: 0 11px; font-size: 11.5px; flex-shrink: 0; }
-.fw-r-mtitle { flex: 1; min-width: 0; font-size: 12px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.fw-r-mstat { font-size: 10.5px; color: var(--muted); flex-shrink: 0; }
-
-.fw-r-now {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  padding: 7px 10px; border-radius: 12px; background: rgba(10, 14, 22, .48);
-  border: 1px solid var(--brd); margin-bottom: 6px; flex-shrink: 0;
-}
-.fw-r-now.live { border-color: rgba(91, 155, 213, .48); background: rgba(91, 155, 213, .1); }
-.fw-r-now-info { min-width: 0; text-align: left; }
-.fw-r-name { font-size: 12.5px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.fw-r-tag { font-size: 10.5px; color: var(--muted); }
-
-.fw-r-eq { display: flex; align-items: flex-end; gap: 2px; height: 14px; flex-shrink: 0; }
-.fw-r-eq span { width: 3px; height: 4px; border-radius: 2px; background: var(--work); opacity: .45; }
-.fw-r-now.live .fw-r-eq span { opacity: 1; animation: fwEqBar .8s infinite ease-in-out alternate; }
-.fw-r-now.live .fw-r-eq span:nth-child(2) { animation-delay: .2s; }
-.fw-r-now.live .fw-r-eq span:nth-child(3) { animation-delay: .4s; }
-
-@keyframes fwEqBar {
-  0% { height: 4px; }
-  100% { height: 14px; }
-}
-
-.fw-r-add-box { display: flex; flex-direction: column; gap: 5px; padding: 7px 9px; border-radius: 11px; background: rgba(10, 14, 22, .56); border: 1px solid rgba(91, 155, 213, .35); margin-bottom: 6px; flex-shrink: 0; }
-.fw-r-inp { height: 28px; background: rgba(0, 0, 0, .38); border: 1px solid var(--brd); border-radius: 7px; padding: 0 8px; color: var(--text); font-size: 11.5px; outline: none; }
-.fw-r-save-btn { height: var(--btn-sm-h); font-size: 11px; }
-
-.fw-r-list { flex: 1 1 0; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; padding-right: 2px; }
-.fw-r-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 9px; border-radius: 10px; background: rgba(10, 14, 22, .4); border: 1px solid var(--brd); cursor: pointer; text-align: left; }
-.fw-r-item:hover { background: rgba(255, 255, 255, .06); }
-.fw-r-item.active { border-color: rgba(91, 155, 213, .55); background: rgba(91, 155, 213, .12); }
-.fw-r-item-txt { min-width: 0; }
-.fw-r-item-name { font-size: 11.5px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.fw-r-item-tag { font-size: 10px; color: var(--muted); }
-.fw-r-del { padding: 2px 6px; border-radius: 6px; background: rgba(224, 90, 90, .2); border: 1px solid rgba(224, 90, 90, .45); color: #ffcccc; font-size: 10px; flex-shrink: 0; }
-
-.fw-r-sbtn { width: 30px; height: var(--btn-h); padding: 0; font-size: 11.5px; flex-shrink: 0; }
-.fw-r-play { width: 38px; height: var(--btn-h); padding: 0; font-size: 12px; flex-shrink: 0; }
-.fw-r-add-btn { height: var(--btn-h); padding: 0 8px; font-size: 11px; flex-shrink: 0; }
-
-/* =========================================================================
-   МОДУЛИ МЕДИАПЛЕЕРА, ИЗБРАННОГО И ПАНЕЛИ УПРАВЛЕНИЯ (PLAYER.JS)
-   ========================================================================= */
-/* Управление плейлистами (media-header) */
-.fw-mh-row { display: flex; align-items: center; gap: 6px; width: 100%; }
-.fw-mh-btn { flex: 1; height: var(--btn-h); padding: 0 8px; font-size: 11.5px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; white-space: nowrap; }
-.fw-mh-clr { width: 30px; height: var(--btn-h); padding: 0; font-size: 11.5px; flex-shrink: 0; }
-.fw-mh-stat { font-size: 11px; color: var(--muted); text-align: center; margin-top: 4px; }
-.fw-widget[data-widget-id="media-header"][data-size="mini"] .fw-mh-stat { display: none; }
-
-/* Избранное (favorites) */
-.fw-fv-empty { flex: 1; display: flex; align-items: center; justify-content: center; text-align: center; font-size: 11.5px; color: var(--muted); padding: 10px; }
-.fw-fv-list { flex: 1 1 0; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; padding-right: 2px; }
-.fw-fv-item { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 5px 8px; border-radius: 9px; background: rgba(10, 14, 22, .42); border: 1px solid var(--brd); cursor: pointer; font-size: 11.5px; }
-.fw-fv-item:hover { background: rgba(255, 255, 255, .06); }
-.fw-fv-item.active { border-color: rgba(104, 184, 142, .55); background: rgba(104, 184, 142, .12); }
-.fw-fv-item.offline { opacity: .62; }
-.fw-fv-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); text-align: left; }
-.fw-fv-del { padding: 2px 6px; border-radius: 6px; background: rgba(255, 255, 255, .06); border: 1px solid var(--brd); color: var(--muted); font-size: 10px; flex-shrink: 0; }
-.fw-fv-foot-btn { width: 100%; height: var(--btn-sm-h); font-size: 11px; }
-
-/* Медиаплеер (player) */
-.fw-p-mini-bar { display: none; align-items: center; gap: 7px; width: 100%; }
-.fw-widget[data-size="mini"] .fw-p-mini-bar { display: flex; }
-.fw-widget[data-size="mini"] .fw-p-now,
-.fw-widget[data-size="mini"] .fw-p-list { display: none; }
-.fw-p-mbtn, .fw-p-mnext { height: var(--btn-sm-h); padding: 0 10px; font-size: 11.5px; flex-shrink: 0; }
-.fw-p-mtitle { flex: 1; min-width: 0; font-size: 12px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-
-.fw-p-now {
-  display: flex; flex-direction: column; gap: 4px; padding: 7px 10px;
-  border-radius: 12px; background: rgba(10, 14, 22, .48); border: 1px solid var(--brd); margin-bottom: 6px; flex-shrink: 0; text-align: left;
-}
-.fw-p-title { font-size: 12.5px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.fw-p-sub { font-size: 10.5px; color: var(--muted); }
-.fw-p-seek-row { display: flex; align-items: center; gap: 7px; margin-top: 2px; }
-.fw-p-t { font-size: 10px; color: var(--muted); font-variant-numeric: tabular-nums; flex-shrink: 0; }
-
-.fw-p-list { flex: 1 1 0; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 3px; padding-right: 2px; }
-.fw-p-item { display: flex; align-items: center; gap: 7px; padding: 5px 8px; border-radius: 9px; background: rgba(10, 14, 22, .38); border: 1px solid rgba(255, 255, 255, .06); cursor: pointer; font-size: 11.5px; text-align: left; }
-.fw-p-item:hover { background: rgba(255, 255, 255, .06); }
-.fw-p-item.active { border-color: rgba(104, 184, 142, .55); background: rgba(104, 184, 142, .12); }
-.fw-p-inum { width: 20px; font-size: 10.5px; color: var(--muted); text-align: center; flex-shrink: 0; font-variant-numeric: tabular-nums; }
-.fw-p-item.active .fw-p-inum { color: #8ce0b3; font-weight: 700; }
-.fw-p-iname { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
-.fw-p-ifav { color: #f6a4ab; font-size: 11px; flex-shrink: 0; }
-
-.fw-p-empty { flex: 1; display: flex; align-items: center; justify-content: center; padding: 12px; }
-.fw-p-load-btn { height: var(--btn-h); padding: 0 12px; font-size: 11.5px; }
-
-.fw-p-sbtn, .fw-p-tog, .fw-p-fav { width: 27px; height: var(--btn-h); padding: 0; font-size: 11.5px; flex-shrink: 0; }
-.fw-p-play { width: 34px; height: var(--btn-h); padding: 0; font-size: 12px; flex-shrink: 0; }
-.fw-p-tog.on { border-color: rgba(91, 155, 213, .6); background: rgba(91, 155, 213, .22); color: #eef5fc; }
-.fw-p-fav.on { border-color: rgba(224, 108, 117, .62); background: rgba(224, 108, 117, .22); color: #fdebec; }
-/* =========================================================================
    МОДУЛИ ТАЙМЕРОВ: TIMER.JS + FLOW.JS + POMODORO.JS
    ========================================================================= */
 .fw-t-shell { display: flex; flex-direction: column; height: 100%; min-height: 0; gap: 6px; }
@@ -1498,10 +1192,20 @@ input[type="range"].rest-slider::-moz-range-thumb { background: var(--rest); }
   overflow-y: auto; overflow-x: hidden; padding-right: 2px;
 }
 
-.fw-widget[data-size="mini"] .fw-t-tabs { display: none; }
+.fw-t-mini-bar { display: none; align-items: center; justify-content: space-between; gap: 8px; width: 100%; }
+.fw-widget[data-size="mini"] .fw-t-tabs,
+.fw-widget[data-size="mini"] .fw-t-wrap { display: none; }
+.fw-widget[data-size="mini"] .fw-t-mini-bar { display: flex; }
 .fw-widget[data-size="mini"] .fw-t-pane { overflow: hidden; justify-content: center; }
+.fw-t-mini-time { font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--text); }
+.fw-t-mini-btn { height: var(--btn-sm-h); padding: 0 12px; font-size: 11.5px; }
 
+.fw-t-wrap { display: flex; flex-direction: column; height: 100%; min-height: 0; gap: 6px; text-align: center; }
 .fw-t-top { display: flex; align-items: center; justify-content: center; gap: 6px; flex-shrink: 0; }
+.fw-t-mode { align-self: center; font-size: 10.5px; font-weight: 700; letter-spacing: 1.2px; padding: 3px 11px; border-radius: 999px; border: 1px solid var(--brd); color: var(--muted); }
+.fw-t-mode.work { color: #9ac6ee; background: rgba(91, 155, 213, .16); border-color: rgba(91, 155, 213, .45); }
+.fw-t-mode.rest { color: #8ce0b3; background: rgba(104, 184, 142, .16); border-color: rgba(104, 184, 142, .45); }
+.fw-t-mode.pomo { color: #f6a4ab; background: rgba(224, 108, 117, .16); border-color: rgba(224, 108, 117, .45); }
 .fw-t-mode.warn-1 { color: var(--w1); border-color: rgba(229, 192, 91, .55); background: rgba(229, 192, 91, .14); }
 .fw-t-mode.warn-2 { color: var(--w2); border-color: rgba(224, 159, 90, .55); background: rgba(224, 159, 90, .14); }
 .fw-t-mode.warn-3 { color: var(--w3); border-color: rgba(224, 90, 90, .55); background: rgba(224, 90, 90, .14); }
@@ -1592,6 +1296,16 @@ input[type="range"].rest-slider::-moz-range-thumb { background: var(--rest); }
   padding: 5px 8px; border-radius: 10px; background: rgba(10, 14, 22, .35); border: 1px solid rgba(255, 255, 255, .05); overflow: hidden;
 }
 .fw-widget[data-size="normal"] .fw-t-log { display: none; }
+.fw-t-lhdr { display: flex; justify-content: space-between; align-items: center; font-size: 10.5px; color: var(--muted); flex-shrink: 0; }
+.fw-t-lclr { background: transparent; border: none; color: var(--muted); font-size: 10.5px; font-weight: 500; text-decoration: underline; }
+.fw-t-llist { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 3px; }
+.fw-t-litem { display: flex; justify-content: space-between; font-size: 11px; color: var(--text); padding: 2px 3px; }
+.fw-t-ldot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--work); margin-right: 6px; }
+.fw-t-litem.rest .fw-t-ldot { background: var(--rest); }
+.fw-t-litem.pomo .fw-t-ldot { background: var(--pomo); }
+
+.fw-t-btn { flex: 1; min-width: 0; height: var(--btn-h); padding: 0 8px; font-size: 11.5px; white-space: nowrap; }
+.fw-t-btn-sm { height: var(--btn-h); padding: 0 10px; font-size: 11.5px; flex-shrink: 0; }
 
 /* Модальное окно Помидоро и подтверждения */
 .pomo-modal-bg {
@@ -1641,3 +1355,105 @@ input[type="range"].rest-slider::-moz-range-thumb { background: var(--rest); }
 .anc-btn { flex: 1; height: 30px; font-size: 11.5px; }
 .anc-btn.prim { background: linear-gradient(180deg, rgba(104, 184, 142, .34), rgba(104, 184, 142, .18)); border: 1px solid rgba(104, 184, 142, .62); color: #eaf8f0; }
 .anc-btn.sec { background: rgba(255, 255, 255, .06); border: 1px solid var(--brd); color: var(--text); font-weight: 500; }
+
+/* =========================================================================
+   МОДУЛЬ «ОНЛАЙН-РАДИО» (RADIO.JS)
+   ========================================================================= */
+.fw-r-mini-bar { display: none; align-items: center; gap: 8px; width: 100%; }
+.fw-widget[data-size="mini"] .fw-r-mini-bar { display: flex; }
+.fw-widget[data-size="mini"] .fw-r-now,
+.fw-widget[data-size="mini"] .fw-r-add-box,
+.fw-widget[data-size="mini"] .fw-r-list { display: none; }
+.fw-r-mbtn { height: var(--btn-sm-h); padding: 0 11px; font-size: 11.5px; flex-shrink: 0; }
+.fw-r-mtitle { flex: 1; min-width: 0; font-size: 12px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fw-r-mstat { font-size: 10.5px; color: var(--muted); flex-shrink: 0; }
+
+.fw-r-now {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 7px 10px; border-radius: 12px; background: rgba(10, 14, 22, .48);
+  border: 1px solid var(--brd); margin-bottom: 6px; flex-shrink: 0;
+}
+.fw-r-now.live { border-color: rgba(91, 155, 213, .48); background: rgba(91, 155, 213, .1); }
+.fw-r-now-info { min-width: 0; text-align: left; }
+.fw-r-name { font-size: 12.5px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fw-r-tag { font-size: 10.5px; color: var(--muted); }
+
+.fw-r-eq { display: flex; align-items: flex-end; gap: 2px; height: 14px; flex-shrink: 0; }
+.fw-r-eq span { width: 3px; height: 4px; border-radius: 2px; background: var(--work); opacity: .45; }
+.fw-r-now.live .fw-r-eq span { opacity: 1; animation: fwEqBar .8s infinite ease-in-out alternate; }
+.fw-r-now.live .fw-r-eq span:nth-child(2) { animation-delay: .2s; }
+.fw-r-now.live .fw-r-eq span:nth-child(3) { animation-delay: .4s; }
+
+@keyframes fwEqBar {
+  0% { height: 4px; }
+  100% { height: 14px; }
+}
+
+.fw-r-add-box { display: flex; flex-direction: column; gap: 5px; padding: 7px 9px; border-radius: 11px; background: rgba(10, 14, 22, .56); border: 1px solid rgba(91, 155, 213, .35); margin-bottom: 6px; flex-shrink: 0; }
+.fw-r-inp { height: 28px; background: rgba(0, 0, 0, .38); border: 1px solid var(--brd); border-radius: 7px; padding: 0 8px; color: var(--text); font-size: 11.5px; outline: none; }
+.fw-r-save-btn { height: var(--btn-sm-h); font-size: 11px; }
+
+.fw-r-list { flex: 1 1 0; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; padding-right: 2px; }
+.fw-r-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 9px; border-radius: 10px; background: rgba(10, 14, 22, .4); border: 1px solid var(--brd); cursor: pointer; text-align: left; }
+.fw-r-item:hover { background: rgba(255, 255, 255, .06); }
+.fw-r-item.active { border-color: rgba(91, 155, 213, .55); background: rgba(91, 155, 213, .12); }
+.fw-r-item-txt { min-width: 0; }
+.fw-r-item-name { font-size: 11.5px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fw-r-item-tag { font-size: 10px; color: var(--muted); }
+.fw-r-del { padding: 2px 6px; border-radius: 6px; background: rgba(224, 90, 90, .2); border: 1px solid rgba(224, 90, 90, .45); color: #ffcccc; font-size: 10px; flex-shrink: 0; }
+
+.fw-r-sbtn { width: 30px; height: var(--btn-h); padding: 0; font-size: 11.5px; flex-shrink: 0; }
+.fw-r-play { width: 38px; height: var(--btn-h); padding: 0; font-size: 12px; flex-shrink: 0; }
+.fw-r-add-btn { height: var(--btn-h); padding: 0 8px; font-size: 11px; flex-shrink: 0; }
+
+/* =========================================================================
+   МОДУЛИ МЕДИАПЛЕЕРА, ИЗБРАННОГО И ПАНЕЛИ УПРАВЛЕНИЯ (PLAYER.JS)
+   ========================================================================= */
+.fw-mh-row { display: flex; align-items: center; gap: 6px; width: 100%; }
+.fw-mh-btn { flex: 1; height: var(--btn-h); padding: 0 8px; font-size: 11.5px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; white-space: nowrap; }
+.fw-mh-clr { width: 30px; height: var(--btn-h); padding: 0; font-size: 11.5px; flex-shrink: 0; }
+.fw-mh-stat { font-size: 11px; color: var(--muted); text-align: center; margin-top: 4px; }
+.fw-widget[data-widget-id="media-header"][data-size="mini"] .fw-mh-stat { display: none; }
+
+.fw-fv-empty { flex: 1; display: flex; align-items: center; justify-content: center; text-align: center; font-size: 11.5px; color: var(--muted); padding: 10px; }
+.fw-fv-list { flex: 1 1 0; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; padding-right: 2px; }
+.fw-fv-item { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 5px 8px; border-radius: 9px; background: rgba(10, 14, 22, .42); border: 1px solid var(--brd); cursor: pointer; font-size: 11.5px; }
+.fw-fv-item:hover { background: rgba(255, 255, 255, .06); }
+.fw-fv-item.active { border-color: rgba(104, 184, 142, .55); background: rgba(104, 184, 142, .12); }
+.fw-fv-item.offline { opacity: .62; }
+.fw-fv-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); text-align: left; }
+.fw-fv-del { padding: 2px 6px; border-radius: 6px; background: rgba(255, 255, 255, .06); border: 1px solid var(--brd); color: var(--muted); font-size: 10px; flex-shrink: 0; }
+.fw-fv-foot-btn { width: 100%; height: var(--btn-sm-h); font-size: 11px; }
+
+.fw-p-mini-bar { display: none; align-items: center; gap: 7px; width: 100%; }
+.fw-widget[data-size="mini"] .fw-p-mini-bar { display: flex; }
+.fw-widget[data-size="mini"] .fw-p-now,
+.fw-widget[data-size="mini"] .fw-p-list { display: none; }
+.fw-p-mbtn, .fw-p-mnext { height: var(--btn-sm-h); padding: 0 10px; font-size: 11.5px; flex-shrink: 0; }
+.fw-p-mtitle { flex: 1; min-width: 0; font-size: 12px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.fw-p-now {
+  display: flex; flex-direction: column; gap: 4px; padding: 7px 10px;
+  border-radius: 12px; background: rgba(10, 14, 22, .48); border: 1px solid var(--brd); margin-bottom: 6px; flex-shrink: 0; text-align: left;
+}
+.fw-p-title { font-size: 12.5px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fw-p-sub { font-size: 10.5px; color: var(--muted); }
+.fw-p-seek-row { display: flex; align-items: center; gap: 7px; margin-top: 2px; }
+.fw-p-t { font-size: 10px; color: var(--muted); font-variant-numeric: tabular-nums; flex-shrink: 0; }
+
+.fw-p-list { flex: 1 1 0; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 3px; padding-right: 2px; }
+.fw-p-item { display: flex; align-items: center; gap: 7px; padding: 5px 8px; border-radius: 9px; background: rgba(10, 14, 22, .38); border: 1px solid rgba(255, 255, 255, .06); cursor: pointer; font-size: 11.5px; text-align: left; }
+.fw-p-item:hover { background: rgba(255, 255, 255, .06); }
+.fw-p-item.active { border-color: rgba(104, 184, 142, .55); background: rgba(104, 184, 142, .12); }
+.fw-p-inum { width: 20px; font-size: 10.5px; color: var(--muted); text-align: center; flex-shrink: 0; font-variant-numeric: tabular-nums; }
+.fw-p-item.active .fw-p-inum { color: #8ce0b3; font-weight: 700; }
+.fw-p-iname { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
+.fw-p-ifav { color: #f6a4ab; font-size: 11px; flex-shrink: 0; }
+
+.fw-p-empty { flex: 1; display: flex; align-items: center; justify-content: center; padding: 12px; }
+.fw-p-load-btn { height: var(--btn-h); padding: 0 12px; font-size: 11.5px; }
+
+.fw-p-sbtn, .fw-p-tog, .fw-p-fav { width: 27px; height: var(--btn-h); padding: 0; font-size: 11.5px; flex-shrink: 0; }
+.fw-p-play { width: 34px; height: var(--btn-h); padding: 0; font-size: 12px; flex-shrink: 0; }
+.fw-p-tog.on { border-color: rgba(91, 155, 213, .6); background: rgba(91, 155, 213, .22); color: #eef5fc; }
+.fw-p-fav.on { border-color: rgba(224, 108, 117, .62); background: rgba(224, 108, 117, .22); color: #fdebec; }
