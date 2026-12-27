@@ -3,7 +3,7 @@
 
   const STORAGE_KEY = 'flow_shift_walk_v1';
 
-    const DEFAULT_STATE = {
+  const DEFAULT_STATE = {
     visible: true,
     voiceEnabled: true,
     gender: 'male',
@@ -102,6 +102,7 @@
       t += dur + 0.016;
     }
   }
+
   function speakNonHuman(kind = 'poke', force = false) {
     const entry = NON_HUMAN_LEXICON[kind] || NON_HUMAN_LEXICON.poke;
 
@@ -129,8 +130,7 @@
       speakFallbackSynth(entry.word, entry.urgent);
     }
   }
-
-    const NOTIF_THEMES = {
+  const NOTIF_THEMES = {
     lunch:   { bg1: '#2a1f10', bg2: '#181410', accent: '#e5c05b', glow: 'rgba(229,192,91,.38)', tag: 'ОБЕДЕННЫЙ ПЕРЕРЫВ' },
     meeting: { bg1: '#102236', bg2: '#0f1622', accent: '#5b9bd5', glow: 'rgba(91,155,213,.40)', tag: 'ВСТРЕЧА ПО РАСПИСАНИЮ' },
     end:     { bg1: '#10291e', bg2: '#0e1714', accent: '#68b88e', glow: 'rgba(104,184,142,.40)', tag: 'КОНЕЦ РАБОЧЕГО ДНЯ' }
@@ -220,52 +220,6 @@
       }
     }
   }
-  
-  function checkMilestoneVoiceTriggers(metrics) {
-    if (!state.visible || !metrics) return;
-    const now = new Date();
-    const todayTag = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}`;
-
-    for (const ms of metrics.milestones) {
-      if (ms.diffMin === 0) {
-        const triggerKey = `${todayTag}_${ms.id}_${ms.time}`;
-        if (lastSpokenKey !== triggerKey) {
-          lastSpokenKey = triggerKey;
-          const kind = ms.id === 'sys_end' ? 'end'
-            : ms.id === 'sys_lunch' ? 'lunch'
-            : ms.id === 'sys_start' ? 'start' : 'meeting';
-          speakNonHuman(kind, false);
-          if (kind === 'lunch' || kind === 'meeting' || kind === 'end') {
-            sendSystemCallNotif(kind, ms.icon, ms.title, ms.time, ms.desc);
-          }
-        }
-        break;
-      }
-    }
-  }
-
-    function checkMilestoneVoiceTriggers(metrics) {
-    if (!state.visible || !metrics || metrics.isDayOff) return;
-    const now = new Date();
-    const todayTag = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}`;
-
-    for (const ms of metrics.milestones) {
-      if (ms.diffMin === 0) {
-        const triggerKey = `${todayTag}_${ms.id}_${ms.time}`;
-        if (lastSpokenKey !== triggerKey) {
-          lastSpokenKey = triggerKey;
-          const kind = ms.id === 'sys_end' ? 'end'
-            : ms.id === 'sys_lunch' ? 'lunch'
-            : ms.id === 'sys_start' ? 'start' : 'meeting';
-          speakNonHuman(kind, false);
-          if (kind === 'lunch' || kind === 'meeting' || kind === 'end') {
-            sendSystemCallNotif(`${ms.icon} ${ms.title} (${ms.time})`, ms.desc);
-          }
-        }
-        break;
-      }
-    }
-  }
 
   const EGG_TYPES = ['ufo', 'superman', 'banana', 'dance', 'moonwalk', 'butterfly', 'sleep'];
   const EGG_DURS = { ufo: 6.2, superman: 4.8, banana: 3.4, dance: 4.4, moonwalk: 4.6, butterfly: 4.8, sleep: 4.4 };
@@ -281,7 +235,6 @@
     lookTimer: 2.5,
     lookHold: 0,
     mouthTalkTimer: 0,
-    wink: 0,
     egg: null,
     eggTime: 0,
     eggDur: 0,
@@ -294,6 +247,7 @@
     phys.eggTime = 0;
     phys.eggDur = EGG_DURS[chosen] || 4.6;
   }
+
   function loadState() {
     try {
       const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
@@ -303,8 +257,8 @@
         voiceEnabled: raw.voiceEnabled !== false,
         gender: raw.gender === 'female' ? 'female' : 'male',
         workDays: Array.isArray(raw.workDays)
-        ? raw.workDays.map(Number).filter(d => d >= 0 && d <= 6)
-        : [1, 2, 3, 4, 5],
+          ? raw.workDays.map(Number).filter(d => d >= 0 && d <= 6)
+          : [1, 2, 3, 4, 5],
         start: isValidTime(raw.start) ? raw.start : '09:00',
         lunch: isValidTime(raw.lunch) ? raw.lunch : '13:00',
         lunchNote: typeof raw.lunchNote === 'string' ? raw.lunchNote : DEFAULT_STATE.lunchNote,
@@ -317,7 +271,6 @@
       return structuredClone(DEFAULT_STATE);
     }
   }
-
   function saveState() {
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
   }
@@ -354,7 +307,8 @@
       '.sw-track-wrap{flex:1;min-width:0;height:100%;position:relative;display:flex;align-items:flex-end;padding:0 22px 8px}',
       '.sw-road{position:relative;width:100%;height:4px;border-radius:4px;background:rgba(255,255,255,.12)}',
       '.sw-road-fill{position:absolute;left:0;top:0;bottom:0;border-radius:4px;background:linear-gradient(90deg,var(--work),#7dd3fc 65%,var(--rest));transition:width .6s ease}',
-      '.sw-post{position:absolute;bottom:2px;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;cursor:pointer;z-index:3;padding:2px 4px 0}',
+      '.sw-posts-layer{position:absolute;inset:0;pointer-events:none}',
+      '.sw-post{position:absolute;bottom:2px;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;cursor:pointer;z-index:3;padding:2px 4px 0;pointer-events:auto}',
       '.sw-post:hover .sw-sign{border-color:rgba(255,255,255,.45);transform:translateY(-2px);background:rgba(30,38,52,.95)}',
       '.sw-sign{padding:2px 6px;border-radius:6px;background:rgba(18,23,34,.9);border:1px solid rgba(255,255,255,.16);font-size:9.5px;line-height:1.2;color:var(--text);white-space:nowrap;box-shadow:0 3px 8px rgba(0,0,0,.35);transition:all .18s;display:flex;align-items:center;gap:3px}',
       '.sw-post.is-passed .sw-sign{opacity:.62;border-color:rgba(104,184,142,.4)}',
@@ -388,6 +342,7 @@
     ].join('');
     document.head.appendChild(st);
   }
+
   function drawContinuousLimb(c, x1, y1, xm, ym, x2, y2, r1, rm, r2, colMain, colLight) {
     const a1 = Math.atan2(ym - y1, xm - x1);
     const a2 = Math.atan2(y2 - ym, x2 - xm);
@@ -433,7 +388,6 @@
     }
     c.restore();
   }
-
   function drawFemaleBackHair(c, hx, hy, tilt, ratio, look, groundY, crawl) {
     const hairMain = '#a8472a', hairDark = '#7c2f19';
     const stage1 = smoothstep(0.18, 0.45, ratio);
@@ -491,6 +445,7 @@
     }
     c.restore();
   }
+
   function drawHead(c, hx, hy, tilt, ratio, isF, rest, crawl) {
     const skin = '#f5cbb4', skinShadow = '#dfa78c';
     const hairMain = isF ? '#b85335' : '#4a3728';
@@ -755,7 +710,6 @@
       c.beginPath(); c.arc(handX + 0.8, handY + 0.6, 2.0, 0, Math.PI * 2); c.fill();
     }
   }
-
   function drawCharacter(c, groundY, centerX, ratio, isRest) {
     const isF = state.gender === 'female';
     const fatigue = smoothstep(0.15, 0.90, ratio);
@@ -854,6 +808,7 @@
       drawUfoSaucer();
       return;
     }
+
     if (egg === 'banana') {
       const bx = centerX - 4 + ep * 32;
       const by = groundY - 2 - Math.sin(Math.min(1, ep * 1.4) * Math.PI) * 14;
@@ -913,7 +868,6 @@
       c.restore();
       return;
     }
-
     let extraY = ufoLiftY, dirX = 1, shiftX = 0, extraRot = 0;
     if (egg === 'dance') {
       extraY = -Math.abs(Math.sin(ep * Math.PI * 6)) * 3.5;
@@ -999,6 +953,7 @@
       drawUfoSaucer();
       return;
     }
+
     const ph = phys.walkPhase;
     const isDancing = egg === 'dance';
     const stride = isDancing ? 0.15 : lerp(0.62, 0.28, fatigue);
@@ -1031,7 +986,6 @@
     };
 
     drawLeg(Math.PI, false);
-
     if (isDancing) {
       const beat = Math.sin(ep * Math.PI * 6);
       drawClothedArm(c, shX, shY + 1.5, shX - 6, shY - 3 + beat * 3, shX - 9, shY - 11 - beat * 4, isF, hasJacket, false);
@@ -1083,7 +1037,8 @@
     drawUfoSaucer();
   }
 
-    let latestMetrics = null;
+  let latestMetrics = null;
+  let dockDom = null;
 
   function getShiftMetrics() {
     const now = new Date();
@@ -1149,8 +1104,28 @@
     };
   }
 
+  function ensureDockSkeleton() {
+    if (!rootEl || dockDom) return;
+    rootEl.innerHTML = `<div class="sw-info"><div class="sw-stat"><div class="sw-stat-main"><span data-sw="clock">🕒 00:00</span><span class="sw-pct" data-sw="pct">0%</span></div><div class="sw-stat-sub" data-sw="sub"></div></div><button type="button" class="sw-cfg-btn" data-act="open-cfg" title="Настроить рабочий день, героя, голос и встречи">⚙ <span data-sw="date"></span></button></div><div class="sw-track-wrap"><div class="sw-road"><div class="sw-road-fill" data-sw="fill"></div><div class="sw-posts-layer" data-sw="posts"></div><div class="sw-walker" data-sw="walker" data-act="walker-click"><canvas id="sw-walker-cv" width="120" height="86"></canvas></div></div></div>`;
+    dockDom = {
+      clock: rootEl.querySelector('[data-sw="clock"]'),
+      pct: rootEl.querySelector('[data-sw="pct"]'),
+      sub: rootEl.querySelector('[data-sw="sub"]'),
+      date: rootEl.querySelector('[data-sw="date"]'),
+      fill: rootEl.querySelector('[data-sw="fill"]'),
+      posts: rootEl.querySelector('[data-sw="posts"]'),
+      walker: rootEl.querySelector('[data-sw="walker"]')
+    };
+    canvasEl = rootEl.querySelector('#sw-walker-cv');
+    ctx = canvasEl ? canvasEl.getContext('2d') : null;
+    rootEl.querySelector('[data-act="open-cfg"]').onclick = e => { e.stopPropagation(); togglePopover({ type: 'settings' }); };
+    dockDom.walker.onclick = e => { e.stopPropagation(); speakNonHuman('poke', false); };
+  }
+  let lastPostsSig = '';
+
   function renderDock() {
     if (!rootEl) return;
+    ensureDockSkeleton();
     const m = getShiftMetrics();
     latestMetrics = m;
     checkMilestoneVoiceTriggers(m);
@@ -1158,24 +1133,29 @@
     const fillPct = (m.clampedRatio * 100).toFixed(2);
     const charLeft = Math.max(2.5, Math.min(97.5, m.clampedRatio * 100)).toFixed(2);
 
-    const postsHtml = m.milestones.map(ms => {
-      const cls = ['sw-post'];
-      if (ms.passed) cls.push('is-passed');
-      if (ms.isNext) cls.push('is-next');
-      if (ms.isHome) cls.push('is-home');
-      return `<div class="${cls.join(' ')}" style="left:${ms.pos.toFixed(2)}%" data-ms-id="${esc(ms.id)}" title="${esc(ms.time)} — ${esc(ms.title)}"><div class="sw-sign"><span>${ms.icon}</span><span>${esc(ms.time)}</span></div><div class="sw-pole"></div></div>`;
-    }).join('');
+    dockDom.clock.textContent = `🕒 ${m.clock}`;
+    dockDom.pct.textContent = `${m.pct}%`;
+    dockDom.pct.classList.toggle('done', m.pct >= 100);
+    dockDom.sub.textContent = m.subStatus;
+    dockDom.date.textContent = m.dateLabel;
+    dockDom.fill.style.width = `${fillPct}%`;
+    dockDom.walker.style.left = `${charLeft}%`;
 
-    rootEl.innerHTML = `<div class="sw-info"><div class="sw-stat"><div class="sw-stat-main"><span>🕒 ${m.clock}</span><span class="sw-pct ${m.pct >= 100 ? 'done' : ''}">${m.pct}%</span></div><div class="sw-stat-sub">${esc(m.subStatus)}</div></div><button type="button" class="sw-cfg-btn" data-act="open-cfg" title="Настроить рабочий день, героя, голос и встречи">⚙ ${esc(m.dateLabel)}</button></div><div class="sw-track-wrap"><div class="sw-road"><div class="sw-road-fill" style="width:${fillPct}%"></div>${postsHtml}<div class="sw-walker" style="left:${charLeft}%" data-act="walker-click"><canvas id="sw-walker-cv" width="120" height="86"></canvas></div></div></div>`;
+    const postsSig = m.milestones.map(ms => `${ms.id}:${ms.time}:${ms.pos.toFixed(1)}:${ms.passed ? 1 : 0}:${ms.isNext ? 1 : 0}`).join('|');
+    if (postsSig !== lastPostsSig) {
+      lastPostsSig = postsSig;
+      dockDom.posts.innerHTML = m.milestones.map(ms => {
+        const cls = ['sw-post'];
+        if (ms.passed) cls.push('is-passed');
+        if (ms.isNext) cls.push('is-next');
+        if (ms.isHome) cls.push('is-home');
+        return `<div class="${cls.join(' ')}" style="left:${ms.pos.toFixed(2)}%" data-ms-id="${esc(ms.id)}" title="${esc(ms.time)} — ${esc(ms.title)}"><div class="sw-sign"><span>${ms.icon}</span><span>${esc(ms.time)}</span></div><div class="sw-pole"></div></div>`;
+      }).join('');
 
-    canvasEl = rootEl.querySelector('#sw-walker-cv');
-    ctx = canvasEl ? canvasEl.getContext('2d') : null;
-
-    rootEl.querySelector('[data-act="open-cfg"]').onclick = e => { e.stopPropagation(); togglePopover({ type: 'settings' }); };
-    rootEl.querySelector('[data-act="walker-click"]').onclick = e => { e.stopPropagation(); speakNonHuman('poke', false); };
-    rootEl.querySelectorAll('[data-ms-id]').forEach(el => {
-      el.onclick = e => { e.stopPropagation(); togglePopover({ type: 'milestone', id: el.dataset.msId }, el); };
-    });
+      dockDom.posts.querySelectorAll('[data-ms-id]').forEach(el => {
+        el.onclick = e => { e.stopPropagation(); togglePopover({ type: 'milestone', id: el.dataset.msId }, el); };
+      });
+    }
   }
 
   function animLoop(now) {
@@ -1205,10 +1185,8 @@
       if (phys.lookTimer <= 0) {
         phys.lookHold = 2.0 + Math.random() * 1.2;
         phys.lookTimer = 5.0 + Math.random() * 4.5;
-        if (ratio < 0.35 && !isRest && Math.random() < 0.65) phys.wink = 0.4;
       }
     }
-    if (phys.wink > 0) phys.wink = Math.max(0, phys.wink - dt);
     const impulse = isRest ? 0 : Math.sin(phys.walkPhase * 2) * lerp(2.2, 0.7, fatigue);
     const targetHair = isRest ? 0.05 : lerp(0.18, 0.35, fatigue);
     phys.hairVel += ((targetHair - phys.hairAngle) * 26 - phys.hairVel * 5.5 + impulse) * dt;
@@ -1277,7 +1255,6 @@
       }
       dial.innerHTML = html;
     };
-
     const pickFromPoint = (clientX, clientY, commitHour = false) => {
       const r = dial.getBoundingClientRect(), dx = clientX - (r.left + r.width / 2), dy = clientY - (r.top + r.height / 2);
       const dist = Math.hypot(dx, dy);
