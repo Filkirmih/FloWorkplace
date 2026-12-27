@@ -161,7 +161,7 @@
   }
 
   const EGG_TYPES = ['ufo', 'superman', 'banana', 'dance', 'moonwalk', 'butterfly', 'sleep'];
-  const EGG_DURS = { ufo: 6.2, superman: 4.8, banana: 4.8, dance: 4.4, moonwalk: 4.6, butterfly: 4.8, sleep: 4.4 };
+  const EGG_DURS = { ufo: 6.2, superman: 4.8, banana: 3.4, dance: 4.4, moonwalk: 4.6, butterfly: 4.8, sleep: 4.4 };
 
   const phys = {
     walkPhase: 0,
