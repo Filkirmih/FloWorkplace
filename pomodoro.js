@@ -12,7 +12,7 @@ let preset='25-5-15',phase='work',round=1,totalRounds=4,
 state='idle',remMs=1500000,endAt=0,workStartedSec=1500,
 sessions=[],lastSec=-1,lastTitle='',tickId=null,
 modalEl=null,activeNotif=null,dom={},logClearArmed=false,logClearT=null,
-pendingResume=false;
+pendingResume=false,alarmActive=false;
 
 const core=()=>window.FlowTimerCore;
 
@@ -102,6 +102,7 @@ function sendTomatoNotification(title,body){
 function hideModal(){
   if(modalEl)modalEl.classList.remove('open');
   closeBrowserNotif();
+  if(alarmActive){alarmActive=false;updateTab()}
 }
 
 function showCompleteModal(doneRound,nextPh){
@@ -117,6 +118,9 @@ function showCompleteModal(doneRound,nextPh){
   const desc=isLong
     ?`Вы провели 4 фокуса подряд. Заслуженный длинный перерыв на ${restMin} мин.`
     :`Отличная работа! Сделайте паузу на ${restMin} мин, разомнитесь и выпейте воды.`;
+
+  alarmActive=true;
+  updateTab();
 
   modalEl.innerHTML=`<div class="pomo-modal">
     <button type="button" class="pomo-modal-close" data-pm="close">✕</button>
@@ -156,11 +160,11 @@ function syncAudioControls(){
   const n=c.getNoise()||'none',sig=c.getSignal()||'gong';
   const nPct=Math.round((c.getNoiseVol()??.5)*100),sPct=Math.round((c.getSignalVol()??.8)*100);
   if(dom.noiseStatus)dom.noiseStatus.textContent=NOISE_LABELS[n];
-  NOISE_TYPES.forEach(t=>dom.container.querySelector('[data-pm-noise="'+t+'"]')?.classList.toggle('pomo-active',t===n));
-  SIGNAL_TYPES.forEach(t=>dom.container.querySelector('[data-pm-sig="'+t+'"]')?.classList.toggle('pomo-active',t===sig));
-  if(dom.noiseVol){dom.noiseVol.value=nPct;c.paintSlider?.(dom.noiseVol,nPct,'rgba(224,108,117,.88)')}
+  NOISE_TYPES.forEach(t=>dom.container.querySelector('[data-pm-noise="'+t+'"]')?.classList.toggle('rest-active',t===n));
+  SIGNAL_TYPES.forEach(t=>dom.container.querySelector('[data-pm-sig="'+t+'"]')?.classList.toggle('active',t===sig));
+  if(dom.noiseVol){dom.noiseVol.value=nPct;c.paintSlider?.(dom.noiseVol,nPct,'rgba(104,184,142,.85)')}
   if(dom.noiseVolLbl)dom.noiseVolLbl.textContent=nPct+'%';
-  if(dom.sigVol){dom.sigVol.value=sPct;c.paintSlider?.(dom.sigVol,sPct,'rgba(224,108,117,.88)')}
+  if(dom.sigVol){dom.sigVol.value=sPct;c.paintSlider?.(dom.sigVol,sPct,'rgba(91,155,213,.85)')}
   if(dom.sigVolLbl)dom.sigVolLbl.textContent=sPct+'%';
 }
 
@@ -168,7 +172,7 @@ function renderLog(){
   if(!dom.log)return;
   if(!sessions.length){
     logClearArmed=false;clearTimeout(logClearT);
-    dom.log.innerHTML='<div class="fw-t-lempty"><div>Завершённые помидоры появятся здесь</div></div>';
+    dom.log.innerHTML='<div class="fw-t-lempty"><div>Завершённые помидоры появятся здесь</div><div class="fw-t-ltip">История кругов текущей серии</div></div>';
     return;
   }
   const totW=sessions.reduce((a,s)=>a+(s.workSec||0),0);
@@ -194,8 +198,8 @@ function updateTab(){
   const isRest=phase!=='work';
   const titleText=state==='running'?`${fmt(remMs)} — ${isRest?'Перерыв':'Помидоро'}`:'Flow Workplace';
   if(titleText!==lastTitle){document.title=titleText;lastTitle=titleText}
-  // Синяя (work) — таймер работает, Жёлтая (warn) — отдых, Красная (crit) — остановка/пауза
-  const iconKey=state==='running'?(isRest?'warn':'work'):'crit';
+  // Красная (crit) при срабатывании сигнала окончания, Жёлтая (warn) во время отдыха, Голубая (work) во всех остальных случаях
+  const iconKey=alarmActive?'crit':(state==='running'&&isRest)?'warn':'work';
   core()?.setFavicon(iconKey);
 }
 function renderUI(){
@@ -298,6 +302,7 @@ function tick(){
 
 function start(){
   if(state==='running')return;
+  alarmActive=false;
   hideModal();pendingResume=false;
   core()?.setWakeLock(true);core()?.wakeAudio();
   core()?.clearScheduledSignal();core()?.clearManualSignal();
@@ -315,6 +320,7 @@ function start(){
 }
 
 function pause(){
+  alarmActive=false;
   pendingResume=false;
   if(state==='running')remMs=Math.max(0,endAt-Date.now());
   state='paused';stopTicker();
@@ -325,6 +331,7 @@ function pause(){
 }
 
 function resetAll(){
+  alarmActive=false;
   hideModal();pendingResume=false;stopTicker();
   core()?.clearScheduledSignal();core()?.clearManualSignal();
   core()?.setWakeLock(false);
@@ -386,15 +393,19 @@ function mount(container){
   dom.container=container;
   container.innerHTML='<div class="fw-t-wrap">'+
     '<div class="fw-t-top"><div data-role="mode" class="fw-t-mode pomo">Фокус Помидоро</div><span data-role="round" class="fw-t-pomo-pill">🍅 1 / 4</span><button type="button" class="fw-t-pomo-rst" data-act="rst-top" title="Обнулить круги">↺ 1/4</button></div>'+
+    '<div class="fw-t-hint"></div>'+
     '<div class="fw-t-disp-wrap pomo-glow" data-role="disp-wrap"><svg class="fw-t-svg" viewBox="0 0 278 96"><text data-role="display" x="139" y="88" text-anchor="middle">25:00</text></svg></div>'+
     '<div class="fw-t-ctrls" data-role="ctrls"></div>'+
-    '<div class="fw-t-box"><div class="fw-t-bhdr"><span>Фон фокуса (выкл. на перерыве)</span><span data-role="noise-status" style="color:#f28b93">Без шума</span></div>'+
-    '<div class="fw-t-chips"><button type="button" data-pm-noise="none" class="fw-t-chip pomo-active">Без шума</button><button type="button" data-pm-noise="brown" class="fw-t-chip">Водопад</button><button type="button" data-pm-noise="rain" class="fw-t-chip">Дождь</button><button type="button" data-pm-noise="drone" class="fw-t-chip">Эмбиент</button></div></div>'+
-    '<div class="fw-t-vol"><span>Громкость фона</span><input type="range" data-role="noise-vol" class="pomo-slider" min="0" max="100" value="50"><span class="fw-t-vval" data-role="noise-vol-lbl">50%</span></div>'+
+    '<div class="fw-t-box"><div class="fw-t-bhdr"><span>Фон фокуса (выкл. на перерыве)</span><span data-role="noise-status" style="color:var(--rest)">Без шума</span></div>'+
+    '<div class="fw-t-chips"><button type="button" data-pm-noise="none" class="fw-t-chip rest-active">Без шума</button><button type="button" data-pm-noise="brown" class="fw-t-chip">Водопад</button><button type="button" data-pm-noise="rain" class="fw-t-chip">Дождь</button><button type="button" data-pm-noise="drone" class="fw-t-chip">Эмбиент</button></div></div>'+
+    '<div class="fw-t-vol"><span>Громкость фона</span><input type="range" data-role="noise-vol" class="rest-slider" min="0" max="100" value="50"><span class="fw-t-vval" data-role="noise-vol-lbl">50%</span></div>'+
     '<div class="fw-t-box"><div class="fw-t-bhdr"><span>Звук сигнала</span><button type="button" class="fw-t-mini" data-act="test-sig">Проверить</button></div>'+
-    '<div class="fw-t-chips"><button type="button" data-pm-sig="gong" class="fw-t-chip pomo-active">Гонг</button><button type="button" data-pm-sig="bowl" class="fw-t-chip">Чаша</button><button type="button" data-pm-sig="chime" class="fw-t-chip">Перезвон</button><button type="button" data-pm-sig="pulse" class="fw-t-chip">Пульс</button></div></div>'+
-    '<div class="fw-t-vol"><span>Громкость сигнала</span><input type="range" data-role="sig-vol" class="pomo-slider" min="0" max="100" value="80"><span class="fw-t-vval" data-role="sig-vol-lbl">80%</span></div>'+
-    '<div class="fw-t-sets"><div class="fw-t-srow"><span>Интервалы:</span><div class="fw-t-sgrp"><button type="button" data-pr="15-3-10">15 / 3 / 10</button><button type="button" data-pr="25-5-15" class="pomo-active">25 / 5 / 15</button><button type="button" data-pr="50-10-20">50 / 10 / 20</button></div></div></div>'+
+    '<div class="fw-t-chips"><button type="button" data-pm-sig="gong" class="fw-t-chip active">Гонг</button><button type="button" data-pm-sig="bowl" class="fw-t-chip">Чаша</button><button type="button" data-pm-sig="chime" class="fw-t-chip">Перезвон</button><button type="button" data-pm-sig="pulse" class="fw-t-chip">Пульс</button></div></div>'+
+    '<div class="fw-t-vol"><span>Громкость сигнала</span><input type="range" data-role="sig-vol" min="0" max="100" value="80"><span class="fw-t-vval" data-role="sig-vol-lbl">80%</span></div>'+
+    '<div class="fw-t-sets">'+
+      '<div class="fw-t-srow"><span>Интервалы:</span><div class="fw-t-sgrp"><button type="button" data-pr="15-3-10">15 / 3 / 10</button><button type="button" data-pr="25-5-15" class="pomo-active">25 / 5 / 15</button><button type="button" data-pr="50-10-20">50 / 10 / 20</button></div></div>'+
+      '<div class="fw-t-srow" style="visibility:hidden" aria-hidden="true"><span>&nbsp;</span><div class="fw-t-sgrp"><button type="button">&nbsp;</button></div></div>'+
+    '</div>'+
     '<div class="fw-t-log" data-role="log"></div></div>';
 
   dom.mode=container.querySelector('[data-role="mode"]');
