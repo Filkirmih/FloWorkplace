@@ -342,8 +342,8 @@ body.is-dragging-widget .fw-board:not(.is-locked) .fw-gap-slot {
 }
 
 .fw-widget.is-wide-card.is-flex-panel {
-  height: clamp(210px, 34vh, 300px) !important;
-  min-height: 200px !important;
+  height: calc(clamp(185px, 28vh, 255px) * var(--wide-weight, 1)) !important;
+  min-height: 175px !important;
 }
 
 /* Режим раскрытого окна поверх стола */
@@ -492,18 +492,37 @@ body.is-dragging-widget .fw-board:not(.is-locked) .fw-gap-slot {
   text-overflow: ellipsis;
 }
 
+/* Цветной бейдж текущего формата карточки: Пульт / Рабочий / Полный */
 .fw-condensed-pill {
-  display: none;
+  display: inline-block;
   font-size: 10px;
-  color: var(--work);
-  background: rgba(91, 155, 213, .16);
+  font-weight: 600;
   padding: 1px 6px;
   border-radius: 6px;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
-.fw-widget[data-size="mini"]:not(.is-expanded-overlay) .fw-condensed-pill {
-  display: inline-block;
+.fw-widget[data-size="mini"] .fw-condensed-pill {
+  color: #7dd3fc;
+  background: rgba(56, 189, 248, .18);
+  border: 1px solid rgba(56, 189, 248, .35);
+}
+
+.fw-widget[data-size="normal"] .fw-condensed-pill {
+  color: #8ce0b3;
+  background: rgba(104, 184, 142, .18);
+  border: 1px solid rgba(104, 184, 142, .35);
+}
+
+.fw-widget[data-size="full"] .fw-condensed-pill {
+  color: #d8b4fe;
+  background: rgba(167, 139, 250, .18);
+  border: 1px solid rgba(167, 139, 250, .35);
+}
+
+.fw-board.is-locked .fw-condensed-pill {
+  display: none !important;
 }
 
 .fw-w-actions {
