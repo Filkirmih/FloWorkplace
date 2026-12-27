@@ -23,174 +23,166 @@
   let rafId = null;
   let lastFrameTime = 0;
 
-  // --- Мультяшная озвучка (Web Audio формантный синтезатор "симлиш") ---
-  let voiceCtx = null;
   let lastSpokenKey = '';
-  let activeSpeechText = '';
-  let speechBubbleTimer = null;
+  let activeCallBadge = '';
+  let callBadgeTimer = null;
+  let cachedVoices = [];
+  let acCtx = null;
 
-  const GIBBERISH_BANK = {
-    start: [
-      'Ба-да-бу-ди! Погнали!',
-      'Ти-ка-та-ка, кофе-брейк!',
-      'Шу-би-ду-ба, старт!'
-    ],
-    lunch: [
-      'Ням-ням-бу-ди! Обед!',
-      'Ом-ном-ном, пора поесть!',
-      'Ку-ка-ба-ра, пауза!'
-    ],
-    event: [
-      'Эй-о! Бип-боп, встреча!',
-      'Та-ра-рам! Пора на созвон!',
-      'Дзынь-дзынь, важный этап!'
-    ],
-    end: [
-      'Уи-и-и-ха! Домой!',
-      'Йе-ху-у! Ба-на-на-а!',
-      'Фу-у-ух! Свобода-а!'
-    ],
-    poke: [
-      'Эй! Хе-хе, не щекочи!',
-      'О-ля-ля! Я в потоке!',
-      'Бу-ди-бу! Работаем!'
-    ]
+  const NON_HUMAN_LEXICON = {
+    start:   { urgent: false, word: 'Бэ-лло! Ла-бу-да!',        badge: '🚀 Старт смены' },
+    lunch:   { urgent: true,  word: 'Па-па-я-я! Ням-ба-на-на!', badge: '🍲 Пора на обед!' },
+    meeting: { urgent: true,  word: 'Би-до! Би-до! Ту-лу-ла!',  badge: '📅 Встреча / Совещание!' },
+    end:     { urgent: true,  word: 'Уи-и-и-ха! Чао-ба-мби-но!',badge: '🏁 Смена окончена!' },
+    poke:    { urgent: false, word: 'Пу-па-йе? Хи-хи!',         badge: '' }
   };
 
-  function ensureVoiceCtx() {
-    if (!voiceCtx) {
-      const AC = window.AudioContext || window.webkitAudioContext;
-      if (AC) voiceCtx = new AC();
+  function refreshVoices() {
+    if ('speechSynthesis' in window) {
+      cachedVoices = window.speechSynthesis.getVoices() || [];
     }
-    if (voiceCtx && voiceCtx.state === 'suspended') {
-      voiceCtx.resume().catch(() => {});
-    }
-    return voiceCtx;
+  }
+  if ('speechSynthesis' in window) {
+    refreshVoices();
+    window.speechSynthesis.onvoiceschanged = refreshVoices;
   }
 
-  function showSpeechBubble(text, durationMs = 3400) {
-    activeSpeechText = text;
-    clearTimeout(speechBubbleTimer);
-    const bubbleEl = rootEl?.querySelector('.sw-speech-bubble');
-    if (bubbleEl) {
-      bubbleEl.textContent = text;
-      bubbleEl.classList.add('show');
+  function pickVoiceForGender(gender) {
+    if (!cachedVoices.length) refreshVoices();
+    const ru = cachedVoices.filter(v => /ru/i.test(v.lang));
+    const pool = ru.length ? ru : cachedVoices;
+    if (!pool.length) return null;
+
+    const femaleRx = /(irina|svetlana|milena|elena|anna|katya|female|woman|zira|victoria|samantha|google русский)/i;
+    const maleRx = /(dmitry|pavel|maxim|yuri|ivan|alex|male|man|david|mark|daniel)/i;
+
+    if (gender === 'female') {
+      return pool.find(v => femaleRx.test(v.name)) || pool[0];
     }
-    speechBubbleTimer = setTimeout(() => {
-      activeSpeechText = '';
-      const el = rootEl?.querySelector('.sw-speech-bubble');
-      if (el) el.classList.remove('show');
+    return pool.find(v => maleRx.test(v.name)) || pool.find(v => !femaleRx.test(v.name)) || pool[0];
+  }
+  function showCallBadge(text, durationMs = 4500) {
+    if (!text) return;
+    activeCallBadge = text;
+    clearTimeout(callBadgeTimer);
+    const el = rootEl?.querySelector('.sw-call-badge');
+    if (el) {
+      el.textContent = text;
+      el.classList.add('show');
+    }
+    callBadgeTimer = setTimeout(() => {
+      activeCallBadge = '';
+      const badgeEl = rootEl?.querySelector('.sw-call-badge');
+      if (badgeEl) badgeEl.classList.remove('show');
     }, durationMs);
   }
 
-  function speakCartoon(kind = 'event', force = false) {
-    if (!state.voiceEnabled && !force) return;
-    const phrases = GIBBERISH_BANK[kind] || GIBBERISH_BANK.event;
-    const phrase = phrases[Math.floor(Math.random() * phrases.length)];
-    showSpeechBubble('🗣️ ' + phrase, kind === 'end' ? 4200 : 3200);
+  function speakFallbackAnimalCrossing(word, isUrgent) {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return;
+    if (!acCtx) acCtx = new Ctx();
+    if (acCtx.state === 'suspended') acCtx.resume().catch(() => {});
 
-    // Поворачиваем голову персонажа на пользователя во время крика
-    phys.lookHold = Math.max(phys.lookHold, 2.2);
-    phys.mouthTalkTimer = kind === 'end' ? 1.45 : 0.95;
+    const isF = state.gender === 'female';
+    const baseFreq = isF ? 310 : 145;
+    const chars = word.replace(/[^а-яА-Яa-zA-Z]/g, '').slice(0, isUrgent ? 15 : 9);
+    let t = acCtx.currentTime + 0.02;
 
-    // Мягко приглушаем фоновую музыку/радио на время выкрика
-    window.FlowWorkspace?.emit('media:duck', { hold: 1900 });
-    window.FlowMedia?.duck?.(1900);
+    for (let i = 0; i < chars.length; i++) {
+      const ch = chars[i].toLowerCase();
+      const isVowel = /[аеёиоуыэюяaeiouy]/.test(ch);
+      const dur = isVowel ? 0.072 : 0.038;
+      const osc = acCtx.createOscillator();
+      const lp = acCtx.createBiquadFilter();
+      const gain = acCtx.createGain();
 
-    const ac = ensureVoiceCtx();
-    if (!ac) return;
+      osc.type = 'triangle';
+      const pitchShift = isUrgent && i >= chars.length - 3
+        ? 1.26
+        : (0.94 + ((ch.charCodeAt(0) % 7) * 0.035));
+      osc.frequency.setValueAtTime(baseFreq * pitchShift, t);
+      osc.frequency.linearRampToValueAtTime(baseFreq * pitchShift * 1.07, t + dur);
 
-    const isFemale = state.gender === 'female';
-    const baseFreq = isFemale ? 275 : 168;
-    const syllableCount = kind === 'end' ? 7 : kind === 'poke' ? 4 : 6;
-    const now = ac.currentTime + 0.03;
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(isF ? 1120 : 680, t);
 
-    // Формантный фильтр для узнаваемого мультяшного тембра
-    const formant1 = ac.createBiquadFilter();
-    formant1.type = 'bandpass';
-    formant1.frequency.setValueAtTime(isFemale ? 980 : 720, now);
-    formant1.Q.setValueAtTime(2.6, now);
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.linearRampToValueAtTime(isUrgent ? 0.28 : 0.20, t + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
 
-    const formant2 = ac.createBiquadFilter();
-    formant2.type = 'peaking';
-    formant2.frequency.setValueAtTime(isFemale ? 2350 : 1850, now);
-    formant2.gain.setValueAtTime(8, now);
-
-    const masterGain = ac.createGain();
-    masterGain.gain.setValueAtTime(0.26, now);
-
-    formant1.connect(formant2);
-    formant2.connect(masterGain);
-    masterGain.connect(ac.destination);
-
-    let cursor = now;
-    for (let i = 0; i < syllableCount; i++) {
-      const isLast = i === syllableCount - 1;
-      const dur = isLast && kind === 'end' ? 0.34 : (0.09 + Math.random() * 0.055);
-      const pitchMult = isLast
-        ? (kind === 'end' ? 1.48 : 1.28)
-        : (0.88 + Math.random() * 0.42);
-      const fStart = baseFreq * pitchMult;
-      const fEnd = isLast && kind === 'end' ? fStart * 1.25 : fStart * (0.92 + Math.random() * 0.24);
-
-      const osc = ac.createOscillator();
-      const subOsc = ac.createOscillator();
-      const env = ac.createGain();
-
-      osc.type = 'sawtooth';
-      subOsc.type = 'triangle';
-
-      osc.frequency.setValueAtTime(fStart, cursor);
-      osc.frequency.exponentialRampToValueAtTime(Math.max(70, fEnd), cursor + dur);
-
-      subOsc.frequency.setValueAtTime(fStart * 0.5, cursor);
-      subOsc.frequency.exponentialRampToValueAtTime(Math.max(40, fEnd * 0.5), cursor + dur);
-
-      // Меняем гласную форманту на каждом слоге (а-у-и-о-э)
-      const vowels = isFemale ? [850, 1250, 2100, 950, 1650] : [620, 950, 1750, 740, 1320];
-      formant1.frequency.setValueAtTime(vowels[i % vowels.length], cursor);
-
-      env.gain.setValueAtTime(0.0001, cursor);
-      env.gain.linearRampToValueAtTime(0.85, cursor + 0.018);
-      env.gain.exponentialRampToValueAtTime(0.0001, cursor + dur);
-
-      osc.connect(env);
-      subOsc.connect(env);
-      env.connect(formant1);
-
-      osc.start(cursor);
-      subOsc.start(cursor);
-      osc.stop(cursor + dur + 0.02);
-      subOsc.stop(cursor + dur + 0.02);
-
-      cursor += dur + (isLast ? 0 : 0.028);
+      osc.connect(lp);
+      lp.connect(gain);
+      gain.connect(acCtx.destination);
+      osc.start(t);
+      osc.stop(t + dur + 0.01);
+      t += dur + 0.016;
     }
   }
 
-  function checkMilestoneVoiceTriggers(metrics) {
+  function speakHero(kind = 'poke', force = false, customTitle = '') {
+    const entry = NON_HUMAN_LEXICON[kind] || NON_HUMAN_LEXICON.poke;
+    if (entry.badge || customTitle) {
+      showCallBadge(customTitle || entry.badge, entry.urgent ? 5000 : 3200);
+    }
+
+    phys.lookHold = Math.max(phys.lookHold, entry.urgent ? 3.2 : 1.8);
+    phys.mouthTalkTimer = entry.urgent ? 2.0 : 1.0;
+
+    if (!state.voiceEnabled && !force) return;
+
+    window.FlowWorkspace?.emit('media:duck', { hold: 2200 });
+    window.FlowMedia?.duck?.(2200);
+
+    if ('speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(entry.word);
+      const voice = pickVoiceForGender(state.gender);
+      if (voice) utter.voice = voice;
+      utter.lang = 'ru-RU';
+      utter.pitch = state.gender === 'female' ? 1.58 : 0.96;
+      utter.rate = entry.urgent ? 1.16 : 1.10;
+      utter.volume = 1.0;
+      utter.onend = () => { phys.mouthTalkTimer = 0; };
+      utter.onerror = () => speakFallbackAnimalCrossing(entry.word, entry.urgent);
+      window.speechSynthesis.speak(utter);
+    } else {
+      speakFallbackAnimalCrossing(entry.word, entry.urgent);
+    }
+  }
+
+  function sendSystemCallNotif(title, body) {
+    if (!('Notification' in window) || Notification.permission !== 'granted') return;
+    try {
+      const n = new Notification(title, { body, tag: 'flow-shift-milestone', renotify: true });
+      n.onclick = () => { window.focus(); n.close(); };
+    } catch (e) {}
+  }
+
+  function checkMilestoneTriggers(metrics) {
     if (!state.visible || !metrics) return;
     const now = new Date();
     const todayTag = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}`;
 
     for (const ms of metrics.milestones) {
-      // Если веха наступила прямо сейчас (в пределах текущей минуты: diffMin === 0)
       if (ms.diffMin === 0) {
         const triggerKey = `${todayTag}_${ms.id}_${ms.time}`;
         if (lastSpokenKey !== triggerKey) {
           lastSpokenKey = triggerKey;
-          const kind = ms.id === 'sys_end'
-            ? 'end'
-            : ms.id === 'sys_lunch'
-              ? 'lunch'
-              : ms.id === 'sys_start'
-                ? 'start'
-                : 'event';
-          speakCartoon(kind, false);
+          const kind = ms.id === 'sys_end' ? 'end'
+            : ms.id === 'sys_lunch' ? 'lunch'
+            : ms.id === 'sys_start' ? 'start' : 'meeting';
+          const label = `${ms.icon} ${ms.title} (${ms.time})`;
+          speakHero(kind, false, label);
+          if (kind === 'lunch' || kind === 'meeting' || kind === 'end') {
+            sendSystemCallNotif(label, ms.desc);
+          }
         }
         break;
       }
     }
   }
+  const EGG_TYPES = ['ufo', 'superman', 'banana', 'dance', 'moonwalk', 'butterfly', 'sleep'];
+  const EGG_DURS = { ufo: 4.2, superman: 3.4, banana: 3.4, dance: 3.0, moonwalk: 3.2, butterfly: 3.4, sleep: 3.0 };
 
   const phys = {
     walkPhase: 0,
@@ -204,8 +196,20 @@
     lookHold: 0,
     mouthTalkTimer: 0,
     wink: 0,
-    steam: []
+    steam: [],
+    egg: null,
+    eggTime: 0,
+    eggDur: 0,
+    nextEggTimer: 160 + Math.random() * 120
   };
+
+  function triggerEasterEgg(type = null) {
+    const chosen = type || EGG_TYPES[Math.floor(Math.random() * EGG_TYPES.length)];
+    phys.egg = chosen;
+    phys.eggTime = 0;
+    phys.eggDur = EGG_DURS[chosen] || 3.0;
+  }
+
   function loadState() {
     try {
       const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
@@ -231,38 +235,18 @@
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
   }
 
-  function isValidTime(str) {
-    return typeof str === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(str);
-  }
-
-  function timeToMin(str) {
-    const [h, m] = String(str || '00:00').split(':').map(Number);
-    return (h || 0) * 60 + (m || 0);
-  }
-
+  function isValidTime(str) { return typeof str === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(str); }
+  function timeToMin(str) { const [h, m] = String(str || '00:00').split(':').map(Number); return (h || 0) * 60 + (m || 0); }
   function formatDurationMin(totalMin) {
-    const abs = Math.abs(Math.round(totalMin));
-    const h = Math.floor(abs / 60);
-    const m = abs % 60;
+    const abs = Math.abs(Math.round(totalMin)), h = Math.floor(abs / 60), m = abs % 60;
     if (h > 0 && m > 0) return `${h} ч ${m} мин`;
-    if (h > 0) return `${h} ч`;
-    return `${m} мин`;
+    return h > 0 ? `${h} ч` : `${m} мин`;
   }
-
   function esc(str) {
-    return String(str || '').replace(/[&<>"']/g, m => ({
-      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
-    }[m]));
+    return String(str || '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
   }
-
-  function lerp(a, b, t) {
-    return a + (b - a) * Math.max(0, Math.min(1, t));
-  }
-
-  function smoothstep(e0, e1, x) {
-    const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
-    return t * t * (3 - 2 * t);
-  }
+  function lerp(a, b, t) { return a + (b - a) * Math.max(0, Math.min(1, t)); }
+  function smoothstep(e0, e1, x) { const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t); }
 
   function injectStyles() {
     if (document.getElementById('fw-shiftwalk-styles')) return;
@@ -272,9 +256,6 @@
       'body.has-shift-walk .fw-shell{height:calc(100% - 68px)!important}',
       '.sw-dock{position:fixed;left:14px;right:14px;bottom:10px;height:58px;z-index:1200;max-width:1920px;margin:0 auto;background:var(--card);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid var(--brd);border-radius:16px;box-shadow:0 8px 24px rgba(0,0,0,.36);display:flex;align-items:center;gap:14px;padding:0 14px;user-select:none}',
       '.sw-dock.is-hidden{display:none!important}',
-      '.sw-restore-pill{position:fixed;right:16px;bottom:10px;z-index:1200;height:28px;padding:0 11px;border-radius:10px;background:var(--card);backdrop-filter:blur(12px);border:1px solid var(--brd);color:var(--muted);font-size:11px;display:none;align-items:center;gap:6px;box-shadow:0 4px 14px rgba(0,0,0,.35)}',
-      '.sw-restore-pill.show{display:inline-flex}',
-      '.sw-restore-pill:hover{color:var(--text);border-color:rgba(255,255,255,.22)}',
       '.sw-info{display:flex;align-items:center;gap:10px;flex-shrink:0;min-width:185px}',
       '.sw-stat{display:flex;flex-direction:column;gap:1px;text-align:left}',
       '.sw-stat-main{font-size:12px;font-weight:600;color:var(--text);font-variant-numeric:tabular-nums;display:flex;align-items:center;gap:6px}',
@@ -295,11 +276,9 @@
       '.sw-pole{width:2px;height:13px;background:rgba(255,255,255,.28);border-radius:1px}',
       '.sw-post.is-passed .sw-pole{background:rgba(104,184,142,.55)}',
       '.sw-walker{position:absolute;bottom:1px;transform:translateX(-50%);z-index:5;pointer-events:auto;cursor:pointer;transition:left .8s linear;display:flex;flex-direction:column;align-items:center}',
-      '.sw-walker canvas{display:block;pointer-events:none}',
-      '.sw-mood-bubble{position:absolute;bottom:56px;white-space:nowrap;font-size:10px;padding:3px 8px;border-radius:8px;background:rgba(15,20,30,.94);border:1px solid rgba(255,255,255,.16);color:var(--text);opacity:0;transform:translateY(4px);pointer-events:none;transition:opacity .2s,transform .2s;box-shadow:0 6px 18px rgba(0,0,0,.45)}',
-      '.sw-walker:hover .sw-mood-bubble{opacity:1;transform:translateY(0)}',
-      '.sw-speech-bubble{position:absolute;bottom:58px;white-space:nowrap;font-size:11px;font-weight:600;padding:4px 10px;border-radius:11px;background:linear-gradient(135deg,rgba(91,155,213,.96),rgba(104,184,142,.96));color:#0d1015;opacity:0;transform:translateY(6px) scale(.92);pointer-events:none;transition:opacity .22s,transform .22s;box-shadow:0 8px 22px rgba(0,0,0,.5);z-index:8}',
-      '.sw-speech-bubble.show{opacity:1;transform:translateY(0) scale(1)}',
+      '.sw-walker canvas{display:block;pointer-events:none;overflow:visible}',
+      '.sw-call-badge{position:absolute;bottom:66px;white-space:nowrap;font-size:11px;font-weight:600;padding:4px 10px;border-radius:10px;background:linear-gradient(135deg,#fbbf24,#f87171);color:#120808;opacity:0;transform:translateY(5px);pointer-events:none;transition:opacity .22s,transform .22s;box-shadow:0 8px 22px rgba(0,0,0,.5);z-index:8}',
+      '.sw-call-badge.show{opacity:1;transform:translateY(0)}',
       '.sw-pop{position:fixed;bottom:76px;z-index:9600;width:330px;max-width:calc(100vw - 28px);background:rgba(19,24,35,.98);backdrop-filter:blur(16px);border:1px solid rgba(255,255,255,.18);border-radius:18px;padding:14px 16px;box-shadow:0 18px 46px rgba(0,0,0,.72);display:flex;flex-direction:column;gap:10px;color:var(--text);font-size:12px}',
       '.sw-pop-hdr{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13.5px;font-weight:600}',
       '.sw-pop-close{width:26px;height:26px;border-radius:8px;background:rgba(255,255,255,.06);border:1px solid var(--brd);color:var(--muted);font-size:13px;display:flex;align-items:center;justify-content:center}',
@@ -324,7 +303,6 @@
     ].join('');
     document.head.appendChild(st);
   }
-
   function drawContinuousLimb(c, x1, y1, xm, ym, x2, y2, r1, rm, r2, colMain, colLight) {
     const a1 = Math.atan2(ym - y1, xm - x1);
     const a2 = Math.atan2(y2 - ym, x2 - xm);
@@ -370,6 +348,7 @@
     }
     c.restore();
   }
+
   function drawFemaleBackHair(c, hx, hy, tilt, ratio, look, groundY, crawl) {
     const hairMain = '#a8472a', hairDark = '#7c2f19';
     const stage1 = smoothstep(0.18, 0.45, ratio);
@@ -492,11 +471,6 @@
         c.strokeStyle = `rgba(99, 102, 241, ${(fatigue - 0.45) * 0.75})`; c.lineWidth = 1.0;
         c.beginPath(); c.arc(0, 1.15, 1.45 * scaleX, 0.2, Math.PI - 0.2); c.stroke();
       }
-      if (phys.wink > 0 && !isFarEye && phys.mouthTalkTimer <= 0) {
-        c.strokeStyle = '#1e293b'; c.lineWidth = 1.4;
-        c.beginPath(); c.arc(0, 0, 1.4 * scaleX, 0.1, Math.PI - 0.1); c.stroke();
-        c.restore(); return;
-      }
       if ((crawl || fatigue > 0.84) && phys.mouthTalkTimer <= 0) {
         c.strokeStyle = '#1e293b'; c.lineWidth = 1.35;
         c.beginPath(); c.moveTo(-1.3 * scaleX, -0.4); c.lineTo(1.3 * scaleX, 0.4); c.stroke();
@@ -508,11 +482,6 @@
         if (scaleX > 0.45) {
           c.fillStyle = '#ffffff';
           c.beginPath(); c.arc(0.35 * scaleX, -0.4, 0.45 * scaleX, 0, Math.PI * 2); c.fill();
-        }
-        if (isF && scaleX > 0.4) {
-          c.strokeStyle = '#1e293b'; c.lineWidth = 1.0;
-          const dir = isFarEye ? -1 : 1;
-          c.beginPath(); c.moveTo(dir * 0.9 * scaleX, -0.7); c.lineTo(dir * 1.8 * scaleX, -1.4); c.stroke();
         }
       }
       c.strokeStyle = hairMain; c.lineWidth = 1.3; c.lineCap = 'round';
@@ -528,27 +497,14 @@
     drawProjectedEye(yaw + 0.46, false);
     drawProjectedEye(yaw - 0.46, true);
 
-    if (rest || (look > 0.5 && fatigue < 0.3)) {
-      c.fillStyle = 'rgba(244, 63, 94, 0.30)';
-      c.beginPath(); c.ellipse(Math.sin(yaw + 0.46) * headR + 0.4, 1.4, 1.4, 0.8, 0, 0, Math.PI * 2); c.fill();
-      if (look > 0.55) {
-        c.beginPath(); c.ellipse(Math.sin(yaw - 0.46) * headR - 0.4, 1.4, 1.4, 0.8, 0, 0, Math.PI * 2); c.fill();
-      }
-    }
-
     const mouthX = Math.sin(yaw) * (headR * 0.82);
     c.strokeStyle = '#7c2d12'; c.lineWidth = 1.25;
     if (phys.mouthTalkTimer > 0) {
-      // Открытый анимированный рот во время мультяшного выкрика
       const openR = 1.1 + Math.abs(Math.sin(phys.breath * 9)) * 1.1;
       c.fillStyle = '#7c2d12';
-      c.beginPath();
-      c.ellipse(mouthX, 3.7, 1.45, openR, 0, 0, Math.PI * 2);
-      c.fill();
+      c.beginPath(); c.ellipse(mouthX, 3.7, 1.45, openR, 0, 0, Math.PI * 2); c.fill();
       c.fillStyle = '#fb7185';
-      c.beginPath();
-      c.ellipse(mouthX, 4.1, 0.9, openR * 0.5, 0, 0, Math.PI * 2);
-      c.fill();
+      c.beginPath(); c.ellipse(mouthX, 4.1, 0.9, openR * 0.5, 0, 0, Math.PI * 2); c.fill();
     } else if (rest) {
       c.beginPath(); c.arc(mouthX, 3.1, 1.6, 0.15, Math.PI - 0.15); c.stroke();
     } else if (crawl) {
@@ -569,16 +525,6 @@
       c.quadraticCurveTo(-3.6, -1.5, -3.2, 6.5);
       c.closePath();
       c.fill();
-
-      if (look > 0.45) {
-        c.save();
-        c.globalAlpha = smoothstep(0.45, 0.75, look);
-        c.beginPath();
-        c.moveTo(4.2, -4.5); c.quadraticCurveTo(7.8, -2.0, 7.2, 6.5);
-        c.lineTo(4.5, 6.5); c.quadraticCurveTo(4.8, 0.0, 3.2, -3.5);
-        c.closePath(); c.fill();
-        c.restore();
-      }
       c.strokeStyle = hairLight; c.lineWidth = 1.2; c.lineCap = 'round';
       c.beginPath(); c.moveTo(-4.8, -4.2); c.quadraticCurveTo(-1.0, -7.8, 4.2, -5.5); c.stroke();
     } else {
@@ -590,27 +536,22 @@
       c.quadraticCurveTo(-4.5, -3.2, -6.4, 2.0);
       c.closePath();
       c.fill();
-
       c.strokeStyle = hairLight; c.lineWidth = 1.2; c.lineCap = 'round';
       c.beginPath(); c.moveTo(-3.0, -6.8); c.quadraticCurveTo(1.5, -8.8, 5.5, -6.8); c.stroke();
     }
 
     const wave = Math.sin(phys.walkPhase * 1.6) * 1.1;
     c.strokeStyle = hairMain; c.fillStyle = hairMain; c.lineCap = 'round';
-
     if (mess1 > 0.05) {
       c.lineWidth = 1.25;
       c.beginPath();
       c.moveTo(-2.5, -7.8); c.quadraticCurveTo(-3.5, -9.8 - mess1 * 2.2 + wave * 0.4, -5.0 - mess1 * 1.5, -9.5 - mess1 * 1.5);
-      c.moveTo(3.2, -7.2); c.quadraticCurveTo(5.0, -9.0 - mess1 * 1.8 - wave * 0.4, 6.2 + mess1 * 1.2, -8.0 - mess1);
       c.stroke();
     }
     if (mess2 > 0.05) {
       c.lineWidth = 1.4;
       c.beginPath();
       c.moveTo(0.0, -8.2); c.quadraticCurveTo(1.0 + wave * 0.6, -11.5 - mess2 * 3.0, 2.8 + mess2 * 2, -11.0 - mess2 * 2.5);
-      c.moveTo(-5.5, -5.0); c.quadraticCurveTo(-8.5 - mess2 * 2.5, -6.5 + wave * 0.6, -9.5 - mess2 * 2, -4.0);
-      c.moveTo(1.5, -5.2); c.quadraticCurveTo(2.2, -3.8 - mess2 * 0.5, 0.8, -3.0);
       c.stroke();
     }
     if (mess3 > 0.05) {
@@ -620,24 +561,9 @@
       c.quadraticCurveTo(-0.5 + wave, -15.0 - mess3 * 4.0, 2.5, -7.8);
       c.quadraticCurveTo(6.5 + mess3 * 3.5, -13.5 - mess3 * 3.0 - wave, 5.2, -6.5);
       c.closePath(); c.fill();
-
-      c.lineWidth = 1.45;
-      c.beginPath();
-      c.moveTo(-1.0, -8.5); c.bezierCurveTo(-2.5, -14.0 - mess3 * 3, 1.5, -15.5 - mess3 * 4, -1.5 + wave, -17.0 - mess3 * 3);
-      c.moveTo(3.5, -7.5); c.quadraticCurveTo(8.5 + mess3 * 3, -11.0 - wave, 10.5 + mess3 * 2.5, -8.0);
-      c.moveTo(-6.0, -3.5); c.quadraticCurveTo(-10.5 - mess3 * 3, -3.0 + wave, -11.5 - mess3 * 2, 0.5);
-      c.stroke();
-    }
-
-    if (fatigue > 0.72 && !rest) {
-      c.fillStyle = '#38bdf8';
-      c.beginPath();
-      c.moveTo(-5.5, -2.5); c.quadraticCurveTo(-4.2, 0, -5.5, 0.8); c.quadraticCurveTo(-6.8, 0, -5.5, -2.5);
-      c.fill();
     }
     c.restore();
   }
-
   function drawOutfitTorso(c, hipX, hipY, midX, midY, shX, shY, slouch, fatigue, isF, hasJacket, rest) {
     const ang = Math.atan2(shY - hipY, shX - hipX) + Math.PI / 2;
     const len = Math.hypot(shX - hipX, shY - hipY);
@@ -674,29 +600,15 @@
         c.quadraticCurveTo(4.6, -len * 0.55, 2.0, 2.5);
         c.closePath();
         c.fill();
-
-        c.fillStyle = '#a78bfa';
-        c.beginPath();
-        c.moveTo(2.2, -len + 0.2);
-        c.quadraticCurveTo(4.8, -len * 0.65, 2.0, -len * 0.45);
-        c.closePath();
-        c.fill();
       } else {
         c.fillStyle = '#1e1b4b';
         c.beginPath(); c.roundRect(-4.6, -1.4, 9.2, 2.0, 1); c.fill();
-        c.fillStyle = '#fbbf24';
-        c.beginPath(); c.roundRect(1.8, -1.6, 2.2, 2.4, 0.8); c.fill();
-
         if (!rest) {
           c.fillStyle = '#312e81';
           c.beginPath();
-          c.moveTo(-4.8, 0.4);
-          c.quadraticCurveTo(0, 0.8, 4.8, 0.4);
-          c.quadraticCurveTo(5.2, 5.0, 4.2, 9.5);
-          c.quadraticCurveTo(0, 10.2, -4.2, 9.5);
-          c.quadraticCurveTo(-5.2, 5.0, -4.8, 0.4);
-          c.closePath();
-          c.fill();
+          c.moveTo(-4.8, 0.4); c.quadraticCurveTo(0, 0.8, 4.8, 0.4);
+          c.quadraticCurveTo(5.2, 5.0, 4.2, 9.5); c.quadraticCurveTo(0, 10.2, -4.2, 9.5);
+          c.quadraticCurveTo(-5.2, 5.0, -4.8, 0.4); c.closePath(); c.fill();
         }
       }
     } else {
@@ -712,12 +624,6 @@
       c.closePath();
       c.fill();
 
-      c.fillStyle = '#ffffff';
-      c.beginPath();
-      c.moveTo(1.4, -len + 0.2); c.quadraticCurveTo(3.8, -len + 0.4, 5.5, -len + 1.2); c.lineTo(3.0, -len + 3.6);
-      c.closePath();
-      c.fill();
-
       c.save();
       c.translate(3.3, -len + 1.6);
       c.rotate(phys.tieAngle + fatigue * 0.35);
@@ -730,16 +636,6 @@
 
       c.fillStyle = '#0f172a';
       c.beginPath(); c.roundRect(-5.0, -1.4, 10.0, 2.2, 1.1); c.fill();
-      c.fillStyle = '#94a3b8';
-      c.beginPath(); c.roundRect(2.0, -1.6, 2.4, 2.6, 0.8); c.fill();
-
-      if (fatigue > 0.55 && !hasJacket) {
-        c.fillStyle = '#e2e8f0';
-        c.beginPath();
-        c.moveTo(0.8, 0.8); c.quadraticCurveTo(3.4, 4.2, 5.2, 1.1);
-        c.closePath();
-        c.fill();
-      }
 
       if (hasJacket) {
         const gSuit = c.createLinearGradient(-7, -len, 7, 3);
@@ -754,21 +650,11 @@
         c.quadraticCurveTo(-1.8, 4.2, -5.8, 3.2);
         c.closePath();
         c.fill();
-
-        c.fillStyle = '#4f83cc';
-        c.beginPath();
-        c.moveTo(2.0, -len + 0.2);
-        c.quadraticCurveTo(4.8, -len * 0.6, 1.9, -len * 0.42);
-        c.closePath();
-        c.fill();
-
-        c.fillStyle = '#0f172a';
-        c.beginPath(); c.arc(2.4, -len * 0.32, 0.9, 0, Math.PI * 2); c.fill();
       }
     }
-
     c.restore();
   }
+
   function drawClothedArm(c, shX, shY, elbX, elbY, handX, handY, isF, hasJacket, isFront) {
     const colSkin = '#f5cbb4', colSkinHi = '#ffe4d4';
     const colSuit = isF ? '#7c3aed' : '#2b548e';
@@ -777,15 +663,11 @@
 
     if (hasJacket) {
       drawContinuousLimb(c, shX, shY, elbX, elbY, handX, handY, 3.3, 2.8, 2.4, colSuit, isFront ? colSuitHi : null);
-      c.fillStyle = '#ffffff';
-      c.beginPath(); c.arc(handX, handY, 2.2, 0, Math.PI * 2); c.fill();
       c.fillStyle = colSkin;
       c.beginPath(); c.arc(handX + 1.0, handY + 0.6, 2.1, 0, Math.PI * 2); c.fill();
     } else {
       drawContinuousLimb(c, elbX, elbY, (elbX + handX) * 0.5, (elbY + handY) * 0.5, handX, handY, 2.4, 2.1, 1.8, colSkin, isFront ? colSkinHi : null);
       drawContinuousLimb(c, shX, shY, (shX + elbX) * 0.5, (shY + elbY) * 0.5, elbX, elbY, 3.2, 3.0, 2.8, colShirt, '#ffffff');
-      c.fillStyle = isF ? '#e9d5ff' : '#cbd5e1';
-      c.beginPath(); c.arc(elbX, elbY, 2.9, 0, Math.PI * 2); c.fill();
       c.fillStyle = colSkin;
       c.beginPath(); c.arc(handX + 0.8, handY + 0.6, 2.0, 0, Math.PI * 2); c.fill();
     }
@@ -800,97 +682,256 @@
 
     const colLeg = isF ? '#2e2559' : '#1e293b';
     const colLegHi = isF ? '#4c3f8c' : '#475569';
-    const rThigh = isF ? 3.8 : 4.5;
-    const rKnee = isF ? 2.9 : 3.7;
-    const rAnkle = isF ? 2.1 : 2.9;
+    const rThigh = isF ? 3.8 : 4.5, rKnee = isF ? 2.9 : 3.7, rAnkle = isF ? 2.1 : 2.9;
     const colBag = isF ? '#e11d48' : '#b45309';
 
-    c.fillStyle = 'rgba(0,0,0,0.42)';
-    c.beginPath();
-    c.ellipse(centerX, groundY, lerp(12, 23, crawlBlend), 2.6, 0, 0, Math.PI * 2);
-    c.fill();
+    const egg = phys.egg;
+    const ep = egg ? Math.min(1, phys.eggTime / phys.eggDur) : 0;
 
-    if (isRest) {
-      const hipX = centerX - 3, hipY = groundY - 12;
-      const shX = hipX - 1, shY = hipY - 16;
-      const headX = shX + 1, headY = shY - 8.5;
+    let ufoLiftY = 0, ufoHidden = false, ufoActive = false, ufoHatchY = 12;
+    if (egg === 'ufo') {
+      ufoActive = true;
+      const ufoY = 8;
+      ufoHatchY = ufoY + 4;
+      let beamPower = 0;
 
-      if (isF) drawFemaleBackHair(c, headX, headY, 0.05, ratio, phys.lookAtUser, groundY, false);
+      if (ep < 0.34) {
+        const k = ep / 0.34;
+        beamPower = Math.sin(Math.min(1, k * 2) * Math.PI * 0.5);
+        ufoLiftY = -k * 52;
+      } else if (ep < 0.66) {
+        beamPower = 0.28 + Math.sin((ep - 0.34) * 26) * 0.14;
+        ufoHidden = true;
+      } else {
+        const k = (ep - 0.66) / 0.34;
+        beamPower = Math.cos(Math.max(0, (k - 0.5) * 2) * Math.PI * 0.5);
+        ufoLiftY = -(1 - k) * 52;
+      }
 
-      drawContinuousLimb(c, hipX - 1, hipY, hipX + 9, hipY + 3, hipX + 11, groundY - 2, rThigh, rKnee, rAnkle, colLeg, null);
-      drawShoe(c, hipX + 11, groundY - 2, 0.1, isF);
+      if (beamPower > 0.02) {
+        const grad = c.createLinearGradient(centerX, ufoHatchY, centerX, groundY);
+        grad.addColorStop(0, `rgba(74, 222, 128, ${beamPower * 0.45})`);
+        grad.addColorStop(1, 'rgba(74, 222, 128, 0)');
+        c.fillStyle = grad;
+        c.beginPath();
+        c.moveTo(centerX - 8, ufoHatchY); c.lineTo(centerX + 8, ufoHatchY);
+        c.lineTo(centerX + 20, groundY); c.lineTo(centerX - 20, groundY);
+        c.fill();
+      }
+    }
 
-      drawContinuousLimb(c, hipX + 1, hipY, hipX + 11, hipY + 2, hipX + 13, groundY - 2, rThigh, rKnee, rAnkle, colLeg, colLegHi);
-      drawShoe(c, hipX + 13, groundY - 2, 0, isF);
+    if (egg === 'superman') {
+      const lift = Math.sin(Math.min(1, ep * 5) * Math.PI * 0.5) * Math.sin(Math.min(1, (1 - ep) * 5) * Math.PI * 0.5) * 14;
+      const flyY = groundY - 18 - lift;
+      const flyX = centerX + Math.sin(ep * Math.PI) * 10;
 
-      drawOutfitTorso(c, hipX, hipY, hipX, hipY - 8, shX, shY, 0, 0, isF, false, true);
-      drawHead(c, headX, headY, 0.05 + Math.sin(phys.breath) * 0.03, ratio, isF, true, false);
+      c.fillStyle = 'rgba(0,0,0,0.3)';
+      c.beginPath(); c.ellipse(flyX, groundY, 14, 2.0, 0, 0, Math.PI * 2); c.fill();
 
-      const elbX = shX + 3, elbY = shY + 7.5;
-      const handX = shX + 10.5, handY = shY + 6.5;
-      drawClothedArm(c, shX, shY + 1.5, elbX, elbY, handX, handY, isF, false, true);
+      c.save();
+      c.translate(flyX, flyY);
+      const angle = Math.sin(Math.min(1, ep * 4) * Math.PI * 0.5) * Math.sin(Math.min(1, (1 - ep) * 4) * Math.PI * 0.5) * 1.48;
+      c.rotate(angle);
 
-      c.fillStyle = '#68b88e';
-      c.beginPath(); c.roundRect(handX + 1, handY - 4, 6, 6.5, 1.5); c.fill();
-      phys.steam.forEach(p => {
-        c.fillStyle = `rgba(255,255,255,${p.alpha * 0.65})`;
-        c.beginPath(); c.arc(handX + 4 + p.x, handY - 6 - p.y, p.r, 0, Math.PI * 2); c.fill();
-      });
+      const capeWave = Math.sin(ep * 38) * 3.0;
+      c.fillStyle = '#dc2626';
+      c.beginPath();
+      c.moveTo(-4, -14);
+      c.quadraticCurveTo(-15, -2 + capeWave, -20, 12 - capeWave);
+      c.lineTo(-8, 10 + capeWave * 0.5);
+      c.quadraticCurveTo(-8, -2, -2, -13);
+      c.closePath();
+      c.fill();
+
+      drawContinuousLimb(c, 0, 0, 0, 10, 0, 19, rThigh, rKnee, rAnkle, colLeg, colLegHi);
+      drawShoe(c, 0, 19, 0.2, isF);
+      drawOutfitTorso(c, 0, 0, 0, -8, 0, -16, 0, 0, isF, hasJacket, false);
+      drawClothedArm(c, -2, -14, -3, -7, -3, 0, isF, hasJacket, false);
+      drawHead(c, 1, -24.5, -0.35, 0, isF, false, false);
+      drawClothedArm(c, 1, -15, 2, -24, 3, -32, isF, hasJacket, true);
+
+      c.restore();
       return;
     }
 
-    if (crawlBlend > 0.5) {
-      const ph = phys.walkPhase * 0.65;
-      const bodyY = groundY - 12.5 + Math.sin(ph * 2) * 1.1;
-      const hipX = centerX - 11, shX = centerX + 7.5;
-      const headX = shX + 9, headY = bodyY + 1.5;
+    const drawUfoSaucer = () => {
+      if (!ufoActive) return;
+      const ufoY = 8;
+      c.fillStyle = '#94a3b8';
+      c.beginPath(); c.ellipse(centerX, ufoY + 3, 16, 4.5, 0, 0, Math.PI * 2); c.fill();
+      c.fillStyle = '#38bdf8';
+      c.beginPath(); c.arc(centerX, ufoY + 1.5, 7, Math.PI, 0); c.fill();
+      [-9, 0, 9].forEach((ox, idx) => {
+        c.fillStyle = Math.sin(ep * 30 + idx) > 0 ? '#facc15' : '#4ade80';
+        c.beginPath(); c.arc(centerX + ox, ufoY + 3.5, 1.4, 0, Math.PI * 2); c.fill();
+      });
+    };
 
-      if (isF) drawFemaleBackHair(c, headX, headY, 0.28, ratio, 0.12, groundY, true);
-
-      const knee1X = hipX - 4 + Math.sin(ph) * 4, knee1Y = groundY - 3;
-      drawContinuousLimb(c, hipX, bodyY + 1, knee1X, knee1Y, knee1X - 7, groundY - 2, rThigh, rKnee, rAnkle, colLeg, null);
-      drawShoe(c, knee1X - 7, groundY - 2, -0.3, isF);
-
-      const knee2X = hipX - 2 - Math.sin(ph) * 4, knee2Y = groundY - 2.5;
-      drawContinuousLimb(c, hipX + 1, bodyY + 1, knee2X, knee2Y, knee2X - 7, groundY - 2, rThigh, rKnee, rAnkle, colLeg, colLegHi);
-      drawShoe(c, knee2X - 7, groundY - 2, -0.3, isF);
-
-      drawOutfitTorso(c, hipX, bodyY, (hipX + shX) / 2, bodyY, shX, bodyY - 1, 1.4, 1.0, isF, false, false);
-
-      c.save();
-      c.translate((hipX + shX) / 2 - 2, bodyY - 6);
-      c.rotate(-0.1 + Math.sin(ph) * 0.06);
-      c.fillStyle = colBag;
-      c.beginPath(); c.roundRect(-5, -3.5, 10, 6.5, 2.5); c.fill();
+    if (ufoHidden) {
+      drawUfoSaucer();
+      return;
+    }
+    if (egg === 'banana') {
+      const bx = centerX - 5 + ep * 28;
+      const by = groundY - 2 - Math.sin(Math.min(1, ep * 1.4) * Math.PI) * 14;
+      c.save(); c.translate(bx, by); c.rotate(ep * 11);
+      c.strokeStyle = '#facc15'; c.lineWidth = 2.2; c.lineCap = 'round';
+      c.beginPath(); c.arc(0, 0, 4.5, 0.2, Math.PI - 0.2); c.stroke();
       c.restore();
 
-      const hand1X = shX + 6.5 - Math.sin(ph) * 5;
-      drawClothedArm(c, shX, bodyY + 1, shX + 3, bodyY + 5, hand1X, groundY - 2.2, isF, false, false);
-      const hand2X = shX + 6.5 + Math.sin(ph) * 5;
-      drawClothedArm(c, shX, bodyY + 1, shX + 3, bodyY + 5, hand2X, groundY - 2.2, isF, false, true);
+      let fallAngle = 0, fallLift = 0, standEffort = 0;
+      if (ep < 0.18) {
+        const k = ep / 0.18;
+        fallAngle = -(k * k) * (Math.PI * 0.48);
+        fallLift = -Math.sin(k * Math.PI) * 5;
+      } else if (ep < 0.58) {
+        fallAngle = -Math.PI * 0.48;
+      } else {
+        const k = (ep - 0.58) / 0.42;
+        const ease = k * k * (3 - 2 * k);
+        fallAngle = -(1 - ease) * (Math.PI * 0.48);
+        standEffort = Math.sin(k * Math.PI);
+      }
 
+      c.fillStyle = 'rgba(0,0,0,0.42)';
+      c.beginPath();
+      c.ellipse(centerX - Math.abs(fallAngle) * 8, groundY, 10 + Math.abs(fallAngle) * 7, 2.4, 0, 0, Math.PI * 2);
+      c.fill();
+
+      if (ep >= 0.18 && ep < 0.62) {
+        for (let s = 0; s < 3; s++) {
+          const sa = ep * 14 + (s * Math.PI * 2) / 3;
+          const sx = centerX - 28 + Math.cos(sa) * 6;
+          const sy = groundY - 12 + Math.sin(sa) * 2.5;
+          c.fillStyle = '#fde047';
+          c.beginPath(); c.arc(sx, sy, 1.3, 0, Math.PI * 2); c.fill();
+        }
+      }
+
+      c.save();
+      c.translate(centerX, groundY - 3 + fallLift);
+      c.rotate(fallAngle);
+
+      const hipY = -17.5;
+      const shY = hipY - 16;
+      const legKick = ep < 0.25 ? Math.sin((ep / 0.25) * Math.PI) * 0.55 : 0;
+      drawContinuousLimb(c, 0, hipY, Math.sin(legKick) * 9, hipY + 9, Math.sin(legKick) * 17, 0, rThigh, rKnee, rAnkle, colLeg, colLegHi);
+      drawShoe(c, Math.sin(legKick) * 17, 0, legKick, isF);
+
+      drawOutfitTorso(c, 0, hipY, 0, hipY - 8, 0, shY, 0, 0, isF, hasJacket, false);
+      drawHead(c, 1, shY - 8.5, 0.1, 0.85, isF, false, false);
+
+      if (standEffort > 0.1) {
+        drawClothedArm(c, 0, shY + 2, -6 * standEffort, shY + 9, -11 * standEffort, shY + 17, isF, hasJacket, true);
+      } else {
+        drawClothedArm(c, 0, shY + 2, 5, shY + 8, 9, shY + 14, isF, hasJacket, true);
+      }
+
+      c.restore();
+      return;
+    }
+
+    let extraY = ufoLiftY, dirX = 1, shiftX = 0, extraRot = 0;
+    if (egg === 'dance') {
+      extraY = -Math.abs(Math.sin(ep * Math.PI * 8)) * 4.0;
+      c.fillStyle = '#38bdf8'; c.font = 'bold 10px sans-serif';
+      c.fillText('♪', centerX - 15, groundY - 32 - ((ep * 32) % 14));
+      c.fillStyle = '#f472b6';
+      c.fillText('♫', centerX + 12, groundY - 35 - (((ep + 0.3) * 32) % 14));
+    } else if (egg === 'moonwalk') {
+      dirX = -1;
+      shiftX = Math.sin(ep * Math.PI) * 7;
+    } else if (egg === 'sleep') {
+      extraRot = ep < 0.75 ? ep * 0.48 : (1 - ep) * 0.48;
+      if (ep < 0.72) {
+        c.fillStyle = '#93c5fd'; c.font = 'bold 9.5px sans-serif';
+        c.fillText('Zzz', centerX + 9, groundY - 38 - ep * 10);
+      }
+    } else if (egg === 'butterfly') {
+      const bfx = centerX + 15 + Math.sin(ep * 12) * 7;
+      const bfy = groundY - 32 + Math.cos(ep * 9) * 6;
+      const flap = Math.abs(Math.sin(ep * 35)) * 3.5 + 1;
+      c.fillStyle = '#f472b6';
+      c.beginPath(); c.ellipse(bfx - 2, bfy, flap, 2.5, -0.3, 0, Math.PI * 2); c.fill();
+      c.beginPath(); c.ellipse(bfx + 2, bfy, flap, 2.5, 0.3, 0, Math.PI * 2); c.fill();
+    }
+
+    if (!ufoActive) {
+      c.fillStyle = 'rgba(0,0,0,0.42)';
+      c.beginPath();
+      c.ellipse(centerX + shiftX, groundY, lerp(12, 23, crawlBlend), 2.6, 0, 0, Math.PI * 2);
+      c.fill();
+    }
+
+    c.save();
+    if (ufoActive) {
+      c.beginPath();
+      c.rect(0, ufoHatchY, canvasEl.width, canvasEl.height);
+      c.clip();
+    }
+
+    c.translate(centerX + shiftX, groundY + extraY);
+    c.scale(dirX, 1);
+    c.rotate(extraRot);
+    const localGroundY = 0;
+
+    if (isRest && !egg) {
+      const hipX = -3, hipY = localGroundY - 12;
+      const shX = hipX - 1, shY = hipY - 16;
+      const headX = shX + 1, headY = shY - 8.5;
+
+      if (isF) drawFemaleBackHair(c, headX, headY, 0.05, ratio, phys.lookAtUser, localGroundY, false);
+      drawContinuousLimb(c, hipX - 1, hipY, hipX + 9, hipY + 3, hipX + 11, localGroundY - 2, rThigh, rKnee, rAnkle, colLeg, null);
+      drawShoe(c, hipX + 11, localGroundY - 2, 0.1, isF);
+      drawContinuousLimb(c, hipX + 1, hipY, hipX + 11, hipY + 2, hipX + 13, localGroundY - 2, rThigh, rKnee, rAnkle, colLeg, colLegHi);
+      drawShoe(c, hipX + 13, localGroundY - 2, 0, isF);
+      drawOutfitTorso(c, hipX, hipY, hipX, hipY - 8, shX, shY, 0, 0, isF, false, true);
+      drawHead(c, headX, headY, 0.05 + Math.sin(phys.breath) * 0.03, ratio, isF, true, false);
+      drawClothedArm(c, shX, shY + 1.5, shX + 3, shY + 7.5, shX + 10.5, shY + 6.5, isF, false, true);
+      c.fillStyle = '#68b88e';
+      c.beginPath(); c.roundRect(shX + 11.5, shY + 2.5, 6, 6.5, 1.5); c.fill();
+      c.restore();
+      return;
+    }
+
+    if (crawlBlend > 0.5 && !egg) {
+      const ph = phys.walkPhase * 0.65;
+      const bodyY = localGroundY - 12.5 + Math.sin(ph * 2) * 1.1;
+      const hipX = -11, shX = 7.5;
+      const headX = shX + 9, headY = bodyY + 1.5;
+
+      if (isF) drawFemaleBackHair(c, headX, headY, 0.28, ratio, 0.12, localGroundY, true);
+      const knee1X = hipX - 4 + Math.sin(ph) * 4, knee1Y = localGroundY - 3;
+      drawContinuousLimb(c, hipX, bodyY + 1, knee1X, knee1Y, knee1X - 7, localGroundY - 2, rThigh, rKnee, rAnkle, colLeg, null);
+      drawShoe(c, knee1X - 7, localGroundY - 2, -0.3, isF);
+      const knee2X = hipX - 2 - Math.sin(ph) * 4, knee2Y = localGroundY - 2.5;
+      drawContinuousLimb(c, hipX + 1, bodyY + 1, knee2X, knee2Y, knee2X - 7, localGroundY - 2, rThigh, rKnee, rAnkle, colLeg, colLegHi);
+      drawShoe(c, knee2X - 7, localGroundY - 2, -0.3, isF);
+      drawOutfitTorso(c, hipX, bodyY, (hipX + shX) / 2, bodyY, shX, bodyY - 1, 1.4, 1.0, isF, false, false);
+      drawClothedArm(c, shX, bodyY + 1, shX + 3, bodyY + 5, shX + 6.5 - Math.sin(ph) * 5, localGroundY - 2.2, isF, false, false);
+      drawClothedArm(c, shX, bodyY + 1, shX + 3, bodyY + 5, shX + 6.5 + Math.sin(ph) * 5, localGroundY - 2.2, isF, false, true);
       drawHead(c, headX, headY, 0.28 + Math.sin(ph) * 0.05, ratio, isF, false, true);
+      c.restore();
       return;
     }
 
     const ph = phys.walkPhase;
-    const stride = lerp(0.62, 0.28, fatigue);
+    const isDancing = egg === 'dance';
+    const stride = isDancing ? 0.15 : lerp(0.62, 0.28, fatigue);
     const bounce = Math.abs(Math.sin(ph)) * lerp(2.4, 0.8, fatigue);
-    const slouch = lerp(0.02, 0.48, fatigue);
+    const slouch = isDancing ? 0.02 : lerp(0.02, 0.48, fatigue);
 
-    const hipX = centerX;
-    const hipY = groundY - 21.5 + bounce + fatigue * 2.5;
-
+    const hipX = 0;
+    const hipY = localGroundY - 21.5 + bounce + (isDancing ? 0 : fatigue * 2.5);
     const spineLen = 16.0;
     const midX = hipX + Math.sin(slouch * 0.65) * (spineLen * 0.5);
     const midY = hipY - Math.cos(slouch * 0.65) * (spineLen * 0.5);
     const shX = midX + Math.sin(slouch * 1.25) * (spineLen * 0.5);
     const shY = midY - Math.cos(slouch * 1.25) * (spineLen * 0.5);
-
     const headX = shX + Math.sin(slouch * 1.1) * 3.5 + 1;
-    const headY = shY - 8.5 + fatigue * 2.2;
+    const headY = shY - 8.5 + (isDancing ? 0 : fatigue * 2.2);
 
-    if (isF) drawFemaleBackHair(c, headX, headY, slouch * 0.65, ratio, phys.lookAtUser, groundY, false);
+    if (isF) drawFemaleBackHair(c, headX, headY, slouch * 0.65, ratio, phys.lookAtUser, localGroundY, false);
 
     const thighLen = 9.5, shinLen = 9.5;
     const drawLeg = (phaseOffset, isFront) => {
@@ -900,64 +941,63 @@
       const ky = hipY + Math.cos(a1) * thighLen;
       const a2 = a1 - kneeBend;
       const fx = kx + Math.sin(a2) * shinLen;
-      const fy = Math.min(groundY - 2, ky + Math.cos(a2) * shinLen);
-
+      const fy = Math.min(localGroundY - 2, ky + Math.cos(a2) * shinLen);
       drawContinuousLimb(c, hipX, hipY, kx, ky, fx, fy, rThigh, rKnee, rAnkle, colLeg, isFront ? colLegHi : null);
       drawShoe(c, fx, fy, a2 * 0.4, isF);
     };
 
     drawLeg(Math.PI, false);
 
-    const backSwing = Math.sin(ph + Math.PI) * lerp(0.88, 0.35, fatigue);
-    const elbBackX = shX + Math.sin(backSwing) * 7.5;
-    const elbBackY = shY + Math.cos(backSwing) * 7.5;
-    const foreBackAngle = backSwing + Math.max(0, Math.sin(ph + Math.PI)) * 0.35;
-    const handBackX = elbBackX + Math.sin(foreBackAngle) * 7.0;
-    const handBackY = elbBackY + Math.cos(foreBackAngle) * 7.0;
-    drawClothedArm(c, shX, shY + 1.5, elbBackX, elbBackY, handBackX, handBackY, isF, hasJacket, false);
+    if (isDancing) {
+      const beat = Math.sin(ep * Math.PI * 8);
+      drawClothedArm(c, shX, shY + 1.5, shX - 6, shY - 3 + beat * 3, shX - 9, shY - 11 - beat * 4, isF, hasJacket, false);
+    } else {
+      const backSwing = Math.sin(ph + Math.PI) * lerp(0.88, 0.35, fatigue);
+      const elbBackX = shX + Math.sin(backSwing) * 7.5;
+      const elbBackY = shY + Math.cos(backSwing) * 7.5;
+      const handBackX = elbBackX + Math.sin(backSwing + 0.3) * 7.0;
+      const handBackY = elbBackY + Math.cos(backSwing + 0.3) * 7.0;
+      drawClothedArm(c, shX, shY + 1.5, elbBackX, elbBackY, handBackX, handBackY, isF, hasJacket, false);
 
-    c.save();
-    c.translate(handBackX, handBackY + 1.5);
-    c.rotate(backSwing * 0.45);
-    c.fillStyle = colBag;
-    c.beginPath(); c.roundRect(-4.5, 0, 9.5, 7.2, 2.5); c.fill();
-    c.restore();
+      c.save();
+      c.translate(handBackX, handBackY + 1.5);
+      c.rotate(backSwing * 0.45);
+      c.fillStyle = colBag;
+      c.beginPath(); c.roundRect(-4.5, 0, 9.5, 7.2, 2.5); c.fill();
+      c.restore();
+    }
 
     drawLeg(0, true);
-    drawOutfitTorso(c, hipX, hipY, midX, midY, shX, shY, slouch, fatigue, isF, hasJacket, false);
-    drawHead(c, headX, headY, slouch * 0.65, ratio, isF, false, false);
+    drawOutfitTorso(c, hipX, hipY, midX, midY, shX, shY, slouch, isDancing ? 0 : fatigue, isF, hasJacket, false);
+    drawHead(c, headX, headY, slouch * 0.65, isDancing ? 0 : ratio, isF, false, false);
 
-    if (hasCoffee) {
-      const salute = phys.lookAtUser * 3.2;
-      const coffeeWave = Math.sin(ph * 2) * 0.8;
-      const elbX = shX + 2.0, elbY = shY + 7.2 - salute * 0.4;
-      const handX = shX + 9.2 + salute * 0.5, handY = shY + 6.0 - salute + coffeeWave;
+    if (isDancing) {
+      const beat = Math.sin(ep * Math.PI * 8);
+      drawClothedArm(c, shX, shY + 1.5, shX + 7, shY - 3 - beat * 3, shX + 11, shY - 11 + beat * 4, isF, hasJacket, true);
+    } else if (hasCoffee) {
+      const wave = Math.sin(ph * 2) * 0.8;
+      const elbX = shX + 2.0, elbY = shY + 7.2;
+      const handX = shX + 9.2, handY = shY + 6.0 + wave;
       drawClothedArm(c, shX, shY + 1.5, elbX, elbY, handX, handY, isF, hasJacket, true);
-
       c.fillStyle = '#f8fafc';
       c.beginPath(); c.roundRect(handX + 0.5, handY - 5, 5.5, 7, 1.4); c.fill();
       c.fillStyle = '#d97706';
       c.fillRect(handX + 0.2, handY - 5.5, 6.1, 1.8);
-      phys.steam.forEach(p => {
-        c.fillStyle = `rgba(255,255,255,${p.alpha * 0.65})`;
-        c.beginPath(); c.arc(handX + 3 + p.x, handY - 7 - p.y, p.r, 0, Math.PI * 2); c.fill();
-      });
-    } else if (fatigue > 0.72) {
-      const elbX = shX - 4.5, elbY = shY + 6.5;
-      const handX = midX - 2.0, handY = midY + 1.5;
-      drawClothedArm(c, shX, shY + 1.5, elbX, elbY, handX, handY, isF, hasJacket, true);
+    } else if (egg === 'butterfly') {
+      const wave = Math.sin(ep * 26) * 4;
+      drawClothedArm(c, shX, shY + 1.5, shX + 6, shY - 3, shX + 12, shY - 9 + wave, isF, hasJacket, true);
     } else {
       const fSwing = Math.sin(ph) * lerp(0.92, 0.40, fatigue);
-      const elbowBend = Math.max(0.1, Math.sin(ph) * 0.55 + 0.25);
       const elbX = shX + Math.sin(fSwing) * 7.5;
       const elbY = shY + 1.5 + Math.cos(fSwing) * 7.5;
-      const foreAngle = fSwing + elbowBend;
-      const handX = elbX + Math.sin(foreAngle) * 7.0;
-      const handY = elbY + Math.cos(foreAngle) * 7.0;
+      const handX = elbX + Math.sin(fSwing + 0.4) * 7.0;
+      const handY = elbY + Math.cos(fSwing + 0.4) * 7.0;
       drawClothedArm(c, shX, shY + 1.5, elbX, elbY, handX, handY, isF, hasJacket, true);
     }
-  }
 
+    c.restore();
+    drawUfoSaucer();
+  }
   let latestMetrics = null;
 
   function getShiftMetrics() {
@@ -976,21 +1016,13 @@
     const pct = Math.round(clampedRatio * 100);
 
     let moodText = '☕ Бодрый старт дня';
-    if (rawRatio < 0) {
-      moodText = `⏳ До старта смены: ${formatDurationMin(startMin - curMin)}`;
-    } else if (rawRatio >= 1) {
-      moodText = '🏠 Смена окончена! Пора домой';
-    } else if (clampedRatio < 0.20) {
-      moodText = '☕ Утренний заряд и кофе';
-    } else if (clampedRatio < 0.50) {
-      moodText = '💼 Пиджак снят — рабочий темп';
-    } else if (clampedRatio < 0.75) {
-      moodText = '👔 После обеда — нарастает усталость';
-    } else if (clampedRatio < 0.92) {
-      moodText = '🌀 Вечерний марафон — силы на исходе';
-    } else {
-      moodText = '🐢 Финишная прямая — ползком к дому!';
-    }
+    if (rawRatio < 0) moodText = `⏳ До старта смены: ${formatDurationMin(startMin - curMin)}`;
+    else if (rawRatio >= 1) moodText = '🏠 Смена окончена! Пора домой';
+    else if (clampedRatio < 0.20) moodText = '☕ Утренний заряд и кофе';
+    else if (clampedRatio < 0.50) moodText = '💼 Пиджак снят — рабочий темп';
+    else if (clampedRatio < 0.75) moodText = '👔 После обеда — нарастает усталость';
+    else if (clampedRatio < 0.92) moodText = '🌀 Вечерний марафон — силы на исходе';
+    else moodText = '🐢 Финишная прямая — ползком к дому!';
 
     const timerModeEl = document.querySelector('.fw-t-mode.rest');
     const isResting = Boolean(timerModeEl && timerModeEl.offsetParent !== null);
@@ -1031,16 +1063,7 @@
     const hh = String(now.getHours()).padStart(2, '0');
     const mm = String(now.getMinutes()).padStart(2, '0');
 
-    return {
-      clock: `${hh}:${mm}`,
-      pct,
-      clampedRatio,
-      rawRatio,
-      moodText,
-      isResting,
-      milestones,
-      subStatus
-    };
+    return { clock: `${hh}:${mm}`, pct, clampedRatio, rawRatio, moodText, isResting, milestones, subStatus };
   }
 
   function renderDock() {
@@ -1079,9 +1102,8 @@
           <div class="sw-road-fill" style="width:${fillPct}%"></div>
           ${postsHtml}
           <div class="sw-walker" style="left:${charLeft}%" data-act="walker-click">
-            <div class="sw-speech-bubble ${activeSpeechText ? 'show' : ''}">${esc(activeSpeechText)}</div>
             <div class="sw-mood-bubble">${esc(m.moodText)}</div>
-            <canvas id="sw-walker-cv" width="68" height="60"></canvas>
+            <canvas id="sw-walker-cv" width="84" height="68"></canvas>
           </div>
         </div>
       </div>
@@ -1092,17 +1114,15 @@
 
     rootEl.querySelector('[data-act="open-cfg"]').onclick = e => {
       e.stopPropagation();
-      ensureVoiceCtx();
       togglePopover({ type: 'settings' });
     };
     rootEl.querySelector('[data-act="walker-click"]').onclick = e => {
       e.stopPropagation();
-      speakCartoon('poke', false);
+      speakNonHuman('poke', false);
     };
     rootEl.querySelectorAll('[data-ms-id]').forEach(el => {
       el.onclick = e => {
         e.stopPropagation();
-        ensureVoiceCtx();
         togglePopover({ type: 'milestone', id: el.dataset.msId }, el);
       };
     });
@@ -1115,14 +1135,14 @@
       return;
     }
 
-    const dt = Math.min(0.05, Math.max(0.001, (now - (lastFrameTime || now)) / 1000));
+    const dt = Math.min(0.05, (now - (lastFrameTime || now)) / 1000);
     lastFrameTime = now;
 
     const m = latestMetrics || getShiftMetrics();
     const ratio = m.clampedRatio;
     const isRest = m.isResting;
     const fatigue = smoothstep(0.15, 0.90, ratio);
-    const speed = isRest ? 0 : lerp(5.8, 2.8, fatigue);
+    const speed = isRest ? 0 : (phys.egg === 'moonwalk' ? -4.2 : lerp(5.8, 2.8, fatigue));
 
     phys.walkPhase += dt * speed;
     phys.breath += dt * 2.4;
@@ -1131,8 +1151,22 @@
       phys.mouthTalkTimer = Math.max(0, phys.mouthTalkTimer - dt);
     }
 
-    if (phys.lookHold > 0) {
-      phys.lookHold -= dt;
+    // Обработка редких пасхалок во время ходьбы
+    if (phys.egg) {
+      phys.eggTime += dt;
+      if (phys.eggTime >= phys.eggDur) {
+        phys.egg = null;
+      }
+    } else if (!isRest && m.rawRatio > 0.02 && m.rawRatio < 0.89) {
+      phys.nextEggTimer -= dt;
+      if (phys.nextEggTimer <= 0) {
+        triggerRandomEasterEgg();
+        phys.nextEggTimer = 210 + Math.random() * 150;
+      }
+    }
+
+    if (phys.lookHold > 0 || phys.egg === 'dance') {
+      phys.lookHold = Math.max(0, phys.lookHold - dt);
       phys.lookAtUser = Math.min(1, phys.lookAtUser + dt * 4.5);
     } else {
       phys.lookAtUser = Math.max(0, phys.lookAtUser - dt * 3.8);
@@ -1153,22 +1187,9 @@
     phys.tieVel += ((-phys.tieAngle) * 32 - phys.tieVel * 5.0 - impulse * 1.3) * dt;
     phys.tieAngle += phys.tieVel * dt;
 
-    if ((ratio < 0.20 || isRest) && Math.random() < dt * 4) {
-      phys.steam.push({ x: (Math.random() - 0.5) * 2, y: 0, r: 1.2 + Math.random(), alpha: 0.9 });
-    }
-    for (let i = phys.steam.length - 1; i >= 0; i--) {
-      const p = phys.steam[i];
-      p.y += dt * 11;
-      p.x += Math.sin(p.y * 0.4) * dt * 4;
-      p.r += dt * 1.4;
-      p.alpha -= dt * 0.75;
-      if (p.alpha <= 0) phys.steam.splice(i, 1);
-    }
-
     ctx.clearRect(0, 0, canvasEl.width, canvasEl.height);
-    drawCharacter(ctx, 57, 34, ratio, isRest);
+    drawCharacter(ctx, 64, 42, ratio, isRest);
   }
-
   function closePopover() {
     activePopover = null;
     const old = document.getElementById('sw-popover');
@@ -1182,7 +1203,7 @@
       return;
     }
     const rect = anchorEl.getBoundingClientRect();
-    const popW = 330;
+    const popW = 340;
     const left = Math.max(14, Math.min(window.innerWidth - popW - 14, rect.left + rect.width / 2 - popW / 2));
     pop.style.left = `${left}px`;
   }
@@ -1245,17 +1266,27 @@
           <button type="button" class="sw-pop-close" data-act="close">✕</button>
         </div>
         <div class="sw-field">
-          <span>Персонаж на дорожке</span>
+          <span>Персонаж на дорожке (и тембр голоса)</span>
           <div class="sw-seg">
             <button type="button" data-gender="male" class="${state.gender === 'male' ? 'active' : ''}">👨 Мужчина</button>
             <button type="button" data-gender="female" class="${state.gender === 'female' ? 'active' : ''}">👩 Женщина</button>
           </div>
         </div>
         <div class="sw-field">
-          <span>Мультяшная озвучка при наступлении вех</span>
+          <span>Голосовой зов на нечеловеческом языке</span>
           <div class="sw-seg">
             <button type="button" id="sw-voice-toggle" class="${state.voiceEnabled ? 'active' : ''}">${state.voiceEnabled ? '🔊 Голос включён' : '🔇 Без звука'}</button>
-            <button type="button" id="sw-voice-test">🗣️ Тест (финиш)</button>
+            <button type="button" id="sw-test-lunch">🍲 Обед</button>
+            <button type="button" id="sw-test-meet">📅 Созвон</button>
+          </div>
+        </div>
+        <div class="sw-field">
+          <span>Проверить пасхалку прямо сейчас</span>
+          <div class="sw-seg">
+            <button type="button" data-test-egg="ufo">🛸 НЛО</button>
+            <button type="button" data-test-egg="superman">🦸 Супер</button>
+            <button type="button" data-test-egg="banana">🍌 Банан</button>
+            <button type="button" data-test-egg="dance">💃 Танец</button>
           </div>
         </div>
         <div class="sw-form-grid">
@@ -1289,7 +1320,7 @@
         </div>
         <div class="sw-ev-list">${evListHtml}</div>
         <div class="sw-pop-foot">
-          <button type="button" class="sw-btn-hide" id="sw-hide-bar">Скрыть шкалу</button>
+          <button type="button" class="sw-btn-hide" id="sw-hide-bar">Отключить модуль</button>
           <button type="button" class="sw-btn-save" id="sw-save-cfg">Сохранить</button>
         </div>
       `;
@@ -1300,7 +1331,7 @@
           state.gender = btn.dataset.gender === 'female' ? 'female' : 'male';
           saveState();
           renderDock();
-          speakCartoon('poke', false);
+          speakNonHuman('poke', false);
           togglePopover({ type: 'settings' });
         };
       });
@@ -1308,13 +1339,19 @@
       pop.querySelector('#sw-voice-toggle').onclick = () => {
         state.voiceEnabled = !state.voiceEnabled;
         saveState();
-        if (state.voiceEnabled) speakCartoon('poke', true);
+        if (state.voiceEnabled) speakNonHuman('poke', true);
         togglePopover({ type: 'settings' });
       };
 
-      pop.querySelector('#sw-voice-test').onclick = () => {
-        speakCartoon('end', true);
-      };
+      pop.querySelector('#sw-test-lunch').onclick = () => speakNonHuman('lunch', true);
+      pop.querySelector('#sw-test-meet').onclick = () => speakNonHuman('meeting', true);
+
+      pop.querySelectorAll('[data-test-egg]').forEach(btn => {
+        btn.onclick = () => {
+          startEasterEgg(btn.dataset.testEgg);
+          closePopover();
+        };
+      });
 
       pop.querySelector('#sw-ev-add').onclick = () => {
         const t = pop.querySelector('#sw-ev-time').value;
@@ -1343,7 +1380,7 @@
       });
 
       pop.querySelector('#sw-hide-bar').onclick = () => {
-        setBarVisible(false);
+        setBarVisible(false, true);
         closePopover();
       };
 
@@ -1366,38 +1403,34 @@
     positionPopover(pop, anchorEl);
   }
 
-  function setBarVisible(vis) {
+  function setBarVisible(vis, syncWorkspace = true) {
     state.visible = Boolean(vis);
     saveState();
     document.body.classList.toggle('has-shift-walk', state.visible);
     if (rootEl) rootEl.classList.toggle('is-hidden', !state.visible);
-    const pill = document.getElementById('sw-restore-pill');
-    if (pill) pill.classList.toggle('show', !state.visible);
-    if (state.visible) renderDock();
+    if (!state.visible) {
+      closePopover();
+      if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+    } else {
+      renderDock();
+    }
+    if (syncWorkspace && window.FlowWorkspace?.setExternalModuleVisible) {
+      window.FlowWorkspace.setExternalModuleVisible('shift-walk', state.visible);
+    }
   }
 
   function init() {
     injectStyles();
 
+    if ('speechSynthesis' in window) {
+      loadVoices();
+      window.speechSynthesis.onvoiceschanged = loadVoices;
+    }
+
     rootEl = document.createElement('div');
     rootEl.id = 'fw-shift-walk';
     rootEl.className = 'sw-dock';
     document.body.appendChild(rootEl);
-
-    const restorePill = document.createElement('button');
-    restorePill.type = 'button';
-    restorePill.id = 'sw-restore-pill';
-    restorePill.className = 'sw-restore-pill';
-    restorePill.textContent = '🚶 Показать путь смены';
-    restorePill.onclick = () => setBarVisible(true);
-    document.body.appendChild(restorePill);
-
-    // Разблокировка Web Audio при первом клике пользователя на страницу
-    const unlockVoice = () => {
-      ensureVoiceCtx();
-      document.removeEventListener('pointerdown', unlockVoice);
-    };
-    document.addEventListener('pointerdown', unlockVoice, { passive: true });
 
     document.addEventListener('click', e => {
       if (activePopover && !e.target.closest('#sw-popover') && !e.target.closest('#fw-shift-walk')) {
@@ -1409,12 +1442,21 @@
       if (e.key === 'Escape' && activePopover) closePopover();
     });
 
-    setBarVisible(state.visible);
+    // Регистрация в меню «Модули и JSON» рабочего пространства
+    window.FlowWorkspace?.registerExternalModule?.({
+      id: 'shift-walk',
+      title: 'Путь смены (Персонаж)',
+      badge: 'Нижняя шкала',
+      visible: state.visible,
+      onToggle(nextVis) {
+        setBarVisible(nextVis, false);
+      }
+    });
+
+    setBarVisible(state.visible, false);
     if (!rafId) rafId = requestAnimationFrame(animLoop);
     tickTimer = setInterval(() => {
-      if (state.visible) {
-        renderDock();
-      }
+      if (state.visible) renderDock();
     }, 15000);
   }
 
@@ -1426,8 +1468,9 @@
 
   window.FlowShiftWalk = {
     refresh: renderDock,
-    setVisible: setBarVisible,
-    speak: speakCartoon,
+    setVisible: v => setBarVisible(v, true),
+    speak: speakNonHuman,
+    triggerEgg: startEasterEgg,
     getState: () => structuredClone(state)
   };
 })();
