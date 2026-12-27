@@ -901,3 +901,27 @@ input:-webkit-autofill:focus {
   transition: background-color 99999s ease-in-out 0s;
 }
 
+/* =========================================================================
+   ЗАЩИТА НИЖНИХ КНОПОК ОТ ОБРЕЗАНИЯ СКРУГЛЕНИЕМ КАРТОЧКИ ПРИ СКРОЛЛЕ
+   ========================================================================= */
+
+/* 1. Тело карточки не скроллится само — скролл идёт только внутри .fw-h-pane */
+.fw-widget[data-widget-id="health"] .fw-w-body {
+  overflow: hidden !important;
+  padding-bottom: 10px !important;
+}
+
+/* 2. Скроллящаяся вкладка получает прозрачный буфер снизу, чтобы кнопки
+      при прокрутке до конца вставали выше скруглённого угла карточки */
+.fw-h-pane {
+  overflow-y: auto !important;
+  overflow-x: hidden !important;
+  padding-bottom: 12px !important;
+}
+
+.fw-h-pane::after {
+  content: "";
+  display: block;
+  min-height: 6px;
+  flex-shrink: 0;
+}
