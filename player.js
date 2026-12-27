@@ -113,7 +113,7 @@ async function playTr(i){
   if(id!==tok)return;
   if(!u){playing=false;refreshAll();return}
   aud.src=u;
-  aud.play().catch(()=>{if(id===tok){playing=false;refreshAll()}});
+  aud.play().catch(()=>{if(id===tok){playing=false;revUrl();refreshAll()}});
 }
 
 async function togglePlay(){
@@ -130,7 +130,7 @@ async function togglePlay(){
     try{localStorage.setItem('flow_media_playing','music')}catch(e){}
     aud.volume=window.FlowMedia?.getVol()??.6;
     playing=true;
-    aud.play().catch(()=>{playing=false;refreshAll()});
+    aud.play().catch(()=>{playing=false;revUrl();refreshAll()});
     refreshAll();
   }
 }
@@ -145,7 +145,6 @@ function nextTr(auto=false){
   }
   playTr((curIdx+1)%tracks.length);
 }
-
 function prevTr(){
   if(!tracks.length)return;
   if(aud.currentTime>4){aud.currentTime=0;return}
@@ -186,6 +185,7 @@ async function readEntriesList(entries){
   return files;
 }
 aud.addEventListener('ended',()=>nextTr(true));
+aud.addEventListener('error',()=>{playing=false;revUrl();refreshAll()});
 aud.addEventListener('loadedmetadata',()=>{if(!playing&&!document.hidden)refreshAll()});
 aud.addEventListener('timeupdate',()=>{
   if(document.hidden)return;
