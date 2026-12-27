@@ -230,7 +230,6 @@ async function setWakeLock(a){
     else if(!a&&wakeLock){wakeLock.release();wakeLock=null}
   }catch(e){}
 }
-
 function loadSharedLog(){
   try{
     const raw=localStorage.getItem(LOG_KEY);
