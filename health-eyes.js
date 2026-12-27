@@ -479,11 +479,28 @@
     }
   }
 
-    function mount(container) {
+      let resizeObs = null;
+
+  function redrawMiniCanvas() {
+    if (!paneEl || paneEl.offsetParent === null || !miniCanvas || !miniCtx) return;
+    drawSceneInto(miniCanvas, miniCtx, performance.now(), false);
+  }
+
+  function mount(container) {
     injectStyles();
     paneEl = container;
     scheduleNextReminder(false);
     render();
+    requestAnimationFrame(redrawMiniCanvas);
+
+    if (!resizeObs && 'ResizeObserver' in window) {
+      resizeObs = new ResizeObserver(() => {
+        requestAnimationFrame(redrawMiniCanvas);
+      });
+      resizeObs.observe(container);
+    }
+    window.addEventListener('resize', redrawMiniCanvas);
+
     if (!remindTimer) {
       remindTimer = setInterval(checkEyesReminder, 20000);
     }
@@ -500,7 +517,10 @@
     label: 'Глаза',
     defaultSub: '0 раз',
     mount,
-    onActivate: render
+        onActivate() {
+      render();
+      requestAnimationFrame(redrawMiniCanvas);
+    }
   });
 
   window.FlowHealthEyes = {
