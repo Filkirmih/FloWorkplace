@@ -20,9 +20,34 @@ const save=()=>{clearTimeout(saveT);saveT=setTimeout(()=>{try{localStorage.setIt
 
 const rAudio=new Audio();rAudio.preload='none';rAudio.volume=prefs.vol;
 let rPlaying=false,rBuf=false,genre='',results=[],searching=false,verifying=false,err='',fastMirror=null,runId=0,rShuffle=false,isHidden=document.hidden,cDropOpen=false,addUrlOpen=false,addUrlErr='',wantAutoResume=localStorage.getItem('flow_media_playing')==='radio';
+let probeControllers=new Set();
 const qCache=new Map(),hCache=new Map();
 
 let headerBox=null,favRadioCol=null,favMusicCol=null,paneRadio=null;
+
+function isMediaUiVisible(){
+  const cfg=window.FlowWorkspace?.getConfig?.();
+  if(!cfg||!cfg.visible)return true;
+  return Boolean(cfg.visible['media-header']||cfg.visible['radio']||cfg.visible['player']);
+}
+
+function abortActiveProbes(){
+  probeControllers.forEach(c=>{try{c.abort()}catch(e){}});
+  probeControllers.clear();
+  verifying=false;
+}
+
+function attachSafeImgFallback(root){
+  if(!root||root.dataset.imgGuard)return;
+  root.dataset.imgGuard='1';
+  root.addEventListener('error',e=>{
+    const img=e.target;
+    if(img&&img.tagName==='IMG'){
+      img.style.display='none';
+      if(img.nextElementSibling)img.nextElementSibling.style.display='block';
+    }
+  },true);
+}
 
 function injectStyles(){
   if(document.getElementById('fw-media-styles'))return;
@@ -150,7 +175,7 @@ try{
 }catch(e){}
 
 function tryResumeRadio(){
-  if(!wantAutoResume||!prefs.current||rPlaying)return;
+  if(!wantAutoResume||!prefs.current||rPlaying||!isMediaUiVisible())return;
   if(!rAudio.src||rAudio.src===location.href)rAudio.src=prefs.current.url;
   applyEffVol();
   rAudio.play().then(()=>{wantAutoResume=false;rBuf=false;rPlaying=true;err='';renderAll()})
@@ -176,11 +201,18 @@ window.FlowMedia={
     if(!keepFlag)try{localStorage.setItem('flow_media_playing','')}catch(e){}
     window.FlowMedia.musicCtrl?.stop();
   },
+  stopAll:()=>{
+    window.FlowMedia.stopRadio();
+    window.FlowMedia.stopMusic();
+    renderAll();
+  },
   resumeAfterReload:tryResumeRadio,
   refresh:()=>{if(!isHidden)renderAll()}
 };
 
 window.FlowWorkspace?.on('media:duck',p=>triggerDuck(p?.hold||2200));
+window.FlowWorkspace?.on('workspace:dnd',p=>{if(p?.enabled)window.FlowMedia.stopAll()});
+
 document.addEventListener('visibilitychange',()=>{isHidden=document.hidden;if(!isHidden)renderAll()});
 document.addEventListener('click',e=>{
   if(cDropOpen&&!e.target.closest('.r-cwrap')&&paneRadio){
@@ -188,6 +220,7 @@ document.addEventListener('click',e=>{
   }
 });
 document.addEventListener('keydown',e=>{
+  if(!isMediaUiVisible())return;
   const tag=document.activeElement?.tagName;
   if(tag==='INPUT'||tag==='SELECT'||tag==='TEXTAREA'||tag==='BUTTON'||document.activeElement?.isContentEditable)return;
   const mc=window.FlowMedia.musicCtrl,isM=window.FlowMedia.activeSource==='music'&&mc?.hasTracks();
@@ -195,7 +228,6 @@ document.addEventListener('keydown',e=>{
   else if(e.code==='ArrowRight'){e.preventDefault();isM?mc.next():stepRadio(1)}
   else if(e.code==='ArrowLeft'){e.preventDefault();isM?mc.prev():stepRadio(-1)}
 });
-
 const esc=s=>String(s||'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m])),
 safeImg=u=>typeof u==='string'&&u.trim().startsWith('https://')?u.trim():'',
 isFav=u=>prefs.favorites.some(s=>s.url===u),
@@ -270,19 +302,33 @@ async function fetchFast(q){
   }catch(e){if(fastMirror){fastMirror=null;return fetchFast(q)}return null}
 }
 
-function probe(u,ms=4000){
+// Сетевая проверка потока без утечки Audio-дескрипторов и скачивания бесконечного трафика
+function probe(u,ms=3500){
   if(hCache.has(u))return Promise.resolve(hCache.get(u));
-  return new Promise(res=>{
-    const a=new Audio();a.preload='metadata';a.muted=true;let done=false;
-    const fin=st=>{
-      if(done)return;done=true;clearTimeout(t);
-      a.onloadedmetadata=a.onloadeddata=a.oncanplay=a.onerror=null;
-      try{a.pause();a.removeAttribute('src');a.load()}catch(e){}
-      setHealthCache(u,st);res(st);
-    },t=setTimeout(()=>fin(false),ms);
-    a.onloadedmetadata=a.onloadeddata=a.oncanplay=()=>fin(true);
-    a.onerror=()=>fin(false);a.src=u;
-  });
+  const ctrl=new AbortController();
+  probeControllers.add(ctrl);
+  const t=setTimeout(()=>ctrl.abort(),ms);
+  return fetch(u,{method:'GET',signal:ctrl.signal,cache:'no-store'})
+    .then(res=>{
+      const ct=(res.headers.get('content-type')||'').toLowerCase();
+      const ok=res.ok&&!ct.includes('text/html');
+      ctrl.abort();
+      setHealthCache(u,ok);
+      return ok;
+    })
+    .catch(err=>{
+      // При блокировке CORS браузером оставляем поток доступным для <audio> тега
+      if(err?.name==='TypeError'){
+        setHealthCache(u,true);
+        return true;
+      }
+      setHealthCache(u,false);
+      return false;
+    })
+    .finally(()=>{
+      clearTimeout(t);
+      probeControllers.delete(ctrl);
+    });
 }
 
 async function verifyBatch(list,id){
@@ -319,6 +365,7 @@ function norm(raw,lim=24){
 }
 
 async function loadGenre(gid,rst=true){
+  abortActiveProbes();
   const id=++runId;genre=gid;err='';const ck='g:'+prefs.country+':'+gid;
   if(qCache.has(ck)){
     searching=false;results=qCache.get(ck).filter(s=>hCache.get(s.url)!==false);
@@ -338,6 +385,7 @@ async function loadGenre(gid,rst=true){
 
 async function searchSt(q){
   const qt=(q||'').trim();if(!qt){loadGenre('top',true);return}
+  abortActiveProbes();
   const id=++runId;genre='';err='';const ck='q:'+prefs.country+':'+qt.toLowerCase();
   if(qCache.has(ck)){
     searching=false;results=qCache.get(ck).filter(s=>hCache.get(s.url)!==false);
@@ -367,6 +415,7 @@ const EQ_HTML=Array.from({length:24},(_,i)=>'<span class="pch-eq-b" style="--d:'
 
 function renderHeader(){
   if(!headerBox)return;
+  attachSafeImgFallback(headerBox);
   const mc=window.FlowMedia.musicCtrl,isM=window.FlowMedia.activeSource==='music'&&mc?.hasTracks(),ms=isM?mc.getState():null;
   let hTitle='Музыка и Радио',hSub='Выберите трек или станцию',hLogo='',hPlaying=false,hFav=false,hCanFav=false,hShuf=false,hRep='all';
   if(isM&&ms){
@@ -386,7 +435,7 @@ function renderHeader(){
     ?'<div class="pch-seek"><span id="mpCur">'+ms.curStr+'</span><input type="range" id="mpSeek" min="0" max="100" step=".2" value="'+ms.pct+'"><span id="mpDur">'+ms.durStr+'</span></div>'
     :'<div class="pch-seek"><span>LIVE</span><div class="pch-eq '+(rPlaying?'on':'')+'">'+EQ_HTML+'</div><span>RADIO</span></div>',
   vp=Math.round(prefs.vol*100),
-  logoHtml=hLogo?'<img src="'+esc(hLogo)+'" onerror="this.style.display=\'none\';this.nextElementSibling.style.display=\'block\'">':'',
+  logoHtml=hLogo?'<img src="'+esc(hLogo)+'" alt="">':'',
   favBtnHtml=hCanFav?'<button type="button" class="pch-fav '+(hFav?'saved':'')+'" id="uFavBtn">'+(hFav?'★':'☆')+'</button>':'';
 
   headerBox.innerHTML='<div class="pch-id"><div class="pch-cov '+(hPlaying?'on':'')+'">'+logoHtml+'<span style="display:'+(hLogo?'none':'block')+'">'+(isM?'🎵':'📻')+'</span></div>'+
@@ -435,6 +484,7 @@ function renderRadioFavTop(){
 
 function renderRadioPane(rst=false){
   if(!paneRadio)return;
+  attachSafeImgFallback(paneRadio);
   const pl=paneRadio.querySelector('#rList'),sl=!rst&&pl?pl.scrollTop:0,
   inp=paneRadio.querySelector('#rSearchInput'),sq=inp?inp.value:'',hf=document.activeElement===inp,
   unInp=paneRadio.querySelector('#rCustName'),uuInp=paneRadio.querySelector('#rCustUrl'),
@@ -446,7 +496,7 @@ function renderRadioPane(rst=false){
     results.map((s,i)=>{
       const act=!isM&&prefs.current?.url===s.url&&rPlaying,st=isFav(s.url),ok=hCache.get(s.url)===true,lg=safeImg(s.logo),
       sub=[s.cc?s.cc.toUpperCase():'',s.tag].filter(Boolean).join(' · ')||'Онлайн-поток',
-      imgH=lg?'<img src="'+esc(lg)+'" loading="lazy" onerror="this.style.display=\'none\';this.nextElementSibling.style.display=\'block\'">':'';
+      imgH=lg?'<img src="'+esc(lg)+'" loading="lazy" alt="">':'';
       return'<div class="pc-item '+(act?'active':'')+'" data-i="'+i+'"><div class="r-thumb">'+imgH+'<span style="display:'+(lg?'none':'block')+'">📻</span><span class="r-ok" data-ok="'+esc(s.url)+'" style="opacity:'+(ok?'1':'.2')+'"></span></div><div class="pc-itxt"><div class="pc-iname">'+esc(s.name)+'</div><div class="pc-isub">'+esc(sub)+'</div></div><button type="button" class="pc-star '+(st?'saved':'')+'" data-st="'+i+'">'+(st?'★':'☆')+'</button></div>';
     }).join(''),
   addBox=addUrlOpen?'<div class="r-ubox"><div class="r-urow"><input type="text" class="r-inp" id="rCustName" placeholder="Название станции" value="'+esc(unVal)+'"></div><div class="r-urow"><input type="text" class="r-inp" id="rCustUrl" placeholder="https://... ссылка на поток" value="'+esc(uuVal)+'"><button type="button" class="r-ubtn on" id="rCustSave">Добавить</button></div>'+(addUrlErr?'<div class="r-uerr">'+esc(addUrlErr)+'</div>':'')+'</div>':'',
@@ -496,7 +546,7 @@ function renderAll(){
 window.FlowWorkspace?.registerWidget({
   id:'media-header',
   title:'Медиацентр (Плеер и Радио)',
-  defaultSpan:8,
+  defaultSpan:1,
   defaultVisible:true,
   mount(container){
     injectStyles();
@@ -504,13 +554,16 @@ window.FlowWorkspace?.registerWidget({
     headerBox.className='pc-header';
     container.appendChild(headerBox);
     renderHeader();
+  },
+  onToggle(isVisible){
+    if(!isVisible)window.FlowMedia.stopAll();
   }
 });
 
 window.FlowWorkspace?.registerWidget({
   id:'favorites',
   title:'Избранное (Радио и Музыка)',
-  defaultSpan:8,
+  defaultSpan:1,
   defaultVisible:true,
   mount(container){
     injectStyles();
@@ -528,7 +581,7 @@ window.FlowWorkspace?.registerWidget({
 window.FlowWorkspace?.registerWidget({
   id:'radio',
   title:'Онлайн-радио',
-  defaultSpan:4,
+  defaultSpan:1,
   defaultVisible:true,
   mount(container){
     injectStyles();
@@ -536,9 +589,22 @@ window.FlowWorkspace?.registerWidget({
     paneRadio.className='pc-pane';
     container.appendChild(paneRadio);
     renderRadioPane(false);
+  },
+  onToggle(isVisible){
+    if(!isVisible){
+      runId++;
+      abortActiveProbes();
+      window.FlowMedia.stopRadio();
+      renderHeader();
+    }else if(!results.length){
+      loadGenre(genre||'top',true);
+    }
   }
 });
 
-setTimeout(()=>loadGenre('top',true),300);
+setTimeout(()=>{
+  const cfg=window.FlowWorkspace?.getConfig?.();
+  if(!cfg||cfg.visible?.radio!==false)loadGenre('top',true);
+},300);
 if(wantAutoResume&&prefs.current)setTimeout(tryResumeRadio,200);
 })();
