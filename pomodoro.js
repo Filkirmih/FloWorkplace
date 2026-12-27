@@ -1,5 +1,7 @@
 (() => {
-const POMO_KEY='flow_pomodoro_v1',
+const POMO_KEY='flow_pomodoro_v1',PREFS_KEY='flow_timer_prefs_v1',
+NOISE_LABELS={none:'Без шума',brown:'Водопад',rain:'Дождь',drone:'Эмбиент'},
+NOISE_TYPES=['none','brown','rain','drone'],SIGNAL_TYPES=['gong','bowl','chime','pulse'],
 PRESETS={
   '15-3-10':{work:900,short:180,long:600,label:'15 / 3 / 10'},
   '25-5-15':{work:1500,short:300,long:900,label:'25 / 5 / 15'},
@@ -8,13 +10,13 @@ PRESETS={
 
 let preset='25-5-15',phase='work',round=1,totalRounds=4,
 state='idle',remMs=1500000,endAt=0,workStartedSec=1500,
-useBgNoise=true,sessions=[],lastSec=-1,lastTitle='',tickId=null,
+sessions=[],lastSec=-1,lastTitle='',tickId=null,
 modalEl=null,activeNotif=null,dom={},logClearArmed=false,logClearT=null,
 pendingResume=false;
 
 const core=()=>window.FlowTimerCore;
 
-const HAPPY_TOMATO_SVG=`<svg class="pomo-hero" viewBox="0 0 140 140" xmlns="www.w3.org/2000/svg">
+const HAPPY_TOMATO_SVG=`<svg class="pomo-hero" viewBox="0 0 140 140" xmlns="http://${'www.w3.org/2000/svg'}">
   <defs>
     <radialGradient id="tomBody" cx="38%" cy="32%" r="65%">
       <stop offset="0%" stop-color="#ff8a80"/>
@@ -135,7 +137,31 @@ function showCompleteModal(doneRound,nextPh){
 }
 
 function save(){
-  try{localStorage.setItem(POMO_KEY,JSON.stringify({preset,phase,round,state,remMs,endAt,workStartedSec,useBgNoise,sessions,savedAt:Date.now()}))}catch(e){}
+  try{localStorage.setItem(POMO_KEY,JSON.stringify({preset,phase,round,state,remMs,endAt,workStartedSec,sessions,savedAt:Date.now()}))}catch(e){}
+}
+function saveAudioPrefs(){
+  const c=core();
+  try{
+    const p=JSON.parse(localStorage.getItem(PREFS_KEY)||'{}');
+    p.noise=c?.getNoise()||'none';
+    p.signal=c?.getSignal()||'gong';
+    p.noiseVol=c?.getNoiseVol()??.5;
+    p.signalVol=c?.getSignalVol()??.8;
+    localStorage.setItem(PREFS_KEY,JSON.stringify(p));
+  }catch(e){}
+}
+
+function syncAudioControls(){
+  const c=core();if(!dom.container||!c)return;
+  const n=c.getNoise()||'none',sig=c.getSignal()||'gong';
+  const nPct=Math.round((c.getNoiseVol()??.5)*100),sPct=Math.round((c.getSignalVol()??.8)*100);
+  if(dom.noiseStatus)dom.noiseStatus.textContent=NOISE_LABELS[n];
+  NOISE_TYPES.forEach(t=>dom.container.querySelector('[data-pm-noise="'+t+'"]')?.classList.toggle('pomo-active',t===n));
+  SIGNAL_TYPES.forEach(t=>dom.container.querySelector('[data-pm-sig="'+t+'"]')?.classList.toggle('pomo-active',t===sig));
+  if(dom.noiseVol){dom.noiseVol.value=nPct;c.paintSlider?.(dom.noiseVol,nPct,'rgba(224,108,117,.88)')}
+  if(dom.noiseVolLbl)dom.noiseVolLbl.textContent=nPct+'%';
+  if(dom.sigVol){dom.sigVol.value=sPct;c.paintSlider?.(dom.sigVol,sPct,'rgba(224,108,117,.88)')}
+  if(dom.sigVolLbl)dom.sigVolLbl.textContent=sPct+'%';
 }
 
 function renderLog(){
@@ -168,7 +194,9 @@ function updateTab(){
   const isRest=phase!=='work';
   const titleText=state==='running'?`${fmt(remMs)} — ${isRest?'Перерыв':'Помидоро'}`:'Flow Workplace';
   if(titleText!==lastTitle){document.title=titleText;lastTitle=titleText}
-  core()?.setFavicon(isRest?'rest':'crit');
+  // Синяя (work) — таймер работает, Жёлтая (warn) — отдых, Красная (crit) — остановка/пауза
+  const iconKey=state==='running'?(isRest?'warn':'work'):'crit';
+  core()?.setFavicon(iconKey);
 }
 function renderUI(){
   if(!dom.mode)return;
@@ -209,9 +237,8 @@ function renderUI(){
 
   if(dom.container){
     Object.keys(PRESETS).forEach(k=>dom.container.querySelector('[data-pr="'+k+'"]')?.classList.toggle('pomo-active',k===preset));
-    const nb=dom.container.querySelector('[data-act="bg-toggle"]');
-    if(nb)nb.classList.toggle('rest-active',useBgNoise);
   }
+  syncAudioControls();
   updateTab();
 }
 
@@ -253,7 +280,7 @@ function completePhase(record=true){
 function tick(){
   if(state!=='running')return;
   const now=Date.now();
-  if(phase==='work'&&useBgNoise)core()?.keepWave();
+  if(phase==='work')core()?.keepWave();
   remMs=Math.max(0,endAt-now);
   const sec=Math.max(0,Math.ceil(remMs/1000));
   if(sec!==lastSec){
@@ -278,7 +305,7 @@ function start(){
   if(phase==='work')workStartedSec=Math.round(remMs/1000);
   endAt=Date.now()+remMs;
   state='running';lastSec=-1;
-  if(phase==='work'&&useBgNoise&&core()?.getNoise()!=='none'){
+  if(phase==='work'&&core()?.getNoise()!=='none'){
     core()?.startBg(.6);
   }else{
     core()?.stopBg(.35);
@@ -313,6 +340,24 @@ function setPreset(k){
   renderUI();save();
 }
 
+function selectNoise(type){
+  core()?.setNoise(type);
+  syncAudioControls();saveAudioPrefs();
+  if(state==='running'&&phase==='work')core()?.startBg(.5);
+  else if(type!=='none')core()?.previewBg(()=>state==='running'&&phase==='work');
+  else core()?.stopBg(.35);
+}
+
+function selectSignal(type){
+  core()?.setSignal(type);
+  syncAudioControls();saveAudioPrefs();
+  core()?.playSignal();
+  if(state==='running'){
+    const rem=Math.max(0,endAt-Date.now());
+    if(rem>150)core()?.playSignal(rem/1000,true);
+  }
+}
+
 function load(){
   try{
     const d=JSON.parse(localStorage.getItem(POMO_KEY)||'null');
@@ -320,7 +365,6 @@ function load(){
     if(d.preset&&PRESETS[d.preset])preset=d.preset;
     if(['work','short','long'].includes(d.phase))phase=d.phase;
     if(typeof d.round==='number')round=Math.max(1,Math.min(totalRounds,d.round));
-    if(typeof d.useBgNoise==='boolean')useBgNoise=d.useBgNoise;
     if(Array.isArray(d.sessions))sessions=d.sessions.slice(0,50);
     workStartedSec=Number(d.workStartedSec)||phaseSec('work');
     const now=Date.now();
@@ -344,10 +388,13 @@ function mount(container){
     '<div class="fw-t-top"><div data-role="mode" class="fw-t-mode pomo">Фокус Помидоро</div><span data-role="round" class="fw-t-pomo-pill">🍅 1 / 4</span><button type="button" class="fw-t-pomo-rst" data-act="rst-top" title="Обнулить круги">↺ 1/4</button></div>'+
     '<div class="fw-t-disp-wrap pomo-glow" data-role="disp-wrap"><svg class="fw-t-svg" viewBox="0 0 278 96"><text data-role="display" x="139" y="88" text-anchor="middle">25:00</text></svg></div>'+
     '<div class="fw-t-ctrls" data-role="ctrls"></div>'+
-    '<div class="fw-t-sets">'+
-      '<div class="fw-t-srow"><span>Интервалы:</span><div class="fw-t-sgrp"><button type="button" data-pr="15-3-10">15 / 3 / 10</button><button type="button" data-pr="25-5-15" class="pomo-active">25 / 5 / 15</button><button type="button" data-pr="50-10-20">50 / 10 / 20</button></div></div>'+
-      '<div class="fw-t-srow"><span>Опции:</span><div class="fw-t-sgrp"><button type="button" data-act="bg-toggle" class="rest-active">🌊 Шум из потока</button><button type="button" data-act="rst-all">↺ Сбросить круги (1/4)</button></div></div>'+
-    '</div>'+
+    '<div class="fw-t-box"><div class="fw-t-bhdr"><span>Фон фокуса (выкл. на перерыве)</span><span data-role="noise-status" style="color:#f28b93">Без шума</span></div>'+
+    '<div class="fw-t-chips"><button type="button" data-pm-noise="none" class="fw-t-chip pomo-active">Без шума</button><button type="button" data-pm-noise="brown" class="fw-t-chip">Водопад</button><button type="button" data-pm-noise="rain" class="fw-t-chip">Дождь</button><button type="button" data-pm-noise="drone" class="fw-t-chip">Эмбиент</button></div></div>'+
+    '<div class="fw-t-vol"><span>Громкость фона</span><input type="range" data-role="noise-vol" class="pomo-slider" min="0" max="100" value="50"><span class="fw-t-vval" data-role="noise-vol-lbl">50%</span></div>'+
+    '<div class="fw-t-box"><div class="fw-t-bhdr"><span>Звук сигнала</span><button type="button" class="fw-t-mini" data-act="test-sig">Проверить</button></div>'+
+    '<div class="fw-t-chips"><button type="button" data-pm-sig="gong" class="fw-t-chip pomo-active">Гонг</button><button type="button" data-pm-sig="bowl" class="fw-t-chip">Чаша</button><button type="button" data-pm-sig="chime" class="fw-t-chip">Перезвон</button><button type="button" data-pm-sig="pulse" class="fw-t-chip">Пульс</button></div></div>'+
+    '<div class="fw-t-vol"><span>Громкость сигнала</span><input type="range" data-role="sig-vol" class="pomo-slider" min="0" max="100" value="80"><span class="fw-t-vval" data-role="sig-vol-lbl">80%</span></div>'+
+    '<div class="fw-t-sets"><div class="fw-t-srow"><span>Интервалы:</span><div class="fw-t-sgrp"><button type="button" data-pr="15-3-10">15 / 3 / 10</button><button type="button" data-pr="25-5-15" class="pomo-active">25 / 5 / 15</button><button type="button" data-pr="50-10-20">50 / 10 / 20</button></div></div></div>'+
     '<div class="fw-t-log" data-role="log"></div></div>';
 
   dom.mode=container.querySelector('[data-role="mode"]');
@@ -355,19 +402,33 @@ function mount(container){
   dom.dispWrap=container.querySelector('[data-role="disp-wrap"]');
   dom.display=container.querySelector('[data-role="display"]');
   dom.ctrls=container.querySelector('[data-role="ctrls"]');
+  dom.noiseStatus=container.querySelector('[data-role="noise-status"]');
+  dom.noiseVol=container.querySelector('[data-role="noise-vol"]');
+  dom.noiseVolLbl=container.querySelector('[data-role="noise-vol-lbl"]');
+  dom.sigVol=container.querySelector('[data-role="sig-vol"]');
+  dom.sigVolLbl=container.querySelector('[data-role="sig-vol-lbl"]');
   dom.log=container.querySelector('[data-role="log"]');
 
   container.querySelector('[data-act="rst-top"]').onclick=resetAll;
-  container.querySelector('[data-act="rst-all"]').onclick=resetAll;
-  container.querySelector('[data-act="bg-toggle"]').onclick=()=>{
-    useBgNoise=!useBgNoise;
-    if(state==='running'&&phase==='work'){
-      if(useBgNoise&&core()?.getNoise()!=='none')core()?.startBg(.5);
-      else core()?.stopBg(.35);
-    }
-    renderUI();save();
-  };
+  container.querySelector('[data-act="test-sig"]').onclick=()=>core()?.playSignal();
+  container.querySelectorAll('[data-pm-noise]').forEach(b=>b.onclick=()=>selectNoise(b.dataset.pmNoise));
+  container.querySelectorAll('[data-pm-sig]').forEach(b=>b.onclick=()=>selectSignal(b.dataset.pmSig));
   container.querySelectorAll('[data-pr]').forEach(b=>b.onclick=()=>setPreset(b.dataset.pr));
+
+  dom.noiseVol.oninput=e=>{
+    const pct=parseInt(e.target.value,10)||0;
+    core()?.setNoiseVol(pct/100);
+    syncAudioControls();saveAudioPrefs();
+  };
+  dom.sigVol.oninput=e=>{
+    const pct=parseInt(e.target.value,10)||0;
+    core()?.setSignalVol(pct/100);
+    syncAudioControls();saveAudioPrefs();
+    if(state==='running'){
+      const rem=Math.max(0,endAt-Date.now());
+      if(rem>150)core()?.playSignal(rem/1000,true);
+    }
+  };
 
   load();renderLog();renderUI();
 }
@@ -377,7 +438,7 @@ window.FlowTimerCore?.registerMode({
   label:'🍅 Помидоро',
   defaultActive:false,
   mount,
-  onActivate(){updateTab()},
+  onActivate(){syncAudioControls();updateTab()},
   onDeactivate(){hideModal();if(state==='running')pause()},
   onVisibility(vis){
     if(vis){if(state==='running'){lastSec=-1;core()?.setWakeLock(true);core()?.wakeAudio();tick()}updateTab()}
@@ -388,7 +449,7 @@ window.FlowTimerCore?.registerMode({
     if(!pendingResume)return;pendingResume=false;core()?.wakeAudio();
     if(state==='running'){
       remMs=Math.max(0,endAt-Date.now());
-      if(phase==='work'&&useBgNoise&&core()?.getNoise()!=='none')core()?.startBg(.6);
+      if(phase==='work'&&core()?.getNoise()!=='none')core()?.startBg(.6);
       if(remMs>150)core()?.playSignal(remMs/1000,true);
     }else if(state==='idle'){core()?.playSignal();core()?.triggerVibe([260,120,260,120,380])}
   }
