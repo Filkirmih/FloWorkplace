@@ -1,6 +1,6 @@
 /**
  * Ядро таймеров «Поток» и «Помидоро» (timer.js)
- * Управляет вкладками режимов, звуковым синтезатором (белый шум и сигналы), WakeLock и журналом сессий.
+ * Управляет вкладками режимов, звуковым синтезатором (белый шум и сигналы), автоприглушением, WakeLock и журналом сессий.
  */
 (() => {
   'use strict';
@@ -15,14 +15,18 @@
   let footEl = null;
   let confirmModalEl = null;
 
-  // --- Состояние звука и синтезатора ---
+  // --- Состояние звука и синтезатора (с автоприглушением и LFO-модуляцией) ---
   let ac = null;
   let noiseType = 'none';
   let signalType = 'gong';
   let noiseVol = 0.5;
   let signalVol = 0.8;
+  let masterGain = null;
+  let duckGain = null;
   let bgGain = null;
+  let bgSubGain = null;
   let bgNodes = [];
+  let duckRestoreTimer = null;
   let previewTimer = null;
   let schedTimers = [];
   let manualTimers = [];
@@ -30,16 +34,63 @@
   let wakeLock = null;
   let sleepTimer = null;
 
+  const NOISE_SUB_LEVELS = {
+    brown: 0.42, // Водопад
+    rain:  0.55, // Дождь
+    drone: 0.34  // Эмбиент
+  };
+
+  function calcNoiseGain(vol) {
+    const v = Math.max(0, Math.min(1, vol));
+    return Math.pow(v, 2) * 0.55;
+  }
+
+  function calcSignalGain(vol) {
+    const v = Math.max(0, Math.min(1, vol));
+    return Math.pow(v, 1.6) * 0.52;
+  }
+
   function ensureAudio() {
     const Ctx = window.AudioContext || window.webkitAudioContext;
     if (!Ctx) return null;
-    if (!ac) ac = new Ctx();
+    if (!ac) {
+      ac = new Ctx();
+      masterGain = ac.createGain();
+      masterGain.gain.setValueAtTime(1.0, ac.currentTime);
+      masterGain.connect(ac.destination);
+
+      duckGain = ac.createGain();
+      duckGain.gain.setValueAtTime(1.0, ac.currentTime);
+      duckGain.connect(masterGain);
+    }
     if (ac.state === 'suspended') ac.resume().catch(() => {});
     return ac;
   }
 
   function wakeAudio() {
     ensureAudio();
+  }
+
+  // Плавное приглушение фонового шума при сигналах, голосе и активном медиаплеере
+  function duckBg(holdMs = 2000, targetLevel = 0.16) {
+    const ctx = ensureAudio();
+    if (!ctx || !duckGain) return;
+    clearTimeout(duckRestoreTimer);
+    const now = ctx.currentTime;
+    duckGain.gain.cancelScheduledValues(now);
+    duckGain.gain.setTargetAtTime(Math.max(0.05, targetLevel), now, 0.08);
+    duckRestoreTimer = setTimeout(() => {
+      if (!ac || !duckGain) return;
+      const mediaActive = Boolean(window.FlowMedia?.isAnyPlaying?.());
+      const restoreTo = mediaActive ? 0.38 : 1.0;
+      duckGain.gain.setTargetAtTime(restoreTo, ac.currentTime, 0.28);
+    }, holdMs);
+  }
+
+  function syncBgWithMedia() {
+    if (!ac || !duckGain) return;
+    const mediaActive = Boolean(window.FlowMedia?.isAnyPlaying?.());
+    duckGain.gain.setTargetAtTime(mediaActive ? 0.38 : 1.0, ac.currentTime, 0.35);
   }
 
   function clearScheduledSignal() {
@@ -55,11 +106,13 @@
   function triggerTone(volMult = 1) {
     const ctx = ensureAudio();
     if (!ctx || signalVol <= 0.01) return;
+    duckBg(1800, 0.14);
     window.FlowWorkspace?.emit('media:duck', { hold: 2000 });
     window.FlowMedia?.duck?.(2000);
     window.FlowRadio?.duck?.(2000);
 
-    const v = Math.min(0.45, signalVol * 0.36 * volMult);
+    const v = Math.min(0.65, calcSignalGain(signalVol) * volMult);
+    const dest = masterGain || ctx.destination;
     const now = ctx.currentTime + 0.02;
 
     if (signalType === 'bowl') {
@@ -72,7 +125,7 @@
         g.gain.linearRampToValueAtTime(v / (idx + 1), now + 0.08);
         g.gain.exponentialRampToValueAtTime(0.0001, now + 1.4);
         osc.connect(g);
-        g.connect(ctx.destination);
+        g.connect(dest);
         osc.start(now);
         osc.stop(now + 1.45);
       });
@@ -86,7 +139,7 @@
         g.gain.linearRampToValueAtTime(v * 0.85, now + idx * 0.14 + 0.03);
         g.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.14 + 0.55);
         osc.connect(g);
-        g.connect(ctx.destination);
+        g.connect(dest);
         osc.start(now + idx * 0.14);
         osc.stop(now + idx * 0.14 + 0.6);
       });
@@ -100,7 +153,7 @@
         g.gain.linearRampToValueAtTime(v * 0.9, now + i * 0.22 + 0.02);
         g.gain.exponentialRampToValueAtTime(0.0001, now + i * 0.22 + 0.15);
         osc.connect(g);
-        g.connect(ctx.destination);
+        g.connect(dest);
         osc.start(now + i * 0.22);
         osc.stop(now + i * 0.22 + 0.18);
       }
@@ -115,7 +168,7 @@
         g.gain.linearRampToValueAtTime(v / (idx * 0.6 + 1), now + 0.04);
         g.gain.exponentialRampToValueAtTime(0.0001, now + 1.15);
         osc.connect(g);
-        g.connect(ctx.destination);
+        g.connect(dest);
         osc.start(now);
         osc.stop(now + 1.2);
       });
@@ -140,16 +193,19 @@
     return lastMatchedDeadline > 0 && Math.abs(nowTs - lastMatchedDeadline) < 2500;
   }
 
-  function stopBg(fadeSec = 0.35) {
+  function stopBg(fadeSec = 0.45) {
     clearTimeout(previewTimer);
     if (!ac || !bgGain) {
       bgNodes.forEach((n) => { try { n.stop?.(); n.disconnect?.(); } catch (e) {} });
       bgNodes = [];
+      bgSubGain = null;
       return;
     }
     const g = bgGain;
+    const sub = bgSubGain;
     const nodes = [...bgNodes];
     bgGain = null;
+    bgSubGain = null;
     bgNodes = [];
     try {
       const t = ac.currentTime;
@@ -158,23 +214,31 @@
       g.gain.exponentialRampToValueAtTime(0.0001, t + fadeSec);
       setTimeout(() => {
         nodes.forEach((n) => { try { n.stop?.(); n.disconnect?.(); } catch (e) {} });
-        try { g.disconnect(); } catch (e) {}
+        try { sub?.disconnect(); g.disconnect(); } catch (e) {}
       }, fadeSec * 1000 + 60);
     } catch (e) {}
   }
 
-  function startBg(fadeSec = 0.5) {
-    stopBg(0.15);
+  function startBg(fadeSec = 0.65) {
+    stopBg(0.18);
     if (noiseType === 'none' || noiseVol <= 0.01) return;
     const ctx = ensureAudio();
     if (!ctx) return;
 
-    const master = ctx.createGain();
-    const targetGain = Math.min(0.28, noiseVol * 0.22);
-    master.gain.setValueAtTime(0.0001, ctx.currentTime);
-    master.gain.linearRampToValueAtTime(targetGain, ctx.currentTime + fadeSec);
-    master.connect(ctx.destination);
-    bgGain = master;
+    const envGain = ctx.createGain();
+    const subGain = ctx.createGain();
+    const targetGain = calcNoiseGain(noiseVol);
+    const subLevel = NOISE_SUB_LEVELS[noiseType] ?? 0.45;
+
+    envGain.gain.setValueAtTime(0.0001, ctx.currentTime);
+    envGain.gain.linearRampToValueAtTime(Math.max(0.0001, targetGain), ctx.currentTime + fadeSec);
+    subGain.gain.setValueAtTime(subLevel, ctx.currentTime);
+
+    subGain.connect(envGain);
+    envGain.connect(duckGain || masterGain || ctx.destination);
+    bgGain = envGain;
+    bgSubGain = subGain;
+    syncBgWithMedia();
 
     if (noiseType === 'drone') {
       [110, 164.81, 220].forEach((freq) => {
@@ -183,16 +247,16 @@
         osc.type = 'sine';
         osc.frequency.setValueAtTime(freq, ctx.currentTime);
         lp.type = 'lowpass';
-        lp.frequency.setValueAtTime(340, ctx.currentTime);
+        lp.frequency.setValueAtTime(320, ctx.currentTime);
         osc.connect(lp);
-        lp.connect(master);
+        lp.connect(subGain);
         osc.start();
         bgNodes.push(osc, lp);
       });
       return;
     }
 
-    const bufSize = ctx.sampleRate * 2;
+    const bufSize = ctx.sampleRate * 3;
     const buffer = ctx.createBuffer(1, bufSize, ctx.sampleRate);
     const data = buffer.getChannelData(0);
     let lastOut = 0;
@@ -203,7 +267,7 @@
         lastOut = data[i];
         data[i] *= 2.8;
       } else {
-        data[i] = white * 0.45;
+        data[i] = white * 0.48;
       }
     }
 
@@ -213,22 +277,32 @@
 
     const filter = ctx.createBiquadFilter();
     filter.type = noiseType === 'rain' ? 'bandpass' : 'lowpass';
-    filter.frequency.setValueAtTime(noiseType === 'rain' ? 1100 : 380, ctx.currentTime);
+    filter.frequency.setValueAtTime(noiseType === 'rain' ? 1050 : 360, ctx.currentTime);
+    if (noiseType === 'rain') filter.Q.setValueAtTime(0.85, ctx.currentTime);
+
+    // Мягкая живая волна громкости (LFO), чтобы шум дышал как настоящий водопад/дождь
+    const lfo = ctx.createOscillator();
+    const lfoDepth = ctx.createGain();
+    lfo.type = 'sine';
+    lfo.frequency.setValueAtTime(noiseType === 'rain' ? 0.14 : 0.09, ctx.currentTime);
+    lfoDepth.gain.setValueAtTime(subLevel * 0.16, ctx.currentTime);
+    lfo.connect(lfoDepth);
+    lfoDepth.connect(subGain.gain);
+    lfo.start();
 
     src.connect(filter);
-    filter.connect(master);
+    filter.connect(subGain);
     src.start();
-    bgNodes.push(src, filter);
+    bgNodes.push(src, filter, lfo, lfoDepth);
   }
 
   function previewBg(keepCheckFn) {
-    startBg(0.25);
+    startBg(0.35);
     clearTimeout(previewTimer);
     previewTimer = setTimeout(() => {
-      if (!keepCheckFn || !keepCheckFn()) stopBg(0.4);
+      if (!keepCheckFn || !keepCheckFn()) stopBg(0.5);
     }, 2400);
   }
-
   // --- Журнал сессий дня ---
   function getTodayTag() {
     const d = new Date();
@@ -479,6 +553,8 @@
     cur?.onResize?.(window.FlowWorkspace?.getWidgetMode?.('timer') || 'normal');
   }
 
+  window.FlowWorkspace?.on('media:duck', (p) => duckBg(p?.hold || 2000, 0.16));
+
   document.addEventListener('visibilitychange', () => {
     const vis = document.visibilityState === 'visible';
     modes.get(activeModeId)?.onVisibility?.(vis);
@@ -515,13 +591,18 @@
     getNoiseVol: () => noiseVol,
     setNoiseVol: (v) => {
       noiseVol = Math.max(0, Math.min(1, v));
-      if (bgGain && ac) bgGain.gain.setValueAtTime(Math.min(0.28, noiseVol * 0.22), ac.currentTime);
+      if (bgGain && ac) {
+        const g = Math.max(0.0001, calcNoiseGain(noiseVol));
+        bgGain.gain.setTargetAtTime(g, ac.currentTime, 0.04);
+      }
     },
     getSignalVol: () => signalVol,
     setSignalVol: (v) => { signalVol = Math.max(0, Math.min(1, v)); },
     startBg,
     stopBg,
     previewBg,
+    duckBg,
+    syncBgWithMedia,
     playSignal,
     clearScheduledSignal,
     clearManualSignal,
