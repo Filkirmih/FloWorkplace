@@ -1,7 +1,6 @@
 /**
- * Модуль «Онлайн-радио» (radio.js)
- * Исправлено: отложенная безопасная проверка потоков через AbortController
- * после полной загрузки страницы (браузер больше не крутит спиннер загрузки).
+ * Модуль «Онлайн-радио» (radio.js) — восстановленные полные потоки
+ * и безопасная фоновая проверка после полной загрузки страницы.
  */
 
 (function () {
@@ -125,7 +124,6 @@
       });
       ok = true;
     } catch (err) {
-      // Если сработал таймаут или сетевой отказ — помечаем как недоступную
       ok = false;
     } finally {
       clearTimeout(timer);
@@ -141,7 +139,6 @@
     probeStarted = true;
 
     const startProbing = () => {
-      // Ждём 4.5 секунды после полной загрузки страницы, чтобы браузер давно закрыл индикатор загрузки
       setTimeout(async () => {
         const stations = getAllStations();
         for (const st of stations) {
@@ -151,7 +148,6 @@
             const item = rootEl.querySelector(`[data-station-id="${st.id}"]`);
             if (item) item.classList.add('is-offline');
           }
-          // Пауза между запросами, чтобы не нагружать сеть
           await new Promise((r) => setTimeout(r, 350));
         }
       }, 4500);
