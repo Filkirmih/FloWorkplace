@@ -606,7 +606,7 @@ body.is-dragging-widget .fw-w-body {
   display: none !important;
 }
 
-.fw-h-pane.active {
+.fw-h-pane.open {
   flex: 1 1 0 !important;
   min-height: 0 !important;
   height: 100% !important;
@@ -618,7 +618,7 @@ body.is-dragging-widget .fw-w-body {
   padding-right: 2px;
 }
 
-.fw-h-pane.active > :last-child {
+.fw-h-pane.open > :last-child {
   position: sticky !important;
   bottom: 0 !important;
   z-index: 4 !important;
@@ -628,7 +628,6 @@ body.is-dragging-widget .fw-w-body {
   padding-bottom: 2px !important;
   background: linear-gradient(to bottom, rgba(21, 26, 36, 0) 0%, var(--card-solid) 26%) !important;
 }
-
 
 /* Плавное пропорциональное сжатие элементов Таймера */
 .fw-t-shell {
