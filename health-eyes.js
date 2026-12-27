@@ -479,7 +479,7 @@
     }
   }
 
-  function mount(container) {
+    function mount(container) {
     injectStyles();
     paneEl = container;
     scheduleNextReminder(false);
