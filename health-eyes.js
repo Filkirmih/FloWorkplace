@@ -9,28 +9,32 @@
       label: '20-20-20',
       title: 'Правило 20-20-20 + Моргание',
       durSec: 20,
-      desc: 'Переведите взгляд на предмет в 6 метрах от экрана и спокойно моргайте в такт пульсации.'
+      desc: 'Переведите взгляд на предмет в 6 метрах от экрана (в окно) и спокойно моргайте в такт пульсации.'
     },
     'figure8': {
       id: 'figure8',
-      title: 'Плавная восьмёрка и круг',
       label: 'Восьмёрка ∞',
+      title: 'Плавная восьмёрка по всему экрану',
       durSec: 40,
-      desc: 'Не поворачивая головы, плавно следите взглядом за светящейся сферой по траектории.'
+      desc: 'Не поворачивая головы, плавно следите взглядом за сферой по всей ширине экрана.'
     },
     'focus-palm': {
       id: 'focus-palm',
       label: 'Фокус + Пальминг',
-      title: 'Близко — Далеко + Пальминг',
+      title: 'Глубокий фокус (Близко — Далеко) + Пальминг',
       durSec: 50,
-      desc: 'Чередуйте взгляд на точку и вдаль за монитор, а в конце закройте глаза ладонями.'
+      desc: 'Следите за уходящей вдаль точкой в 3D-перспективе, а в конце закройте глаза тёплыми ладонями.'
     }
   };
 
   let state = loadState();
   let paneEl = null;
-  let canvasEl = null;
-  let ctx = null;
+  let miniCanvas = null;
+  let miniCtx = null;
+  let fsModal = null;
+  let fsCanvas = null;
+  let fsCtx = null;
+
   let running = false;
   let elapsedSec = 0;
   let lastFrameMs = 0;
@@ -47,7 +51,7 @@
       const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
       const today = getTodayKey();
       return {
-        dateKey: raw?.dateKey === today ? today : today,
+        dateKey: today,
         doneToday: raw?.dateKey === today ? Math.max(0, Number(raw.doneToday) || 0) : 0,
         mode: raw?.mode && MODES[raw.mode] ? raw.mode : '20-20-20',
         remindMin: [0, 20, 30, 45, 60].includes(Number(raw?.remindMin)) ? Number(raw.remindMin) : 20,
@@ -107,15 +111,26 @@
       '.he-modes{display:grid;grid-template-columns:repeat(3,1fr);gap:5px}',
       '.he-mbtn{height:30px;padding:0 4px;border-radius:9px;background:rgba(255,255,255,.04);border:1px solid var(--brd);color:var(--muted);font-size:10.5px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
       '.he-mbtn.active{background:rgba(104,184,142,.22);border-color:rgba(104,184,142,.6);color:var(--text);font-weight:600}',
-      '.he-stage{position:relative;width:100%;height:132px;border-radius:15px;background:radial-gradient(circle at 50% 50%,rgba(16,38,29,.85) 0%,rgba(9,13,22,.92) 100%);border:1px solid rgba(104,184,142,.32);overflow:hidden;display:flex;align-items:center;justify-content:center}',
+      '.he-stage{position:relative;width:100%;height:126px;border-radius:15px;background:radial-gradient(circle at 50% 50%,rgba(16,38,29,.85) 0%,rgba(9,13,22,.92) 100%);border:1px solid rgba(104,184,142,.32);overflow:hidden;display:flex;align-items:center;justify-content:center;cursor:pointer;transition:border-color .2s}',
+      '.he-stage:hover{border-color:rgba(104,184,142,.7)}',
       '.he-stage canvas{width:100%;height:100%;display:block}',
       '.he-overlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:10px;text-align:center;pointer-events:none}',
-      '.he-cue{font-size:13px;font-weight:600;color:#eaf8f0;text-shadow:0 2px 10px rgba(0,0,0,.8)}',
-      '.he-timer{font-size:11.5px;font-weight:600;color:#8ce0b3;font-variant-numeric:tabular-nums;background:rgba(0,0,0,.45);padding:2px 9px;border-radius:8px;border:1px solid rgba(104,184,142,.35)}',
+      '.he-cue{font-size:12.5px;font-weight:600;color:#eaf8f0;text-shadow:0 2px 10px rgba(0,0,0,.85)}',
+      '.he-timer{font-size:11px;font-weight:600;color:#8ce0b3;font-variant-numeric:tabular-nums;background:rgba(0,0,0,.5);padding:2px 9px;border-radius:8px;border:1px solid rgba(104,184,142,.38)}',
       '.he-foot{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:11px;color:var(--muted)}',
       '.he-seg{display:flex;gap:3px}',
       '.he-seg button{padding:3px 6px;border-radius:7px;background:rgba(255,255,255,.04);border:1px solid var(--brd);color:var(--muted);font-size:10px}',
-      '.he-seg button.active{background:rgba(104,184,142,.22);border-color:rgba(104,184,142,.55);color:var(--text);font-weight:600}'
+      '.he-seg button.active{background:rgba(104,184,142,.22);border-color:rgba(104,184,142,.55);color:var(--text);font-weight:600}',
+      '.he-fs-bg{position:fixed;inset:0;z-index:98500;background:radial-gradient(circle at 50% 50%,#0e1924 0%,#06090f 100%);display:flex;flex-direction:column;overflow:hidden;user-select:none;animation:heFsFade .25s ease}',
+      '@keyframes heFsFade{from{opacity:0}to{opacity:1}}',
+      '.he-fs-top{position:absolute;top:18px;left:22px;right:22px;z-index:10;display:flex;align-items:center;justify-content:space-between;gap:12px}',
+      '.he-fs-pill{padding:6px 14px;border-radius:12px;background:rgba(15,23,42,.78);backdrop-filter:blur(10px);border:1px solid rgba(104,184,142,.42);font-size:13px;font-weight:600;color:#eaf8f0;display:flex;align-items:center;gap:10px;font-variant-numeric:tabular-nums}',
+      '.he-fs-close{height:36px;padding:0 16px;border-radius:12px;background:rgba(255,255,255,.08);backdrop-filter:blur(10px);border:1px solid rgba(255,255,255,.18);color:var(--text);font-size:13px;font-weight:600}',
+      '.he-fs-close:hover{background:rgba(224,90,90,.28);border-color:rgba(224,90,90,.65);color:#fff}',
+      '.he-fs-canvas{width:100%;height:100%;display:block}',
+      '.he-fs-bottom{position:absolute;bottom:28px;left:50%;transform:translateX(-50%);z-index:10;width:min(640px,92vw);padding:12px 20px;border-radius:16px;background:rgba(13,18,28,.82);backdrop-filter:blur(12px);border:1px solid rgba(104,184,142,.38);text-align:center;pointer-events:none}',
+      '.he-fs-cue{font-size:18px;font-weight:600;color:#f4f7fb;line-height:1.35}',
+      '.he-fs-sub{font-size:12.5px;color:var(--muted);margin-top:4px}'
     ].join('');
     document.head.appendChild(st);
   }
@@ -142,11 +157,48 @@
     window.FlowHealthCore?.notify({
       tabId: 'eyes',
       title: '👁 Пауза для глаз (20 секунд)',
-      body: 'Отведите взгляд от монитора вдаль или запустите визуальный тренажёр.',
+      body: 'Отведите взгляд от монитора вдаль или запустите полноэкранный тренажёр.',
       accent: '#68b88e',
       bg: '#10291e',
       tagLabel: 'ГИМНАСТИКА ДЛЯ ГЛАЗ'
     });
+  }
+
+  function closeFullscreenOverlay() {
+    if (fsModal) {
+      fsModal.remove();
+      fsModal = null;
+      fsCanvas = null;
+      fsCtx = null;
+    }
+  }
+
+  function openFullscreenOverlay() {
+    closeFullscreenOverlay();
+    const m = MODES[state.mode];
+
+    fsModal = document.createElement('div');
+    fsModal.className = 'he-fs-bg';
+    fsModal.innerHTML = `
+      <div class="he-fs-top">
+        <div class="he-fs-pill">
+          <span>👁 ${m.title}</span>
+          <span id="he-fs-tmr" style="color:#8ce0b3">${m.durSec} сек</span>
+        </div>
+        <button type="button" class="he-fs-close" id="he-fs-stop">✕ Завершить (Esc)</button>
+      </div>
+      <canvas class="he-fs-canvas" id="he-fs-cv"></canvas>
+      <div class="he-fs-bottom">
+        <div class="he-fs-cue" id="he-fs-cue"></div>
+        <div class="he-fs-sub">${m.desc}</div>
+      </div>
+    `;
+
+    fsModal.querySelector('#he-fs-stop').onclick = () => stopSession(false);
+    document.body.appendChild(fsModal);
+
+    fsCanvas = fsModal.querySelector('#he-fs-cv');
+    fsCtx = fsCanvas ? fsCanvas.getContext('2d') : null;
   }
 
   function startSession() {
@@ -154,6 +206,7 @@
     elapsedSec = 0;
     lastFrameMs = performance.now();
     window.FlowHealthCore?.setTabAlert('eyes', false);
+    openFullscreenOverlay();
     render();
     if (!rafId) rafId = requestAnimationFrame(animLoop);
   }
@@ -161,6 +214,7 @@
   function stopSession(completed = false) {
     running = false;
     elapsedSec = 0;
+    closeFullscreenOverlay();
     if (completed) {
       ensureToday();
       state.doneToday += 1;
@@ -171,133 +225,168 @@
     render();
   }
 
-  function drawStage(nowMs) {
-    if (!canvasEl || !ctx) return;
-    const rect = canvasEl.getBoundingClientRect();
-    const w = Math.max(220, Math.floor(rect.width || 280));
-    const h = Math.max(110, Math.floor(rect.height || 132));
-    if (canvasEl.width !== w || canvasEl.height !== h) {
-      canvasEl.width = w;
-      canvasEl.height = h;
+  function drawSceneInto(targetCanvas, targetCtx, nowMs, isFullscreen) {
+    if (!targetCanvas || !targetCtx) return;
+    const rect = targetCanvas.getBoundingClientRect();
+    const w = Math.max(220, Math.floor(rect.width || (isFullscreen ? window.innerWidth : 280)));
+    const h = Math.max(110, Math.floor(rect.height || (isFullscreen ? window.innerHeight : 126)));
+    if (targetCanvas.width !== w || targetCanvas.height !== h) {
+      targetCanvas.width = w;
+      targetCanvas.height = h;
     }
 
-    ctx.clearRect(0, 0, w, h);
+    targetCtx.clearRect(0, 0, w, h);
     const cx = w * 0.5;
     const cy = h * 0.5;
     const m = MODES[state.mode];
     const t = running ? elapsedSec : (nowMs * 0.001);
 
-    // Мягкая координатная сетка фона
-    ctx.strokeStyle = 'rgba(104, 184, 142, 0.08)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(16, cy); ctx.lineTo(w - 16, cy);
-    ctx.moveTo(cx, 12); ctx.lineTo(cx, h - 12);
-    ctx.stroke();
+    // Оси координат
+    targetCtx.strokeStyle = isFullscreen ? 'rgba(104, 184, 142, 0.12)' : 'rgba(104, 184, 142, 0.08)';
+    targetCtx.lineWidth = 1;
+    targetCtx.beginPath();
+    targetCtx.moveTo(24, cy); targetCtx.lineTo(w - 24, cy);
+    targetCtx.moveTo(cx, 24); targetCtx.lineTo(cx, h - 24);
+    targetCtx.stroke();
 
-    const drawOrb = (x, y, r, color1, color2) => {
-      const g = ctx.createRadialGradient(x, y, 2, x, y, r * 2.4);
+    const drawOrb = (x, y, r, color1, color2, coreAlpha = 1) => {
+      const glowR = Math.max(6, r * 2.5);
+      const g = targetCtx.createRadialGradient(x, y, Math.max(0.5, r * 0.15), x, y, glowR);
       g.addColorStop(0, color1);
       g.addColorStop(0.45, color2);
       g.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.arc(x, y, r * 2.4, 0, Math.PI * 2);
-      ctx.fill();
+      targetCtx.fillStyle = g;
+      targetCtx.beginPath();
+      targetCtx.arc(x, y, glowR, 0, Math.PI * 2);
+      targetCtx.fill();
 
-      ctx.fillStyle = '#eaf8f0';
-      ctx.beginPath();
-      ctx.arc(x, y, r * 0.55, 0, Math.PI * 2);
-      ctx.fill();
+      if (coreAlpha > 0) {
+        targetCtx.fillStyle = `rgba(234, 248, 240, ${coreAlpha})`;
+        targetCtx.beginPath();
+        targetCtx.arc(x, y, Math.max(1.5, r * 0.52), 0, Math.PI * 2);
+        targetCtx.fill();
+      }
     };
 
     if (m.id === '20-20-20') {
-      // Пульсирующий контур глаза для спокойного ритма моргания (раз в 3.5 сек)
       const phase = (t % 3.5) / 3.5;
       const blink = phase > 0.78 ? Math.sin(((phase - 0.78) / 0.22) * Math.PI) : 0;
-      const eyeW = Math.min(82, w * 0.28);
-      const eyeH = Math.max(2, (1 - blink * 0.92) * 28);
+      const eyeW = isFullscreen ? Math.min(240, w * 0.24) : Math.min(82, w * 0.28);
+      const eyeH = Math.max(3, (1 - blink * 0.92) * (isFullscreen ? 78 : 28));
 
-      ctx.strokeStyle = 'rgba(104, 184, 142, 0.55)';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(cx - eyeW, cy);
-      ctx.quadraticCurveTo(cx, cy - eyeH * 1.6, cx + eyeW, cy);
-      ctx.quadraticCurveTo(cx, cy + eyeH * 1.6, cx - eyeW, cy);
-      ctx.stroke();
+      targetCtx.strokeStyle = 'rgba(104, 184, 142, 0.65)';
+      targetCtx.lineWidth = isFullscreen ? 3 : 2;
+      targetCtx.beginPath();
+      targetCtx.moveTo(cx - eyeW, cy);
+      targetCtx.quadraticCurveTo(cx, cy - eyeH * 1.6, cx + eyeW, cy);
+      targetCtx.quadraticCurveTo(cx, cy + eyeH * 1.6, cx - eyeW, cy);
+      targetCtx.stroke();
 
-      drawOrb(cx, cy, 10 * (1 - blink * 0.5), 'rgba(104, 184, 142, 0.95)', 'rgba(56, 189, 248, 0.35)');
+      const orbR = (isFullscreen ? 26 : 10) * (1 - blink * 0.5);
+      drawOrb(cx, cy, orbR, 'rgba(104, 184, 142, 0.95)', 'rgba(56, 189, 248, 0.35)');
     } else if (m.id === 'figure8') {
-      // Траектория восьмёрки (лемниската) + плавный круг во второй половине
-      const rx = w * 0.36;
-      const ry = h * 0.32;
-      ctx.strokeStyle = 'rgba(104, 184, 142, 0.16)';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      for (let i = 0; i <= 60; i++) {
-        const a = (i / 60) * Math.PI * 2;
-        const px = cx + Math.sin(a) * rx;
-        const py = cy + Math.sin(a * 2) * ry * 0.65;
-        i === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py);
-      }
-      ctx.stroke();
+      const rx = isFullscreen ? w * 0.41 : w * 0.36;
+      const ry = isFullscreen ? h * 0.34 : h * 0.32;
 
-      const ang = t * 1.45;
+      targetCtx.strokeStyle = isFullscreen ? 'rgba(104, 184, 142, 0.22)' : 'rgba(104, 184, 142, 0.16)';
+      targetCtx.lineWidth = isFullscreen ? 2.2 : 1.5;
+      targetCtx.beginPath();
+      for (let i = 0; i <= 80; i++) {
+        const a = (i / 80) * Math.PI * 2;
+        const px = cx + Math.sin(a) * rx;
+        const py = cy + Math.sin(a * 2) * ry * 0.68;
+        i === 0 ? targetCtx.moveTo(px, py) : targetCtx.lineTo(px, py);
+      }
+      targetCtx.stroke();
+
+      const ang = t * (isFullscreen ? 1.15 : 1.45);
       const ox = cx + Math.sin(ang) * rx;
-      const oy = cy + Math.sin(ang * 2) * ry * 0.65;
-      drawOrb(ox, oy, 11, 'rgba(56, 189, 248, 0.95)', 'rgba(104, 184, 142, 0.4)');
+      const oy = cy + Math.sin(ang * 2) * ry * 0.68;
+      drawOrb(ox, oy, isFullscreen ? 20 : 11, 'rgba(56, 189, 248, 0.98)', 'rgba(104, 184, 142, 0.45)');
     } else {
       // Режим Фокус (0..35 сек) + Пальминг (35..50 сек)
       if (running && elapsedSec >= 35) {
-        ctx.fillStyle = 'rgba(6, 10, 16, 0.72)';
-        ctx.fillRect(0, 0, w, h);
-        drawOrb(cx, cy, 16 + Math.sin(t * 2) * 3, 'rgba(167, 139, 250, 0.5)', 'rgba(91, 155, 213, 0.18)');
+        targetCtx.fillStyle = 'rgba(4, 7, 13, 0.86)';
+        targetCtx.fillRect(0, 0, w, h);
+        const baseR = isFullscreen ? 36 : 16;
+        drawOrb(cx, cy, baseR + Math.sin(t * 2) * 5, 'rgba(167, 139, 250, 0.45)', 'rgba(91, 155, 213, 0.16)', 0.5);
       } else {
-        const wave = (Math.sin(t * 1.1) + 1) * 0.5; // 0 = далеко, 1 = близко
-        const rad = 6 + wave * 18;
-        drawOrb(cx, cy, rad, 'rgba(104, 184, 142, 0.9)', 'rgba(56, 189, 248, 0.35)');
+        // Глубокий 3D-туннель перспективы, чтобы точка уходила визуально максимально далеко
+        const wave = (Math.sin(t * 0.85) + 1) * 0.5; // 1 = очень близко, 0 = глубоко вдали
+        const depthCurve = Math.pow(wave, 1.85); // Нелинейное удаление в бесконечность
+
+        if (isFullscreen) {
+          const maxRing = Math.min(w, h) * 0.44;
+          const rings = [1, 0.65, 0.40, 0.22, 0.11, 0.045];
+          rings.forEach((scale, idx) => {
+            targetCtx.strokeStyle = `rgba(91, 155, 213, ${0.08 + idx * 0.035})`;
+            targetCtx.lineWidth = 1.2;
+            targetCtx.beginPath();
+            targetCtx.arc(cx, cy, maxRing * scale, 0, Math.PI * 2);
+            targetCtx.stroke();
+          });
+
+          // Диагональные линии перспективы в точку схода
+          targetCtx.strokeStyle = 'rgba(91, 155, 213, 0.1)';
+          targetCtx.beginPath();
+          targetCtx.moveTo(cx - maxRing, cy - maxRing * 0.6); targetCtx.lineTo(cx + maxRing, cy + maxRing * 0.6);
+          targetCtx.moveTo(cx + maxRing, cy - maxRing * 0.6); targetCtx.lineTo(cx - maxRing, cy + maxRing * 0.6);
+          targetCtx.stroke();
+        }
+
+        const minR = isFullscreen ? 2.2 : 3.0;
+        const maxR = isFullscreen ? 68 : 24;
+        const rad = minR + depthCurve * (maxR - minR);
+        drawOrb(cx, cy, rad, 'rgba(104, 184, 142, 0.95)', 'rgba(56, 189, 248, 0.35)');
       }
     }
   }
 
-  function updateOverlayText() {
-    if (!paneEl) return;
-    const cueEl = paneEl.querySelector('#he-cue');
-    const tmrEl = paneEl.querySelector('#he-tmr');
+  function getCurrentCueText() {
     const m = MODES[state.mode];
+    if (!running) return m.title;
+    if (m.id === '20-20-20') {
+      const phase = (elapsedSec % 3.5) / 3.5;
+      return phase > 0.78 ? 'Мягко моргните веками...' : 'Посмотрите в окно вдаль (6 метров) 🌿';
+    }
+    if (m.id === 'figure8') {
+      return 'Плавно ведите взглядом за сферой по всему экрану ∞';
+    }
+    if (elapsedSec >= 35) {
+      return 'Пальминг: закройте глаза тёплыми ладонями и расслабьтесь 🤲';
+    }
+    const wave = (Math.sin(elapsedSec * 0.85) + 1) * 0.5;
+    if (wave > 0.65) return 'Фокус БЛИЗКО — сфокусируйтесь на крупной сфере';
+    if (wave < 0.35) return 'Фокус ВДАЛЬ — всматривайтесь в далёкую точку в глубине';
+    return 'Плавный переход фокусировки...';
+  }
 
-    if (!running) {
-      if (cueEl) cueEl.textContent = m.title;
-      if (tmrEl) tmrEl.textContent = `${m.durSec} сек · Выполнено сегодня: ${state.doneToday}`;
-      return;
+  function updateOverlayText() {
+    const m = MODES[state.mode];
+    const left = Math.max(0, Math.ceil(m.durSec - elapsedSec));
+    const cueStr = getCurrentCueText();
+
+    if (paneEl) {
+      const cueEl = paneEl.querySelector('#he-cue');
+      const tmrEl = paneEl.querySelector('#he-tmr');
+      if (cueEl) cueEl.textContent = cueStr;
+      if (tmrEl) {
+        tmrEl.textContent = running
+          ? `Идёт на весь экран: ${left} сек`
+          : `▶ Нажмите для старта на весь экран (${m.durSec} сек)`;
+      }
     }
 
-    const left = Math.max(0, Math.ceil(m.durSec - elapsedSec));
-    if (tmrEl) tmrEl.textContent = `Осталось: ${left} сек`;
-
-    if (cueEl) {
-      if (m.id === '20-20-20') {
-        const phase = (elapsedSec % 3.5) / 3.5;
-        cueEl.textContent = phase > 0.78 ? 'Мягко моргните...' : 'Смотрите вдаль (6 метров) 🌿';
-      } else if (m.id === 'figure8') {
-        cueEl.textContent = 'Плавно ведите взглядом за сферой ∞';
-      } else {
-        if (elapsedSec >= 35) {
-          cueEl.textContent = 'Пальминг: закройте глаза ладонями 🤲';
-        } else {
-          const isNear = Math.sin(elapsedSec * 1.1) > 0;
-          cueEl.textContent = isNear ? 'Фокус БЛИЗКО (на точку)' : 'Фокус ВДАЛЬ (за монитор)';
-        }
-      }
+    if (fsModal) {
+      const fsCue = fsModal.querySelector('#he-fs-cue');
+      const fsTmr = fsModal.querySelector('#he-fs-tmr');
+      if (fsCue) fsCue.textContent = cueStr;
+      if (fsTmr) fsTmr.textContent = `Осталось: ${left} сек`;
     }
   }
 
   function animLoop(nowMs) {
     rafId = requestAnimationFrame(animLoop);
-    if (!paneEl || paneEl.offsetParent === null) {
-      lastFrameMs = nowMs;
-      return;
-    }
     const dt = Math.min(0.1, (nowMs - (lastFrameMs || nowMs)) / 1000);
     lastFrameMs = nowMs;
 
@@ -310,8 +399,14 @@
         stopSession(true);
         return;
       }
+      if (fsCanvas && fsCtx) {
+        drawSceneInto(fsCanvas, fsCtx, nowMs, true);
+      }
     }
-    drawStage(nowMs);
+
+    if (paneEl && paneEl.offsetParent !== null && miniCanvas && miniCtx) {
+      drawSceneInto(miniCanvas, miniCtx, nowMs, false);
+    }
   }
 
   function render() {
@@ -326,7 +421,7 @@
     paneEl.innerHTML = `
       <div class="he-modes">${modesHtml}</div>
 
-      <div class="he-stage">
+      <div class="he-stage" id="he-stage-box" title="Нажмите, чтобы развернуть упражнение на весь экран">
         <canvas id="he-canvas"></canvas>
         <div class="he-overlay">
           <div class="he-cue" id="he-cue"></div>
@@ -338,12 +433,12 @@
 
       <div class="fw-h-row">
         <button type="button" class="fw-h-btn ${running ? 'sec' : 'mint'}" id="he-toggle-run" style="flex:1">
-          ${running ? '⏹ Остановить' : `▶ Начать (${m.durSec} сек)`}
+          ${running ? '⏹ Остановить' : `⛶ Начать на весь экран (${m.durSec} сек)`}
         </button>
       </div>
 
       <div class="he-foot">
-        <span>Напоминать:</span>
+        <span>Сигнал · Выполнено: ${state.doneToday}</span>
         <div class="he-seg">
           ${[0, 20, 30, 45, 60].map(min =>
             `<button type="button" data-erem="${min}" class="${state.remindMin === min ? 'active' : ''}">${min === 0 ? 'Выкл' : min + 'м'}</button>`
@@ -352,10 +447,15 @@
       </div>
     `;
 
-    canvasEl = paneEl.querySelector('#he-canvas');
-    ctx = canvasEl ? canvasEl.getContext('2d') : null;
+    miniCanvas = paneEl.querySelector('#he-canvas');
+    miniCtx = miniCanvas ? miniCanvas.getContext('2d') : null;
     updateOverlayText();
-    drawStage(performance.now());
+    drawSceneInto(miniCanvas, miniCtx, performance.now(), false);
+
+    paneEl.querySelector('#he-stage-box').onclick = () => {
+      if (!running) startSession();
+      else if (!fsModal) openFullscreenOverlay();
+    };
 
     paneEl.querySelectorAll('[data-emode]').forEach(btn => {
       btn.onclick = () => {
@@ -392,6 +492,11 @@
     if (!remindTimer) {
       remindTimer = setInterval(checkEyesReminder, 20000);
     }
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && running) {
+        stopSession(false);
+      }
+    });
   }
 
   window.FlowHealthCore?.registerTab({
