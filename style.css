@@ -686,3 +686,293 @@ input[type="range"].rest-slider::-moz-range-thumb { background: var(--rest); }
   .fw-col { height: auto; }
   .fw-brand-sub { display: none; }
 }
+(() => {
+  'use strict';
+
+  const STORAGE_KEY = 'flow_shift_walk_v1';
+
+  const DEFAULT_STATE = {
+    visible: true,
+    voiceEnabled: true,
+    gender: 'male',
+    workDays: [1, 2, 3, 4, 5],
+    start: '09:00',
+    lunch: '13:00',
+    lunchNote: 'Обеденный перерыв — время подкрепиться и отвлечься от экрана',
+    end: '18:00',
+    events: []
+  };
+
+  let state = loadState();
+  let rootEl = null;
+  let canvasEl = null;
+  let ctx = null;
+  let activePopover = null;
+  let tickTimer = null;
+  let rafId = null;
+  let lastFrameTime = 0;
+
+  let lastSpokenKey = '';
+  let cachedVoices = [];
+  let acCtx = null;
+
+  const NON_HUMAN_LEXICON = {
+    start:   { urgent: false, word: 'Бэ-лло! Ла-бу-да!' },
+    lunch:   { urgent: true,  word: 'Па-па-я-я! Ням-ба-на-на!' },
+    meeting: { urgent: true,  word: 'Би-до! Би-до! Ту-лу-ла!' },
+    end:     { urgent: true,  word: 'Уи-и-и-ха! Чао-ба-мби-но!' },
+    poke:    { urgent: false, word: 'Пу-па-йе? Хи-хи!' }
+  };
+
+  function loadVoices() {
+    if ('speechSynthesis' in window) {
+      cachedVoices = window.speechSynthesis.getVoices() || [];
+    }
+  }
+  if ('speechSynthesis' in window) {
+    loadVoices();
+    window.speechSynthesis.onvoiceschanged = loadVoices;
+  }
+
+  function pickVoiceForGender(gender) {
+    if (!cachedVoices.length) loadVoices();
+    const ru = cachedVoices.filter(v => /ru/i.test(v.lang));
+    const pool = ru.length ? ru : cachedVoices;
+    if (!pool.length) return null;
+
+    const femaleRx = /(irina|svetlana|milena|elena|anna|katya|female|woman|zira|victoria|samantha|google русский)/i;
+    const maleRx = /(dmitry|pavel|maxim|yuri|ivan|alex|male|man|david|mark|daniel)/i;
+
+    if (gender === 'female') {
+      return pool.find(v => femaleRx.test(v.name)) || pool[0];
+    }
+    return pool.find(v => maleRx.test(v.name)) || pool.find(v => !femaleRx.test(v.name)) || pool[0];
+  }
+
+  function speakFallbackSynth(word, isUrgent) {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return;
+    if (!acCtx) acCtx = new Ctx();
+    if (acCtx.state === 'suspended') acCtx.resume().catch(() => {});
+
+    const isF = state.gender === 'female';
+    const baseFreq = isF ? 310 : 145;
+    const chars = word.replace(/[^а-яА-Яa-zA-Z]/g, '').slice(0, isUrgent ? 15 : 9);
+    let t = acCtx.currentTime + 0.02;
+
+    for (let i = 0; i < chars.length; i++) {
+      const ch = chars[i].toLowerCase();
+      const isVowel = /[аеёиоуыэюяaeiouy]/.test(ch);
+      const dur = isVowel ? 0.072 : 0.038;
+      const osc = acCtx.createOscillator();
+      const lp = acCtx.createBiquadFilter();
+      const gain = acCtx.createGain();
+
+      osc.type = 'triangle';
+      const pitchShift = isUrgent && i >= chars.length - 3
+        ? 1.26
+        : (0.94 + ((ch.charCodeAt(0) % 7) * 0.035));
+      osc.frequency.setValueAtTime(baseFreq * pitchShift, t);
+      osc.frequency.linearRampToValueAtTime(baseFreq * pitchShift * 1.07, t + dur);
+
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(isF ? 1120 : 680, t);
+
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.linearRampToValueAtTime(isUrgent ? 0.28 : 0.20, t + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+
+      osc.connect(lp);
+      lp.connect(gain);
+      gain.connect(acCtx.destination);
+      osc.start(t);
+      osc.stop(t + dur + 0.01);
+      t += dur + 0.016;
+    }
+  }
+
+  function speakNonHuman(kind = 'poke', force = false) {
+    const entry = NON_HUMAN_LEXICON[kind] || NON_HUMAN_LEXICON.poke;
+
+    phys.lookHold = Math.max(phys.lookHold, entry.urgent ? 3.2 : 1.8);
+    phys.mouthTalkTimer = entry.urgent ? 2.0 : 1.0;
+
+    if (!state.voiceEnabled && !force) return;
+
+    window.FlowWorkspace?.emit('media:duck', { hold: 2200 });
+    window.FlowMedia?.duck?.(2200);
+
+    if ('speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(entry.word);
+      const voice = pickVoiceForGender(state.gender);
+      if (voice) utter.voice = voice;
+      utter.lang = 'ru-RU';
+      utter.pitch = state.gender === 'female' ? 1.58 : 0.96;
+      utter.rate = entry.urgent ? 1.16 : 1.10;
+      utter.volume = 1.0;
+      utter.onend = () => { phys.mouthTalkTimer = 0; };
+      utter.onerror = () => speakFallbackSynth(entry.word, entry.urgent);
+      window.speechSynthesis.speak(utter);
+    } else {
+      speakFallbackSynth(entry.word, entry.urgent);
+    }
+  }
+
+  const NOTIF_THEMES = {
+    lunch:   { bg1: '#2a1f10', bg2: '#181410', accent: '#e5c05b', glow: 'rgba(229,192,91,.38)', tag: 'ОБЕДЕННЫЙ ПЕРЕРЫВ' },
+    meeting: { bg1: '#102236', bg2: '#0f1622', accent: '#5b9bd5', glow: 'rgba(91,155,213,.40)', tag: 'ВСТРЕЧА ПО РАСПИСАНИЮ' },
+    end:     { bg1: '#10291e', bg2: '#0e1714', accent: '#68b88e', glow: 'rgba(104,184,142,.40)', tag: 'КОНЕЦ РАБОЧЕГО ДНЯ' }
+  };
+
+  function makeNotifBanner(kind, iconEmoji, title, timeStr) {
+    const th = NOTIF_THEMES[kind] || NOTIF_THEMES.meeting;
+    const c = document.createElement('canvas');
+    c.width = 360;
+    c.height = 180;
+    const x = c.getContext('2d');
+
+    const bg = x.createLinearGradient(0, 0, 360, 180);
+    bg.addColorStop(0, th.bg1);
+    bg.addColorStop(1, th.bg2);
+    x.fillStyle = bg;
+    x.fillRect(0, 0, 360, 180);
+
+    const rad = x.createRadialGradient(290, 50, 10, 290, 50, 140);
+    rad.addColorStop(0, th.glow);
+    rad.addColorStop(1, 'rgba(0,0,0,0)');
+    x.fillStyle = rad;
+    x.fillRect(0, 0, 360, 180);
+
+    x.fillStyle = th.accent;
+    x.fillRect(0, 0, 8, 180);
+
+    x.strokeStyle = th.accent;
+    x.lineWidth = 2;
+    x.globalAlpha = 0.35;
+    x.beginPath();
+    x.moveTo(24, 146);
+    x.quadraticCurveTo(180, 122, 336, 146);
+    x.stroke();
+    x.globalAlpha = 1;
+
+    x.font = 'bold 11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+    x.fillStyle = th.accent;
+    x.fillText(th.tag, 26, 38);
+
+    x.font = 'bold 24px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+    x.fillStyle = '#f4f7fb';
+    x.fillText(`${iconEmoji} ${title}`.slice(0, 22), 26, 76);
+
+    x.font = '600 18px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+    x.fillStyle = th.accent;
+    x.fillText(`🕒 ${timeStr}`, 26, 110);
+
+    return c.toDataURL('image/png');
+  }
+
+  function sendSystemCallNotif(kind, iconEmoji, title, timeStr, body) {
+    if (!('Notification' in window) || Notification.permission !== 'granted') return;
+    try {
+      const bannerUrl = makeNotifBanner(kind, iconEmoji, title, timeStr);
+      const n = new Notification(`${iconEmoji} ${title} (${timeStr})`, {
+        body,
+        icon: bannerUrl,
+        image: bannerUrl,
+        tag: `flow-shift-${kind}-${timeStr}`,
+        renotify: true,
+        requireInteraction: true
+      });
+      n.onclick = () => { window.focus(); n.close(); };
+    } catch (e) {}
+  }
+
+  function checkMilestoneVoiceTriggers(metrics) {
+    if (!state.visible || !metrics || metrics.isDayOff) return;
+    const now = new Date();
+    const todayTag = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}`;
+
+    for (const ms of metrics.milestones) {
+      if (ms.diffMin === 0) {
+        const triggerKey = `${todayTag}_${ms.id}_${ms.time}`;
+        if (lastSpokenKey !== triggerKey) {
+          lastSpokenKey = triggerKey;
+          const kind = ms.id === 'sys_end' ? 'end'
+            : ms.id === 'sys_lunch' ? 'lunch'
+            : ms.id === 'sys_start' ? 'start' : 'meeting';
+          speakNonHuman(kind, false);
+          if (kind === 'lunch' || kind === 'meeting' || kind === 'end') {
+            sendSystemCallNotif(kind, ms.icon, ms.title, ms.time, ms.desc);
+          }
+        }
+        break;
+      }
+    }
+  }
+
+  const EGG_TYPES = ['ufo', 'superman', 'banana', 'dance', 'moonwalk', 'butterfly', 'sleep'];
+  const EGG_DURS = { ufo: 6.2, superman: 4.8, banana: 3.4, dance: 4.4, moonwalk: 4.6, butterfly: 4.8, sleep: 4.4 };
+
+  const phys = {
+    walkPhase: 0,
+    hairAngle: 0,
+    hairVel: 0,
+    tieAngle: 0,
+    tieVel: 0,
+    breath: 0,
+    lookAtUser: 0,
+    lookTimer: 2.5,
+    lookHold: 0,
+    mouthTalkTimer: 0,
+    egg: null,
+    eggTime: 0,
+    eggDur: 0,
+    nextEggTimer: 160 + Math.random() * 120
+  };
+
+  function startEasterEgg(type = null) {
+    const chosen = type || EGG_TYPES[Math.floor(Math.random() * EGG_TYPES.length)];
+    phys.egg = chosen;
+    phys.eggTime = 0;
+    phys.eggDur = EGG_DURS[chosen] || 4.6;
+  }
+
+  function loadState() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
+      if (!raw || typeof raw !== 'object') return structuredClone(DEFAULT_STATE);
+      return {
+        visible: raw.visible !== false,
+        voiceEnabled: raw.voiceEnabled !== false,
+        gender: raw.gender === 'female' ? 'female' : 'male',
+        workDays: Array.isArray(raw.workDays)
+          ? raw.workDays.map(Number).filter(d => d >= 0 && d <= 6)
+          : [1, 2, 3, 4, 5],
+        start: isValidTime(raw.start) ? raw.start : '09:00',
+        lunch: isValidTime(raw.lunch) ? raw.lunch : '13:00',
+        lunchNote: typeof raw.lunchNote === 'string' ? raw.lunchNote : DEFAULT_STATE.lunchNote,
+        end: isValidTime(raw.end) ? raw.end : '18:00',
+        events: Array.isArray(raw.events)
+          ? raw.events.filter(e => e && isValidTime(e.time) && typeof e.title === 'string').slice(0, 12)
+          : []
+      };
+    } catch (e) {
+      return structuredClone(DEFAULT_STATE);
+    }
+  }
+  function saveState() {
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
+  }
+
+  function isValidTime(str) { return typeof str === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(str); }
+  function timeToMin(str) { const [h, m] = String(str || '00:00').split(':').map(Number); return (h || 0) * 60 + (m || 0); }
+  function formatDurationMin(totalMin) {
+    const abs = Math.abs(Math.round(totalMin)), h = Math.floor(abs / 60), m = abs % 60;
+    if (h > 0 && m > 0) return `${h} ч ${m} мин`;
+    return h > 0 ? `${h} ч` : `${m} мин`;
+  }
+  function esc(str) {
+    return String(str || '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+  }
+  function lerp(a, b, t) { return a + (b - a) * Math.max(0, Math.min(1, t)); }
+  function smoothstep(e0, e1, x) { const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t); }
