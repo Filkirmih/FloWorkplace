@@ -1061,38 +1061,38 @@ input:-webkit-autofill:focus {
 }
 
 /* =========================================================================
-   5. МЕДИАЦЕНТР: ПОДНИМАЕМ ГРОМКОСТЬ В 1-Ю СТРОКУ ВО ВСЕХ РЕЖИМАХ
+   5. МЕДИАЦЕНТР И ПУЛЬТЫ (ПРИОРИТЕТ ВЫШЕ СТИЛЕЙ ИЗ JS)
    ========================================================================= */
 
-.fw-widget[data-widget-id="media-header"] .pc-header {
+/* 1. МЕДИАЦЕНТР: возвращаем громкость в 1-ю строку даже на узкой ширине < 430px */
+body .fw-board .fw-widget[data-widget-id="media-header"] .pc-header {
   display: grid !important;
   grid-template-columns: minmax(0, 1fr) auto !important;
   align-items: center !important;
   gap: 7px 10px !important;
 }
 
-/* 1-я строка слева: Обложка + Название + Звезда */
-.fw-widget[data-widget-id="media-header"] .pch-id {
+body .fw-board .fw-widget[data-widget-id="media-header"] .pch-id {
   grid-column: 1 / 2 !important;
   min-width: 0 !important;
   gap: 8px !important;
 }
 
-.fw-widget[data-widget-id="media-header"] .pch-cov {
+body .fw-board .fw-widget[data-widget-id="media-header"] .pch-cov {
   width: 38px !important;
   height: 38px !important;
   border-radius: 10px !important;
   font-size: 18px !important;
 }
 
-.fw-widget[data-widget-id="media-header"] .pch-fav {
+body .fw-board .fw-widget[data-widget-id="media-header"] .pch-fav {
   width: 30px !important;
   height: 30px !important;
   font-size: 14px !important;
 }
 
-/* 1-я строка справа: Громкость поднята наверх в одну линию с названием */
-.fw-widget[data-widget-id="media-header"] .pch-vol {
+body .fw-board .fw-widget[data-widget-id="media-header"] .pch-vol {
+  display: flex !important;
   grid-column: 2 / 3 !important;
   width: 118px !important;
   max-width: 118px !important;
@@ -1103,8 +1103,7 @@ input:-webkit-autofill:focus {
   font-size: 11px !important;
 }
 
-/* 2-я строка на всю ширину: Компактные кнопки плеера + Эквалайзер / Перемотка */
-.fw-widget[data-widget-id="media-header"] .pch-mid {
+body .fw-board .fw-widget[data-widget-id="media-header"] .pch-mid {
   grid-column: 1 / -1 !important;
   min-width: 0 !important;
   display: flex !important;
@@ -1113,81 +1112,150 @@ input:-webkit-autofill:focus {
   gap: 8px !important;
 }
 
-.fw-widget[data-widget-id="media-header"] .pch-ctrl {
+body .fw-board .fw-widget[data-widget-id="media-header"] .pch-ctrl {
   flex-shrink: 0 !important;
   gap: 4px !important;
 }
 
-.fw-widget[data-widget-id="media-header"] .pch-btn {
+body .fw-board .fw-widget[data-widget-id="media-header"] .pch-btn {
   height: 28px !important;
   padding: 0 8px !important;
   font-size: 11.5px !important;
 }
 
-.fw-widget[data-widget-id="media-header"] .pch-btn.play {
+body .fw-board .fw-widget[data-widget-id="media-header"] .pch-btn.play {
   min-width: 84px !important;
   padding: 0 10px !important;
 }
 
-.fw-widget[data-widget-id="media-header"] .pch-seek {
+body .fw-board .fw-widget[data-widget-id="media-header"] .pch-seek {
   flex: 1 1 0 !important;
   min-width: 50px !important;
   gap: 6px !important;
   font-size: 10px !important;
 }
 
-/* Если Медиацентр растянут на 2+ столбца — всё выстраивается в 1 широкую строку */
-.fw-widget[data-widget-id="media-header"].is-wide-card .pc-header,
-.fw-widget[data-widget-id="media-header"].is-expanded-overlay .pc-header {
+/* Широкий Медиацентр (2+ столбца) */
+body .fw-board .fw-widget[data-widget-id="media-header"].is-wide-card .pc-header,
+body .fw-widget[data-widget-id="media-header"].is-expanded-overlay .pc-header {
   display: flex !important;
   flex-wrap: nowrap !important;
   gap: 14px !important;
 }
 
-.fw-widget[data-widget-id="media-header"].is-wide-card .pch-mid,
-.fw-widget[data-widget-id="media-header"].is-expanded-overlay .pch-mid {
+body .fw-board .fw-widget[data-widget-id="media-header"].is-wide-card .pch-mid,
+body .fw-widget[data-widget-id="media-header"].is-expanded-overlay .pch-mid {
   flex-direction: column !important;
   flex: 2 1 240px !important;
 }
 
-.fw-widget[data-widget-id="media-header"].is-wide-card .pch-vol,
-.fw-widget[data-widget-id="media-header"].is-expanded-overlay .pch-vol {
+body .fw-board .fw-widget[data-widget-id="media-header"].is-wide-card .pch-vol,
+body .fw-widget[data-widget-id="media-header"].is-expanded-overlay .pch-vol {
   width: auto !important;
   max-width: 210px !important;
   height: 32px !important;
 }
 
-/* В режиме MINI (Пульт) оставляем только 1-ю строку с компактными кнопками и громкостью */
-.fw-widget[data-widget-id="media-header"][data-size="mini"] .pc-header {
+/* 2. ПУЛЬТЫ ([data-size="mini"]) ДЛЯ ВСЕХ 6 КАРТОЧЕК */
+body .fw-board .fw-widget[data-size="mini"] .fw-w-body {
+  padding: 6px 10px !important;
+  justify-content: center !important;
+  overflow: hidden !important;
+}
+
+body .fw-board .fw-widget[data-size="mini"] .pc-phdr,
+body .fw-board .fw-widget[data-size="mini"] .mp-hint {
+  display: none !important;
+}
+
+/* А. Медиацентр в пульте */
+body .fw-board .fw-widget[data-widget-id="media-header"][data-size="mini"] .pc-header {
   display: flex !important;
   flex-wrap: nowrap !important;
   gap: 6px !important;
 }
 
-.fw-widget[data-widget-id="media-header"][data-size="mini"] .pch-sub,
-.fw-widget[data-widget-id="media-header"][data-size="mini"] .pch-fav,
-.fw-widget[data-widget-id="media-header"][data-size="mini"] .pch-seek,
-.fw-widget[data-widget-id="media-header"][data-size="mini"] #uShufBtn,
-.fw-widget[data-widget-id="media-header"][data-size="mini"] #uRepBtn,
-.fw-widget[data-widget-id="media-header"][data-size="mini"] #rVolLabel {
+body .fw-board .fw-widget[data-widget-id="media-header"][data-size="mini"] .pch-sub,
+body .fw-board .fw-widget[data-widget-id="media-header"][data-size="mini"] .pch-fav,
+body .fw-board .fw-widget[data-widget-id="media-header"][data-size="mini"] .pch-seek,
+body .fw-board .fw-widget[data-widget-id="media-header"][data-size="mini"] #uShufBtn,
+body .fw-board .fw-widget[data-widget-id="media-header"][data-size="mini"] #uRepBtn,
+body .fw-board .fw-widget[data-widget-id="media-header"][data-size="mini"] #rVolLabel {
   display: none !important;
 }
 
-.fw-widget[data-widget-id="media-header"][data-size="mini"] .pch-mid {
+body .fw-board .fw-widget[data-widget-id="media-header"][data-size="mini"] .pch-mid {
   flex: 0 0 auto !important;
 }
 
-.fw-widget[data-widget-id="media-header"][data-size="mini"] .pch-btn {
+body .fw-board .fw-widget[data-widget-id="media-header"][data-size="mini"] .pch-btn {
   height: 26px !important;
   padding: 0 6px !important;
 }
 
-.fw-widget[data-widget-id="media-header"][data-size="mini"] .pch-btn.play {
+body .fw-board .fw-widget[data-widget-id="media-header"][data-size="mini"] .pch-btn.play {
   min-width: 64px !important;
 }
 
-.fw-widget[data-widget-id="media-header"][data-size="mini"] .pch-vol {
+body .fw-board .fw-widget[data-widget-id="media-header"][data-size="mini"] .pch-vol {
   width: 82px !important;
   max-width: 82px !important;
   height: 26px !important;
+}
+
+/* Б. Таймер фокуса в пульте: Режим + Цифры + Кнопка в 1 линию */
+body .fw-board .fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-switch,
+body .fw-board .fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-hint,
+body .fw-board .fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-box,
+body .fw-board .fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-vol,
+body .fw-board .fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-sets,
+body .fw-board .fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-log {
+  display: none !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-wrap {
+  flex-direction: row !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 8px !important;
+  height: auto !important;
+  min-height: 38px !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-disp-wrap {
+  flex: 0 0 auto !important;
+  width: auto !important;
+  height: 34px !important;
+  min-height: 34px !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-ctrls button {
+  min-width: auto !important;
+  padding: 5px 10px !important;
+  font-size: 11.5px !important;
+}
+
+/* В. Музыка и Радио в пульте: убираем обрезанные списки и поиск */
+body .fw-board .fw-widget[data-widget-id="player"][data-size="mini"] .pc-list,
+body .fw-board .fw-widget[data-widget-id="player"][data-size="mini"] #mpSearch,
+body .fw-board .fw-widget[data-widget-id="player"][data-size="mini"] #mpSClr,
+body .fw-board .fw-widget[data-widget-id="radio"][data-size="mini"] .pc-list,
+body .fw-board .fw-widget[data-widget-id="radio"][data-size="mini"] .r-ubox {
+  display: none !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="player"][data-size="mini"] .mp-btn {
+  flex: 1 !important;
+  height: 30px !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="radio"][data-size="mini"] .r-genres {
+  display: flex !important;
+  flex-wrap: nowrap !important;
+  overflow: hidden !important;
+  gap: 4px !important;
+}
+
+body .fw-board .fw-widget[data-widget-id="radio"][data-size="mini"] .r-gchip:nth-child(n+5) {
+  display: none !important;
 }
