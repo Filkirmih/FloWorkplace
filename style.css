@@ -902,46 +902,43 @@ input:-webkit-autofill:focus {
 }
 
 /* =========================================================================
-   ЗАКРЕПЛЕНИЕ КНОПОК ОТ ОБРЕЗКИ СКРОЛЛОМ
+   ЛИПКИЕ КНОПКИ ПРИ СКРОЛЛИНГЕ (БЕЗ ОБРЕЗКИ)
    ========================================================================= */
 
-/* Убираем общий скролл с тела карточки, чтобы скроллились только списки/описания внутри */
+/* Возвращаем свободный скроллинг внутри карточек и вкладок */
 .fw-w-body {
-  overflow: hidden !important;
-  padding-bottom: 10px !important;
-}
-
-/* В модуле «Офисное здоровье»: скроллится только карточка контента, а нижний ряд кнопок всегда закреплён */
-.fw-h-pane {
-  overflow: hidden !important;
-  display: flex !important;
-  flex-direction: column !important;
-  justify-content: space-between !important;
-  gap: 8px !important;
-}
-
-.fw-h-pane > .fw-h-card {
-  flex: 1 1 auto !important;
-  min-height: 0 !important;
   overflow-y: auto !important;
+  overflow-x: hidden !important;
+  padding-bottom: 10px !important;
+  scroll-padding-bottom: 48px;
 }
 
+.fw-h-pane {
+  overflow-y: auto !important;
+  overflow-x: hidden !important;
+  padding-bottom: 6px !important;
+  scroll-padding-bottom: 48px;
+}
+
+/* Нижний ряд кнопок в «Офисном здоровье» прилипает к низу при скролле и не обрезается */
 .fw-h-pane > :last-child {
+  position: sticky !important;
+  bottom: 0 !important;
+  z-index: 5 !important;
   flex-shrink: 0 !important;
   margin-top: auto !important;
+  padding-top: 6px !important;
   padding-bottom: 2px !important;
+  background: linear-gradient(to bottom, rgba(21, 26, 36, 0) 0%, var(--card-solid) 24%) !important;
 }
 
-/* В таймере фокуса и помидоро: скроллится только журнал сессий, а кнопки управления всегда на виду */
-.fw-t-ctrls,
-.fw-t-box,
-.fw-t-vol,
-.fw-t-sets {
-  flex-shrink: 0 !important;
+/* В таймере фокуса кнопки старта/паузы не уходят за край при прокрутке настроек */
+.fw-t-ctrls {
+  position: sticky !important;
+  bottom: 0 !important;
+  z-index: 5 !important;
+  padding-top: 4px !important;
+  padding-bottom: 2px !important;
+  background: linear-gradient(to bottom, rgba(21, 26, 36, 0) 0%, var(--card-solid) 24%) !important;
 }
 
-.fw-t-log {
-  flex: 1 1 44px !important;
-  min-height: 44px !important;
-  overflow-y: auto !important;
-}
