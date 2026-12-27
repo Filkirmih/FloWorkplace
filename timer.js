@@ -1,5 +1,5 @@
 (() => {
-const PREFS_KEY='flow_timer_prefs_v1',
+const PREFS_KEY='flow_timer_prefs_v1',LOG_KEY='flow_timer_shared_log_v1',
 BG_BASE_GAIN={brown:.34,rain:.28,drone:.075},
 NOISE_LABELS={none:'Без шума',brown:'Водопад',rain:'Дождь',drone:'Эмбиент'},
 NOISE_TYPES=['none','brown','rain','drone'],SIGNAL_TYPES=['gong','bowl','chime','pulse'];
@@ -12,6 +12,10 @@ workletLoaded=false,workletLoadPromise=null,activeBg=null,
 closingSessions=new Set(),previewTimer=null,audioSleepTimer=null,
 wakeLock=null,manualSignalNodes=[],scheduledSignalNodes=[],
 scheduledDeadlineMs=0;
+
+let sharedSessions=[],logContainers=new Set(),
+logClearArmed=false,logClearT=null,armedRowIdx=-1,rowArmT=null,
+holdT=null,holdX=0,holdY=0;
 
 let dom={},cardEl=null;const modes=new Map();
 
@@ -109,9 +113,7 @@ function injectStyles(){
     '.pomo-modal-acts button{flex:1;height:42px;border-radius:14px;font-size:13.5px;font-weight:600}',
     '@keyframes pomoFadeIn{from{opacity:0}to{opacity:1}}',
     '@keyframes pomoPop{from{transform:scale(.9);opacity:0}to{transform:scale(1);opacity:1}}',
-    '@keyframes pomoBounce{0%,100%{transform:translateY(0) rotate(-2deg)}50%{transform:translateY(-6px) rotate(2deg)}}',
-    '.fw-t-chip.pomo-active{border-color:#e06c75;color:#fdebec;background:rgba(224,108,117,.24)}',
-    'input[type="range"].pomo-slider::-webkit-slider-thumb{background:#e06c75}'
+    '@keyframes pomoBounce{0%,100%{transform:translateY(0) rotate(-2deg)}50%{transform:translateY(-6px) rotate(2deg)}}'
   ].join('');
   document.head.appendChild(st);
 }
@@ -202,7 +204,6 @@ function previewBg(isStillWorkingFn){
   startBg(.4);
   previewTimer=setTimeout(()=>{if(!isStillWorkingFn?.())stopBg(.45)},2500);
 }
-
 function stopSignalNodeList(list){
   list.forEach(({osc,gain})=>{try{osc.onended=null}catch(e){}try{if(audioCtx){const now=audioCtx.currentTime;gain.gain.cancelScheduledValues(now);gain.gain.setValueAtTime(Math.max(.00001,gain.gain.value),now);gain.gain.linearRampToValueAtTime(.000001,now+.03);osc.stop(now+.04)}else osc.stop()}catch(e){}setTimeout(()=>{try{osc.disconnect()}catch(e){}try{gain.disconnect()}catch(e){}},60)});
 }
@@ -230,6 +231,98 @@ async function setWakeLock(a){
   }catch(e){}
 }
 
+function loadSharedLog(){
+  try{
+    const raw=localStorage.getItem(LOG_KEY);
+    if(raw){const arr=JSON.parse(raw);if(Array.isArray(arr)){sharedSessions=arr.slice(0,50);return}}
+    const fRaw=JSON.parse(localStorage.getItem('flow_timer_session_v1')||'null');
+    const pRaw=JSON.parse(localStorage.getItem('flow_pomodoro_v1')||'null');
+    const merged=[];
+    if(Array.isArray(fRaw?.sessions))fRaw.sessions.forEach(s=>merged.push({...s,mode:s.mode||'flow'}));
+    if(Array.isArray(pRaw?.sessions))pRaw.sessions.forEach(s=>merged.push({...s,mode:'pomodoro'}));
+    if(merged.length){sharedSessions=merged.slice(0,50);saveSharedLog()}
+  }catch(e){}
+}
+function saveSharedLog(){
+  try{localStorage.setItem(LOG_KEY,JSON.stringify(sharedSessions))}catch(e){}
+}
+function parseSec(str){
+  if(typeof str!=='string')return 0;
+  const p=str.split(':').map(Number);
+  return p.length===2&&!isNaN(p[0])&&!isNaN(p[1])?p[0]*60+p[1]:0;
+}
+function fmtSpan(sec){
+  if(sec<=0)return'0 мин';
+  const h=Math.floor(sec/3600),m=Math.floor((sec%3600)/60);
+  return h>0?h+' ч'+(m>0?' '+m+' мин':''):(m>0?m+' мин':sec+' сек');
+}
+function resetRowArm(){clearTimeout(holdT);holdT=null;clearTimeout(rowArmT);rowArmT=null;armedRowIdx=-1}
+
+function renderOneLog(el){
+  if(!el)return;
+  if(!sharedSessions.length){
+    logClearArmed=false;clearTimeout(logClearT);resetRowArm();
+    el.innerHTML='<div class="fw-t-lempty"><div>Завершённые циклы появятся здесь</div><div class="fw-t-ltip">Удерживайте строку для удаления</div></div>';
+    return;
+  }
+  const totW=sharedSessions.reduce((a,s)=>a+(typeof s.workSec==='number'?s.workSec:parseSec(s.work)),0);
+  const totR=sharedSessions.reduce((a,s)=>a+(typeof s.restSec==='number'?s.restSec:parseSec(s.rest)),0);
+  el.innerHTML=`<div class="fw-t-lhdr"><div class="fw-t-lstats">`+
+    `<span>Циклов: <span class="st-c">${sharedSessions.length}</span></span>`+
+    `<span>· Поток: <span class="st-w">${fmtSpan(totW)}</span></span>`+
+    `<span>· Отдых: <span class="st-r">${fmtSpan(totR)}</span></span>`+
+    `</div><button type="button" class="fw-t-mini ${logClearArmed?'warn':''}" data-log-act="clear">${logClearArmed?'Точно?':'Очистить'}</button></div>`+
+    `<div class="fw-t-llist">`+sharedSessions.map((s,i)=>{
+      const a=i===armedRowIdx,badge=s.mode==='pomodoro'?'🍅 ':'',r=a?`<button type="button" class="fw-t-mini del" data-del-row="${i}">Удалить</button>`:`<span>${badge}Поток: ${s.work} → Отдых: ${s.rest}</span>`;
+      return`<div class="fw-t-litem${a?' armed':''}" data-row-idx="${i}"><span>Цикл #${sharedSessions.length-i}</span>${r}</div>`;
+    }).join('')+`<div class="fw-t-ltip">Удерживайте строку для удаления</div></div>`;
+
+  const clr=el.querySelector('[data-log-act="clear"]');
+  if(clr)clr.onclick=()=>{
+    resetRowArm();
+    if(!logClearArmed){
+      logClearArmed=true;renderAllLogs();clearTimeout(logClearT);
+      logClearT=setTimeout(()=>{logClearArmed=false;if(sharedSessions.length)renderAllLogs()},3000);
+      return;
+    }
+    logClearArmed=false;sharedSessions=[];saveSharedLog();renderAllLogs();
+  };
+  const listEl=el.querySelector('.fw-t-llist');
+  if(listEl)listEl.addEventListener('scroll',()=>{clearTimeout(holdT);holdT=null});
+  el.querySelectorAll('[data-del-row]').forEach(btn=>{
+    btn.onclick=e=>{e.stopPropagation();const idx=Number(btn.dataset.delRow);resetRowArm();sharedSessions.splice(idx,1);saveSharedLog();renderAllLogs()};
+  });
+  el.querySelectorAll('[data-row-idx]').forEach(row=>{
+    const i=Number(row.dataset.rowIdx);
+    row.addEventListener('pointerdown',e=>{
+      if(e.target.closest('button')||i===armedRowIdx)return;
+      clearTimeout(holdT);holdX=e.clientX;holdY=e.clientY;
+      holdT=setTimeout(()=>{
+        holdT=null;logClearArmed=false;armedRowIdx=i;triggerVibe(45);renderAllLogs();
+        clearTimeout(rowArmT);rowArmT=setTimeout(()=>{if(armedRowIdx===i){armedRowIdx=-1;renderAllLogs()}},3500);
+      },550);
+    });
+    row.addEventListener('pointermove',e=>{if(holdT&&(Math.abs(e.clientX-holdX)>10||Math.abs(e.clientY-holdY)>10)){clearTimeout(holdT);holdT=null}});
+    row.addEventListener('pointerup',()=>{clearTimeout(holdT);holdT=null});
+    row.addEventListener('pointercancel',()=>{clearTimeout(holdT);holdT=null});
+    row.addEventListener('contextmenu',e=>e.preventDefault());
+  });
+}
+
+function renderAllLogs(){logContainers.forEach(renderOneLog)}
+function addSession(item){
+  sharedSessions.unshift(item);
+  if(sharedSessions.length>50)sharedSessions.length=50;
+  saveSharedLog();
+  renderAllLogs();
+}
+function bindLog(el){
+  if(!el)return;
+  logContainers.add(el);
+  renderOneLog(el);
+}
+loadSharedLog();
+
 function renderTabs(){
   if(!dom.switchBar)return;
   dom.switchBar.innerHTML=[...modes.values()].map(m=>{
@@ -255,6 +348,7 @@ function switchMode(id,silent=false){
   }
   renderTabs();
   showActiveSlot();
+  renderAllLogs();
   modes.get(activeMode)?.onActivate?.();
 }
 
@@ -324,6 +418,7 @@ window.FlowTimerCore={
   wakeAudio,scheduleSleep,startBg,stopBg,previewBg,keepWave,
   playSignal,clearManualSignal,clearScheduledSignal,isDeadlineMatched,
   setWakeLock,triggerVibe,setFavicon,formatTime,sendNotif,
+  addSession,bindLog,
   paintSlider:(el,pct,c)=>{if(el)el.style.setProperty('--track-bg',`linear-gradient(to right,${c} 0%,${c} ${pct}%,rgba(255,255,255,.35) ${pct}%,rgba(255,255,255,.35) 100%)`)}
 };
 })();
