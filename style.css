@@ -1492,31 +1492,122 @@ input[type="range"].rest-slider::-moz-range-thumb { background: var(--rest); }
   color: var(--text) !important;
 }
 /* =========================================================================
-   ИСПРАВЛЕНИЕ РЕЖИМА «ПУЛЬТ» (MINI) ДЛЯ ТАЙМЕРА, МУЗЫКИ И РАДИО
+   РЕЖИМ «ПУЛЬТ» (MINI) ДЛЯ ТАЙМЕРА, МЕДИАЦЕНТРА, ИЗБРАННОГО, МУЗЫКИ И РАДИО
    ========================================================================= */
-/* 1. Таймер в режиме «Пульт»: оставляем вкладки, статус, циферблат и кнопки */
-.fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-tabs {
-  display: grid !important;
-}
-.fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-wrap {
-  display: flex !important;
-  justify-content: center;
-  gap: 5px;
-}
-.fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-disp-wrap {
-  max-height: 54px;
-}
-.fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-svg {
-  height: 46px;
-}
+/* 1. Таймер в режиме «Пульт»: циферблат + кнопка Старт в одну строку */
+.fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-tabs,
+.fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-top,
+.fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-hint,
 .fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-box,
 .fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-vol,
 .fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-sets,
 .fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-log {
   display: none !important;
 }
+.fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-shell,
+.fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-panes,
+.fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-pane {
+  overflow: hidden !important;
+  justify-content: center !important;
+}
+.fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-wrap {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 10px !important;
+  height: auto !important;
+}
+.fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-disp-wrap {
+  flex: 1 1 45% !important;
+  width: auto !important;
+  max-height: 44px !important;
+  padding: 2px 8px !important;
+}
+.fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-svg {
+  height: 36px !important;
+}
+.fw-widget[data-widget-id="timer"][data-size="mini"] .fw-t-ctrls {
+  flex: 1 1 55% !important;
+  min-width: 120px !important;
+}
 
-/* 2. Моя музыка и Онлайн-радио в режиме «Пульт»: оставляем верхнюю панель действий */
+/* 2. Медиацентр в режиме «Пульт»: всё в одну строку (название + кнопки + громкость) */
+.fw-widget[data-widget-id="media-header"][data-size="mini"] .pc-header {
+  flex-wrap: nowrap !important;
+  gap: 8px !important;
+  align-items: center !important;
+}
+.fw-widget[data-widget-id="media-header"][data-size="mini"] .pch-id {
+  flex: 1 1 130px !important;
+  min-width: 110px !important;
+  gap: 7px !important;
+}
+.fw-widget[data-widget-id="media-header"][data-size="mini"] .pch-cov {
+  width: 30px !important;
+  height: 30px !important;
+  border-radius: 9px !important;
+  font-size: 15px !important;
+}
+.fw-widget[data-widget-id="media-header"][data-size="mini"] .pch-title {
+  font-size: 12px !important;
+}
+.fw-widget[data-widget-id="media-header"][data-size="mini"] .pch-sub,
+.fw-widget[data-widget-id="media-header"][data-size="mini"] .pch-seek {
+  display: none !important;
+}
+.fw-widget[data-widget-id="media-header"][data-size="mini"] .pch-fav {
+  width: 28px !important;
+  height: 28px !important;
+  font-size: 13px !important;
+}
+.fw-widget[data-widget-id="media-header"][data-size="mini"] .pch-mid {
+  flex: 0 0 auto !important;
+  min-width: 0 !important;
+}
+.fw-widget[data-widget-id="media-header"][data-size="mini"] .pch-ctrl {
+  gap: 4px !important;
+}
+.fw-widget[data-widget-id="media-header"][data-size="mini"] .pch-btn {
+  height: 28px !important;
+  padding: 0 8px !important;
+  font-size: 11px !important;
+}
+.fw-widget[data-widget-id="media-header"][data-size="mini"] .pch-btn.play {
+  min-width: 92px !important;
+}
+.fw-widget[data-widget-id="media-header"][data-size="mini"] .pch-vol {
+  flex: 0 1 125px !important;
+  max-width: 135px !important;
+  padding: 4px 8px !important;
+  font-size: 10.5px !important;
+}
+
+/* 3. Избранное в режиме «Пульт»: компактный 1-строчный быстрый запуск */
+.fw-widget[data-widget-id="favorites"][data-size="mini"] .pc-fav-top {
+  grid-template-columns: 1fr 1fr !important;
+  gap: 6px !important;
+}
+.fw-widget[data-widget-id="favorites"][data-size="mini"] .pc-fcol {
+  padding: 4px 7px !important;
+  min-height: 0 !important;
+  justify-content: center !important;
+}
+.fw-widget[data-widget-id="favorites"][data-size="mini"] .pc-fhdr {
+  display: none !important;
+}
+.fw-widget[data-widget-id="favorites"][data-size="mini"] .pc-flist {
+  overflow: hidden !important;
+  max-height: 28px !important;
+  mask-image: none !important;
+  -webkit-mask-image: none !important;
+}
+.fw-widget[data-widget-id="favorites"][data-size="mini"] .pc-flist::after,
+.fw-widget[data-widget-id="favorites"][data-size="mini"] .pc-fitem:nth-child(n+2) {
+  display: none !important;
+}
+
+/* 4. Моя музыка и Онлайн-радио в режиме «Пульт» */
 .fw-widget[data-widget-id="player"][data-size="mini"] .pc-top-slot,
 .fw-widget[data-widget-id="radio"][data-size="mini"] .pc-top-slot {
   display: flex !important;
