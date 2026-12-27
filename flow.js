@@ -5,11 +5,13 @@ NOISE_LABELS={none:'Без шума',brown:'Водопад',rain:'Дождь',dr
 NOISE_TYPES=['none','brown','rain','drone'],SIGNAL_TYPES=['gong','bowl','chime','pulse'];
 
 let state='idle',ratio=5,stopKranSec=2700,lastStopKranMilestone=0,
-elapsedMs=0,targetRestMs=0,workStartAt=0,restStartAt=0,restEndAt=0,lastRenderedSec=-1,
-isWideDigits=false;
+elapsedMs=0,targetRestMs=0,workStartAt=0,restEndAt=0,lastRenderedSec=-1,
+isWideDigits=false,sessions=[];
 
 let hitCount=0,nextTriggerSec=0,lastBaseSec=0,lastAnchorState='',lastTitle='';
-let tickInterval=null,restConfirmArmed=false,restConfirmTimer=null,pendingResume=false;
+let tickInterval=null,restConfirmArmed=false,restConfirmTimer=null,
+logClearArmed=false,logClearTimer=null,armedRowIdx=-1,rowArmTimer=null,
+holdTimer=null,holdStartX=0,holdStartY=0,pendingResume=false;
 
 let dom={},cardEl=null,toastEl=null;
 const core=()=>window.FlowTimerCore;
@@ -43,6 +45,7 @@ function showAnchorToast(hits,nextStepSec){
   el.querySelector('[data-anc="rest"]').onclick=()=>{hideToast();finishToRest()};
   core()?.sendNotif(hits,'⚓ '+titles[lvl],bodyTxt);
 }
+
 function updateTabAndProgression(){
   if(core()?.getActiveMode()!=='flow')return;
   const elSec=Math.floor(elapsedMs/1000);
@@ -87,7 +90,71 @@ function setDisplayText(t){
 function renderSliderTrack(el,pct,c){
   if(el)el.style.setProperty('--track-bg',`linear-gradient(to right,${c} 0%,${c} ${pct}%,rgba(255,255,255,.35) ${pct}%,rgba(255,255,255,.35) 100%)`);
 }
+function parseDurationSec(str){
+  if(typeof str!=='string')return 0;
+  const p=str.split(':').map(Number);
+  return p.length===2&&!isNaN(p[0])&&!isNaN(p[1])?p[0]*60+p[1]:0;
+}
+function formatSpan(sec){
+  if(sec<=0)return'0 мин';
+  const h=Math.floor(sec/3600),m=Math.floor((sec%3600)/60);
+  return h>0?h+' ч'+(m>0?' '+m+' мин':''):(m>0?m+' мин':sec+' сек');
+}
 function resetRestConfirm(){clearTimeout(restConfirmTimer);restConfirmTimer=null;restConfirmArmed=false}
+function resetLogClearConfirm(){clearTimeout(logClearTimer);logClearTimer=null;logClearArmed=false}
+function clearHoldTimer(){clearTimeout(holdTimer);holdTimer=null}
+function resetArmedRow(){clearHoldTimer();clearTimeout(rowArmTimer);rowArmTimer=null;armedRowIdx=-1}
+function renderLog(){
+  if(!dom.log)return;
+  if(!sessions.length){
+    resetLogClearConfirm();resetArmedRow();
+    dom.log.innerHTML='<div class="fw-t-lempty"><div>Завершённые циклы появятся здесь</div><div class="fw-t-ltip">Удерживайте строку для удаления</div></div>';
+    return;
+  }
+  const totW=sessions.reduce((a,s)=>a+(typeof s.workSec==='number'?s.workSec:parseDurationSec(s.work)),0);
+  const totR=sessions.reduce((a,s)=>a+(typeof s.restSec==='number'?s.restSec:parseDurationSec(s.rest)),0);
+  dom.log.innerHTML=`<div class="fw-t-lhdr"><div class="fw-t-lstats">`+
+    `<span>Циклов: <span class="st-c">${sessions.length}</span></span>`+
+    `<span>· Поток: <span class="st-w">${formatSpan(totW)}</span></span>`+
+    `<span>· Отдых: <span class="st-r">${formatSpan(totR)}</span></span>`+
+    `</div><button type="button" class="fw-t-mini ${logClearArmed?'warn':''}" data-log-act="clear">${logClearArmed?'Точно?':'Очистить'}</button></div>`+
+    `<div class="fw-t-llist">`+sessions.map((s,i)=>{
+      const a=i===armedRowIdx,r=a?`<button type="button" class="fw-t-mini del" data-del-row="${i}">Удалить</button>`:`<span>Поток: ${s.work} → Отдых: ${s.rest}</span>`;
+      return`<div class="fw-t-litem${a?' armed':''}" data-row-idx="${i}"><span>Цикл #${sessions.length-i}</span>${r}</div>`;
+    }).join('')+`<div class="fw-t-ltip">Удерживайте строку для удаления</div></div>`;
+
+  const clearBtn=dom.log.querySelector('[data-log-act="clear"]');
+  if(clearBtn)clearBtn.onclick=()=>{
+    resetArmedRow();
+    if(!logClearArmed){
+      logClearArmed=true;renderLog();clearTimeout(logClearTimer);
+      logClearTimer=setTimeout(()=>{logClearArmed=false;if(sessions.length)renderLog()},3000);
+      return;
+    }
+    resetLogClearConfirm();sessions=[];renderLog();saveSessionState();
+  };
+  const listEl=dom.log.querySelector('.fw-t-llist');
+  if(listEl)listEl.addEventListener('scroll',clearHoldTimer);
+  dom.log.querySelectorAll('[data-del-row]').forEach(btn=>{
+    btn.onclick=e=>{e.stopPropagation();const idx=Number(btn.dataset.delRow);resetArmedRow();sessions.splice(idx,1);renderLog();saveSessionState()};
+  });
+  dom.log.querySelectorAll('[data-row-idx]').forEach(row=>{
+    const i=Number(row.dataset.rowIdx);
+    row.addEventListener('pointerdown',e=>{
+      if(e.target.closest('button')||i===armedRowIdx)return;
+      clearHoldTimer();holdStartX=e.clientX;holdStartY=e.clientY;
+      holdTimer=setTimeout(()=>{
+        holdTimer=null;resetLogClearConfirm();armedRowIdx=i;core()?.triggerVibe(45);renderLog();
+        clearTimeout(rowArmTimer);rowArmTimer=setTimeout(()=>{if(armedRowIdx===i){armedRowIdx=-1;renderLog()}},3500);
+      },550);
+    });
+    row.addEventListener('pointermove',e=>{if(holdTimer&&(Math.abs(e.clientX-holdStartX)>10||Math.abs(e.clientY-holdStartY)>10))clearHoldTimer()});
+    row.addEventListener('pointerup',clearHoldTimer);
+    row.addEventListener('pointercancel',clearHoldTimer);
+    row.addEventListener('contextmenu',e=>e.preventDefault());
+  });
+}
+
 function startTicker(){if(!tickInterval)tickInterval=setInterval(tick,500)}
 function stopTicker(){if(tickInterval){clearInterval(tickInterval);tickInterval=null}}
 
@@ -102,6 +169,7 @@ function setOvertimeUI(m=0,p=0){
     dom.mode.textContent='Пора сделать выдох';dom.mode.className='fw-t-mode warn-'+l;
   }else if(state==='work'){dom.mode.textContent='В потоке (темп 85%)';dom.mode.className='fw-t-mode work'}
 }
+
 function renderControls(){
   if(!dom.dispWrap||!dom.mode||!dom.ctrls)return;
   dom.dispWrap.classList.toggle('rest-glow',state==='rest');
@@ -151,7 +219,7 @@ function startWork(){
   if(state==='work')return;
   pendingResume=false;resetRestConfirm();core()?.setWakeLock(true);core()?.wakeAudio();
   core()?.clearScheduledSignal();core()?.clearManualSignal();
-  elapsedMs=0;workStartAt=Date.now();restStartAt=0;lastRenderedSec=0;lastStopKranMilestone=0;state='work';
+  elapsedMs=0;workStartAt=Date.now();lastRenderedSec=0;lastStopKranMilestone=0;state='work';
   startTicker();core()?.startBg(.6);setDisplayText('00:00');renderControls();saveSessionState();updateTabAndProgression();
 }
 function pauseWork(){
@@ -164,17 +232,15 @@ function resumeWork(){
   state='work';startTicker();core()?.startBg(.6);renderControls();saveSessionState();updateTabAndProgression();
 }
 function finishToRest(){
-  pendingResume=false;resetRestConfirm();hideToast();
+  pendingResume=false;resetRestConfirm();resetLogClearConfirm();resetArmedRow();hideToast();
   core()?.setWakeLock(true);core()?.wakeAudio();core()?.stopBg(.45);
   if(state==='work')elapsedMs=Math.max(0,Date.now()-workStartAt);
-  const now=Date.now(),fmt=core()?.formatTime||(ms=>'00:00');
+  const fmt=core()?.formatTime||(ms=>'00:00');
   const ws=Math.max(0,Math.floor(elapsedMs/1000)),wt=fmt(elapsedMs);
-  targetRestMs=Math.max(10000,Math.round(elapsedMs/ratio));
-  restStartAt=now;
-  restEndAt=now+targetRestMs;
+  targetRestMs=Math.max(10000,Math.round(elapsedMs/ratio));restEndAt=Date.now()+targetRestMs;
   const rs=Math.max(0,Math.floor(targetRestMs/1000)),rt=fmt(targetRestMs);
-  core()?.addSession?.({work:wt,rest:rt,workSec:ws,restSec:rs,mode:'flow'});
-  state='rest';lastRenderedSec=Math.ceil(targetRestMs/1000);
+  sessions.unshift({work:wt,rest:rt,workSec:ws,restSec:rs});if(sessions.length>50)sessions.length=50;
+  renderLog();state='rest';lastRenderedSec=Math.ceil(targetRestMs/1000);
   core()?.playSignal(targetRestMs/1000,true);startTicker();setDisplayText(rt);renderControls();saveSessionState();updateTabAndProgression();
 }
 function endRest(){
@@ -183,17 +249,11 @@ function endRest(){
     restConfirmTimer=setTimeout(()=>{restConfirmArmed=false;if(state==='rest')renderControls()},3000);
     return;
   }
-  const now=Date.now(),fmt=core()?.formatTime||(ms=>'00:00');
-  const actualRestMs=restStartAt>0?Math.max(1000,now-restStartAt):0;
-  if(actualRestMs>0){
-    const actualRs=Math.max(1,Math.floor(actualRestMs/1000));
-    core()?.updateLatestSession?.({rest:fmt(actualRestMs),restSec:actualRs});
-  }
   resetRestConfirm();core()?.clearScheduledSignal();core()?.triggerVibe([140,80,140]);stopAll(true);core()?.playSignal();
 }
 function stopAll(keep=false){
   pendingResume=false;resetRestConfirm();stopTicker();core()?.clearManualSignal();if(!keep)core()?.clearScheduledSignal();hideToast();
-  state='idle';elapsedMs=0;targetRestMs=0;workStartAt=0;restStartAt=0;restEndAt=0;lastStopKranMilestone=0;
+  state='idle';elapsedMs=0;targetRestMs=0;workStartAt=0;restEndAt=0;lastStopKranMilestone=0;
   core()?.setWakeLock(false);core()?.stopBg(.45);setDisplayText('00:00');renderControls();saveSessionState();updateTabAndProgression();
   core()?.scheduleSleep(keep?4500:1500);
 }
@@ -251,7 +311,7 @@ function savePrefs(){
   }))}catch(e){}
 }
 function saveSessionState(){
-  try{localStorage.setItem(SESSION_KEY,JSON.stringify({state,elapsedMs,targetRestMs,workStartAt,restStartAt,restEndAt,savedAt:Date.now(),lastStopKranMilestone}))}catch(e){}
+  try{localStorage.setItem(SESSION_KEY,JSON.stringify({state,elapsedMs,targetRestMs,workStartAt,restEndAt,savedAt:Date.now(),lastStopKranMilestone,sessions}))}catch(e){}
 }
 function loadPrefsAndSession(){
   const c=core(),fmt=c?.formatTime||(ms=>'00:00');
@@ -271,6 +331,7 @@ function loadPrefsAndSession(){
   try{
     const raw=localStorage.getItem(SESSION_KEY);if(!raw)return;
     const d=JSON.parse(raw);if(!d||typeof d!=='object')return;
+    if(Array.isArray(d.sessions)){sessions=d.sessions.slice(0,50);renderLog()}
     const now=Date.now();
     if(d.state==='work'){
       workStartAt=Number(d.workStartAt)||now-(Number(d.elapsedMs)||0)-Math.max(0,now-(Number(d.savedAt)||now));
@@ -281,10 +342,9 @@ function loadPrefsAndSession(){
       setDisplayText(fmt(elapsedMs));renderControls();
     }else if(d.state==='rest'){
       restEndAt=Number(d.restEndAt)||((Number(d.savedAt)||now)+(Number(d.targetRestMs)||0));
-      restStartAt=Number(d.restStartAt)||(restEndAt-(Number(d.targetRestMs)||0));
       const rem=restEndAt-now;
       if(rem>1000){targetRestMs=rem;state='rest';lastRenderedSec=-1;setDisplayText(fmt(targetRestMs));renderControls();startTicker();c?.setWakeLock(true);pendingResume=true;saveSessionState()}
-      else{state='idle';elapsedMs=0;targetRestMs=0;workStartAt=0;restStartAt=0;restEndAt=0;lastStopKranMilestone=0;setDisplayText('00:00');renderControls();saveSessionState();pendingResume=true}
+      else{state='idle';elapsedMs=0;targetRestMs=0;workStartAt=0;restEndAt=0;lastStopKranMilestone=0;setDisplayText('00:00');renderControls();saveSessionState();pendingResume=true}
     }
   }catch(e){}
   updateTabAndProgression();
@@ -305,7 +365,7 @@ function mount(container,card){
     '<div class="fw-t-vol"><span>Громкость сигнала</span><input type="range" data-role="sig-vol" min="0" max="100" value="80"><span class="fw-t-vval" data-role="sig-vol-lbl">80%</span></div>'+
     '<div class="fw-t-sets"><div class="fw-t-srow"><span>Доля отдыха:</span><div class="fw-t-sgrp"><button type="button" data-ratio="6">1/6 (17%)</button><button type="button" data-ratio="5" class="active">1/5 (20%)</button><button type="button" data-ratio="4">1/4 (25%)</button></div></div>'+
     '<div class="fw-t-srow"><span>Стоп-кран:</span><div class="fw-t-sgrp"><button type="button" data-sk="0">Выкл</button><button type="button" data-sk="1800">30м</button><button type="button" data-sk="2700" class="warn-active">45м</button><button type="button" data-sk="3600">60м</button><button type="button" data-sk="5400">90м</button></div></div></div>'+
-    '<div class="fw-t-log" data-role="log"></div></div>';
+    '<div class="fw-t-log" data-role="log"><div class="fw-t-lempty"><div>Завершённые циклы появятся здесь</div><div class="fw-t-ltip">Удерживайте строку для удаления</div></div></div></div>';
 
   dom.mode=container.querySelector('[data-role="mode"]');
   dom.hint=container.querySelector('[data-role="hint"]');
@@ -330,7 +390,6 @@ function mount(container,card){
   dom.signalVol.oninput=e=>updateSignalVolume(e.target.value);
 
   loadPrefsAndSession();
-  core()?.bindLog?.(dom.log);
 }
 
 window.FlowTimerCore?.registerMode({
@@ -338,21 +397,7 @@ window.FlowTimerCore?.registerMode({
   label:'🌊 Поток (85%)',
   defaultActive:true,
   mount,
-  onActivate(){
-    const c=core();
-    if(c){
-      const n=c.getNoise()||'none',sig=c.getSignal()||'gong';
-      const nPct=Math.round((c.getNoiseVol()??.5)*100),sPct=Math.round((c.getSignalVol()??.8)*100);
-      if(dom.noiseStatus)dom.noiseStatus.textContent=NOISE_LABELS[n];
-      NOISE_TYPES.forEach(t=>dom.container?.querySelector('[data-noise="'+t+'"]')?.classList.toggle('rest-active',t===n));
-      SIGNAL_TYPES.forEach(t=>dom.container?.querySelector('[data-sig="'+t+'"]')?.classList.toggle('active',t===sig));
-      if(dom.noiseVol){dom.noiseVol.value=nPct;renderSliderTrack(dom.noiseVol,nPct,'rgba(104,184,142,.85)')}
-      if(dom.noiseVolLabel)dom.noiseVolLabel.textContent=nPct+'%';
-      if(dom.signalVol){dom.signalVol.value=sPct;renderSliderTrack(dom.signalVol,sPct,'rgba(91,155,213,.85)')}
-      if(dom.signalVolLabel)dom.signalVolLabel.textContent=sPct+'%';
-    }
-    updateTabAndProgression();
-  },
+  onActivate(){updateTabAndProgression()},
   onDeactivate(){hideToast();if(state==='work')pauseWork();else if(state==='rest')stopAll(false)},
   onVisibility(vis){
     if(vis){if(state==='work'||state==='rest'){lastRenderedSec=-1;core()?.setWakeLock(true);core()?.wakeAudio();core()?.keepWave();tick()}updateTabAndProgression()}
