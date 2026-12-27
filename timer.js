@@ -146,10 +146,25 @@ let lastIconKey='work';
 function setFavicon(mode){const k=iconCache[mode]?mode:'work';if(k!==lastIconKey){lastIconKey=k;favLink.href=iconCache[k]}}
 
 document.addEventListener('click',()=>{if('Notification'in window&&Notification.permission==='default')Notification.requestPermission()},{once:true});
+function makeTimerBanner(hits,title){
+  const pal=hits===1?{bg:'#10291e',ac:'#68b88e',lbl:'СИГНАЛ ПОТОКА #1'}:hits===2?{bg:'#2a1f10',ac:'#e5c05b',lbl:'НАПОМИНАНИЕ #2'}:{bg:'#2c1216',ac:'#e05a5a',lbl:'КРИТИЧЕСКИЙ СТОП-КРАН'};
+  const c=document.createElement('canvas');c.width=360;c.height=180;
+  const x=c.getContext('2d');
+  x.fillStyle=pal.bg;x.fillRect(0,0,360,180);
+  x.fillStyle=pal.ac;x.fillRect(0,0,8,180);
+  x.font='bold 11px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif';
+  x.fillStyle=pal.ac;x.fillText(pal.lbl,26,42);
+  x.font='bold 20px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif';
+  x.fillStyle='#f4f7fb';x.fillText(title.replace(/^⚓\s*/,'').slice(0,28),26,82);
+  x.font='500 14px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif';
+  x.fillStyle='#9aa1b0';x.fillText('Flow Workplace · Таймер фокуса',26,120);
+  return c.toDataURL('image/png');
+}
 function sendNotif(hits,title,body){
   if(!('Notification'in window)||Notification.permission!=='granted')return;
   const icon=hits===1?iconCache.rest:hits===2?iconCache.warn:iconCache.crit;
-  try{const n=new Notification(title,{body,icon,tag:'flow-anchor',renotify:true,requireInteraction:true});n.onclick=()=>{window.focus();n.close()}}catch(e){}
+  const image=makeTimerBanner(hits,title);
+  try{const n=new Notification(title,{body,icon,image,tag:'flow-anchor',renotify:true,requireInteraction:true});n.onclick=()=>{window.focus();n.close()}}catch(e){}
 }
 function triggerVibe(pat){try{if('vibrate'in navigator)navigator.vibrate(pat)}catch(e){}}
 function formatTime(ms){
