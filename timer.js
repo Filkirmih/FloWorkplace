@@ -110,6 +110,8 @@ function injectStyles(){
     '@keyframes pomoFadeIn{from{opacity:0}to{opacity:1}}',
     '@keyframes pomoPop{from{transform:scale(.9);opacity:0}to{transform:scale(1);opacity:1}}',
     '@keyframes pomoBounce{0%,100%{transform:translateY(0) rotate(-2deg)}50%{transform:translateY(-6px) rotate(2deg)}}'
+    '.fw-t-chip.pomo-active{border-color:#e06c75;color:#fdebec;background:rgba(224,108,117,.24)}',
+    'input[type="range"].pomo-slider::-webkit-slider-thumb{background:#e06c75}'
   ].join('');
   document.head.appendChild(st);
 }
