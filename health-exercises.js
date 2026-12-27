@@ -308,20 +308,22 @@
     st.id = 'fw-health-ex-styles';
     st.textContent = [
       '.hx-tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:5px;flex-shrink:0}',
-      '.hx-tbtn{height:28px;border-radius:9px;background:rgba(255,255,255,.04);border:1px solid var(--brd);color:var(--muted);font-size:10.5px;font-weight:500}',
+      '.hx-tbtn{height:clamp(24px,6.8cqh,28px);padding:0 4px;border-radius:10px;background:rgba(255,255,255,.04);border:1px solid var(--brd);color:var(--muted);font-size:10.5px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
       '.hx-tbtn.active{background:rgba(167,139,250,.22);border-color:rgba(167,139,250,.62);color:#f3e8ff;font-weight:600}',
-      '.hx-card{background:rgba(10,14,22,.48);border:1px solid rgba(167,139,250,.32);border-radius:15px;padding:9px 10px;display:flex;flex-direction:column;gap:8px;flex-shrink:0}',
+      '.hx-card{background:rgba(10,14,22,.48);border:1px solid rgba(167,139,250,.32);border-radius:15px;padding:9px 10px;display:flex;flex-direction:column;gap:7px;flex-shrink:0}',
       '.hx-top{display:flex;gap:10px;align-items:center}',
-      '.hx-anim-box{width:108px;height:96px;border-radius:12px;background:radial-gradient(circle at 50% 45%,rgba(46,35,89,.65),rgba(11,15,25,.95));border:1px solid rgba(167,139,250,.28);flex-shrink:0;overflow:hidden;position:relative}',
+      '.hx-anim-box{width:104px;height:90px;border-radius:12px;background:radial-gradient(circle at 50% 45%,rgba(46,35,89,.65),rgba(11,15,25,.95));border:1px solid rgba(167,139,250,.28);flex-shrink:0;overflow:hidden;position:relative}',
       '.hx-anim-box canvas{width:100%;height:100%;display:block}',
-      '.hx-info{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px;text-align:left}',
+      '.hx-info{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px;text-align:left}',
       '.hx-zrow{display:flex;align-items:center;justify-content:space-between;gap:4px}',
       '.hx-zpill{font-size:9.5px;font-weight:600;padding:2px 7px;border-radius:6px;background:rgba(167,139,250,.2);color:#d8b4fe}',
       '.hx-fav{background:transparent;border:none;color:var(--muted);font-size:14px;padding:1px 4px;line-height:1}',
       '.hx-fav.saved{color:#e5c05b}',
-      '.hx-title{font-size:12.5px;font-weight:600;color:var(--text);line-height:1.28}',
-      '.hx-stealth{font-size:10.5px;color:#a7f3d0;line-height:1.3}',
-      '.hx-steps{font-size:11px;color:var(--muted);line-height:1.38;text-align:left;background:rgba(255,255,255,.03);border-radius:9px;padding:6px 8px}',
+      '.hx-title{font-size:12px;font-weight:600;color:var(--text);line-height:1.25}',
+      '.hx-stealth{font-size:10px;color:#a7f3d0;line-height:1.25}',
+      '.hx-steps{font-size:10.5px;color:var(--muted);line-height:1.35;text-align:left;background:rgba(255,255,255,.03);border-radius:9px;padding:5px 8px;max-height:54px;overflow-y:auto}',
+      '.hx-acts{display:grid;grid-template-columns:1.55fr 1fr;gap:6px;flex-shrink:0}',
+      '.hx-acts .fw-h-btn{width:100%;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 8px}',
       '.hx-cat-filters{display:flex;gap:4px;flex-wrap:wrap;flex-shrink:0}',
       '.hx-fchip{padding:3px 7px;border-radius:7px;background:rgba(255,255,255,.04);border:1px solid var(--brd);color:var(--muted);font-size:10px}',
       '.hx-fchip.active{background:rgba(167,139,250,.22);border-color:rgba(167,139,250,.55);color:var(--text);font-weight:600}',
@@ -340,7 +342,7 @@
 
   function drawExerciseAnimation(ex, nowMs) {
     if (!canvasEl || !ctx) return;
-    const w = 108, h = 96;
+    const w = 104, h = 90;
     if (canvasEl.width !== w || canvasEl.height !== h) {
       canvasEl.width = w;
       canvasEl.height = h;
@@ -352,15 +354,15 @@
 
     ctx.strokeStyle = 'rgba(255,255,255,.15)';
     ctx.lineWidth = 1.5;
-    ctx.beginPath(); ctx.moveTo(12, 86); ctx.lineTo(96, 86); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(12, 81); ctx.lineTo(92, 81); ctx.stroke();
 
     ctx.strokeStyle = '#64748b';
     ctx.lineWidth = 2.2;
     ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.moveTo(34, 42); ctx.lineTo(34, 66); ctx.lineTo(56, 66);
-    ctx.moveTo(45, 66); ctx.lineTo(45, 85);
-    ctx.moveTo(38, 85); ctx.lineTo(52, 85);
+    ctx.moveTo(32, 39); ctx.lineTo(32, 62); ctx.lineTo(54, 62);
+    ctx.moveTo(43, 62); ctx.lineTo(43, 80);
+    ctx.moveTo(36, 80); ctx.lineTo(50, 80);
     ctx.stroke();
 
     const glowZone = (gx, gy, r) => {
@@ -372,27 +374,27 @@
     };
 
     const a = ex.anim;
-    let headX = 46, headY = 27, shX = 45, shY = 38, hipX = 44, hipY = 64;
-    let kneeX = 62, kneeY = 64, footX = 62, footY = 83;
-    let handX = 62, handY = 52;
+    let headX = 44, headY = 25, shX = 43, shY = 35, hipX = 42, hipY = 60;
+    let kneeX = 60, kneeY = 60, footX = 60, footY = 78;
+    let handX = 60, handY = 49;
 
-    if (a === 'neck_retract') { headX = 50 - p * 6; glowZone(headX, headY, 13); }
-    else if (a === 'neck_tilt') { headX = 46 + (p - 0.5) * 6; headY = 27 + Math.abs(p - 0.5) * 2; glowZone(headX, headY, 13); }
-    else if (a === 'neck_turn') { headX = 46 + (p - 0.5) * 4; glowZone(headX, headY, 13); }
-    else if (a === 'neck_nod') { headX = 46 + p * 2; headY = 27 + p * 3; glowZone(headX, headY, 13); }
-    else if (a === 'sh_shrug') { shY = 38 - p * 5; headY = 27 - p * 2; glowZone(shX, shY, 14); }
-    else if (a === 'sh_blades') { shX = 45 + p * 3; handX = 58 - p * 4; glowZone(shX, shY, 15); }
-    else if (a === 'back_arch') { shX = 45 + (p - 0.5) * 7; glowZone(45, 50, 16); }
-    else if (a === 'back_twist') { shX = 45 + (p - 0.5) * 5; handX = 56 + (p - 0.5) * 8; glowZone(45, 50, 16); }
+    if (a === 'neck_retract') { headX = 48 - p * 6; glowZone(headX, headY, 13); }
+    else if (a === 'neck_tilt') { headX = 44 + (p - 0.5) * 6; headY = 25 + Math.abs(p - 0.5) * 2; glowZone(headX, headY, 13); }
+    else if (a === 'neck_turn') { headX = 44 + (p - 0.5) * 4; glowZone(headX, headY, 13); }
+    else if (a === 'neck_nod') { headX = 44 + p * 2; headY = 25 + p * 3; glowZone(headX, headY, 13); }
+    else if (a === 'sh_shrug') { shY = 35 - p * 5; headY = 25 - p * 2; glowZone(shX, shY, 14); }
+    else if (a === 'sh_blades') { shX = 43 + p * 3; handX = 56 - p * 4; glowZone(shX, shY, 15); }
+    else if (a === 'back_arch') { shX = 43 + (p - 0.5) * 7; glowZone(43, 47, 16); }
+    else if (a === 'back_twist') { shX = 43 + (p - 0.5) * 5; handX = 54 + (p - 0.5) * 8; glowZone(43, 47, 16); }
     else if (a === 'wrist_fan' || a === 'wrist_pray' || a === 'wrist_wave' || a === 'wrist_thumb') {
-      handX = a === 'wrist_pray' ? 60 : 62;
-      handY = a === 'wrist_pray' ? 44 + p * 6 : 56 + (p - 0.5) * 4;
+      handX = a === 'wrist_pray' ? 58 : 60;
+      handY = a === 'wrist_pray' ? 42 + p * 6 : 53 + (p - 0.5) * 4;
       glowZone(handX, handY, 14);
     }
-    else if (a === 'legs_pump') { footY = 83 - p * 4; glowZone(footX, footY, 13); }
-    else if (a === 'legs_extend') { footX = 62 + p * 16; footY = 83 - p * 18; glowZone(70, 72, 15); }
-    else if (a === 'legs_ankle') { footY = 80 + Math.sin(t * 2) * 2; footX = 63 + Math.cos(t * 2) * 3; glowZone(footX, footY, 13); }
-    else if (a === 'core_vacuum') { glowZone(46, 54, 14 + p * 4); }
+    else if (a === 'legs_pump') { footY = 78 - p * 4; glowZone(footX, footY, 13); }
+    else if (a === 'legs_extend') { footX = 60 + p * 15; footY = 78 - p * 17; glowZone(68, 68, 15); }
+    else if (a === 'legs_ankle') { footY = 75 + Math.sin(t * 2) * 2; footX = 61 + Math.cos(t * 2) * 3; glowZone(footX, footY, 13); }
+    else if (a === 'core_vacuum') { glowZone(44, 50, 14 + p * 4); }
 
     ctx.strokeStyle = '#5b9bd5';
     ctx.lineWidth = 4;
@@ -404,24 +406,24 @@
     ctx.lineWidth = 4.6;
     ctx.beginPath();
     ctx.moveTo(hipX, hipY);
-    ctx.quadraticCurveTo(44 + (a === 'back_arch' ? (p - 0.5) * 6 : 0), 51, shX, shY);
+    ctx.quadraticCurveTo(42 + (a === 'back_arch' ? (p - 0.5) * 6 : 0), 48, shX, shY);
     ctx.stroke();
 
     ctx.fillStyle = '#f5cbb4';
-    ctx.beginPath(); ctx.arc(headX, headY, 6.2, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(headX, headY, 6.0, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = '#4a3728';
-    ctx.beginPath(); ctx.arc(headX - 1, headY - 1.5, 5.8, Math.PI * 0.85, Math.PI * 2.05); ctx.fill();
+    ctx.beginPath(); ctx.arc(headX - 1, headY - 1.5, 5.6, Math.PI * 0.85, Math.PI * 2.05); ctx.fill();
 
     ctx.strokeStyle = '#e2e8f0';
     ctx.lineWidth = 3;
     ctx.beginPath();
     ctx.moveTo(shX, shY + 2);
-    ctx.lineTo(shX + 4, 51);
+    ctx.lineTo(shX + 4, 48);
     ctx.lineTo(handX, handY);
     ctx.stroke();
 
     ctx.fillStyle = '#f5cbb4';
-    ctx.beginPath(); ctx.arc(handX, handY, 2.6 + (a === 'wrist_fan' ? p * 1.4 : 0), 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(handX, handY, 2.5 + (a === 'wrist_fan' ? p * 1.4 : 0), 0, Math.PI * 2); ctx.fill();
   }
 
   function syncNavSub() {
@@ -436,6 +438,7 @@
   }
 
   function checkExerciseReminder() {
+    if (window.FlowHealthCore?.isTabEnabled?.('exercises') === false) return;
     ensureToday();
     if (!running) syncNavSub();
     if (running || state.remindMin <= 0 || !state.nextRemindAt) return;
@@ -613,8 +616,8 @@
         <div class="hx-steps">${ex.steps}</div>
       </div>
 
-      <div class="fw-h-row">
-        <button type="button" class="fw-h-btn ${running ? 'mint' : 'violet'}" id="hx-run-btn" style="flex:1">
+      <div class="hx-acts">
+        <button type="button" class="fw-h-btn ${running ? 'mint' : 'violet'}" id="hx-run-btn">
           ${running ? `⏹ Идёт: ${ex.dur} сек` : `▶ Выполнить (${ex.dur} сек)`}
         </button>
         <button type="button" class="fw-h-btn sec" id="hx-next-btn">${nextBtnLabel}</button>
