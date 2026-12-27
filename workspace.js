@@ -14,13 +14,13 @@
     'flow_workplace_config_v15'
   ];
 
-  // Префиксы ключей, которые не попадают даже в полный бэкап (для будущего Сейфа)
   const SECRET_STORAGE_PREFIXES = ['flow_vault_'];
 
   const COMPACT_BAR_WIDGETS = new Set(['media-header', 'favorites']);
 
   const MIN_WIDGET_HEIGHTS = {
     'timer': 135,
+    'health': 150,
     'pomodoro': 135,
     'media-header': 64,
     'favorites': 88,
@@ -30,6 +30,7 @@
 
   const CONDENSE_HEIGHTS = {
     'timer': 335,
+    'health': 230,
     'pomodoro': 300,
     'media-header': 68,
     'favorites': 92,
@@ -39,7 +40,8 @@
 
   const HOME_SLOTS = {
     'timer': { col: 0, order: 0 },
-    'pomodoro': { col: 0, order: 1 },
+    'health': { col: 0, order: 1 },
+    'pomodoro': { col: 0, order: 2 },
     'media-header': { col: 1, order: 0 },
     'radio': { col: 1, order: 1 },
     'favorites': { col: 2, order: 0 },
@@ -58,13 +60,14 @@
       locked: false,
       colMode: 'auto',
       columns: [
-        ['timer'],
+        ['timer', 'health'],
         ['media-header', 'radio'],
         ['favorites', 'player'],
         []
       ],
       spans: {
         'timer': 1,
+        'health': 1,
         'media-header': 1,
         'favorites': 1,
         'radio': 1,
@@ -74,6 +77,7 @@
       pinnedSlots: {},
       visible: {
         'timer': true,
+        'health': true,
         'media-header': true,
         'favorites': true,
         'radio': true,
@@ -130,7 +134,6 @@
       }
     });
   }
-
   // --- 2. История шагов (Undo) ---
   function pushHistory() {
     const snapshot = JSON.stringify(config);
@@ -212,6 +215,7 @@
           }
         }
       }
+      LEGACY_KEYS.forEach((k) => localStorage.removeItem(k));
       if (!raw) return buildHomeConfig();
       const cfg = sanitizeConfig(JSON.parse(raw));
       localStorage.setItem(STORAGE_KEY, JSON.stringify(cfg));
@@ -408,7 +412,6 @@
     renderWorkspace();
     return true;
   }
-
   function moveWidgetTo(widgetId, targetColIdx, targetItemIdx = null, forceWideStart = null) {
     collapseExpandedWidget();
 
@@ -778,7 +781,7 @@
         e.preventDefault();
         return;
       }
-      if (e.target.closest('input, button, select, textarea, .pc-list, .pc-flist, .fw-t-llist')) {
+      if (e.target.closest('input, button, select, textarea, .pc-list, .pc-flist, .fw-t-llist, .fw-h-pane')) {
         e.preventDefault();
         return;
       }
@@ -836,7 +839,6 @@
       if (card.contains(e.relatedTarget)) return;
       card.classList.remove('is-drag-over', 'is-full-reject');
     });
-
     card.addEventListener('drop', (e) => {
       if (config.locked || !draggedId || draggedId === id) return;
       e.preventDefault();
@@ -1111,7 +1113,7 @@
       entry.mappedSpan = Math.max(1, coveredMapped.length);
 
       let r = 0;
-      while (true) {
+      while (r < 50) {
         if (!rowOccupiedCols[r]) rowOccupiedCols[r] = new Set();
         let conflict = false;
         for (let k = entry.mappedStart; k < entry.mappedStart + entry.mappedSpan; k++) {
@@ -1136,7 +1138,7 @@
       entry.mappedStart = colMap.get(entry.start) || 1;
       entry.mappedSpan = 1;
       let r = Math.max(0, (entry.desiredRow || 1) - 1);
-      while (true) {
+      while (r < 50) {
         if (!rowOccupiedCols[r]) rowOccupiedCols[r] = new Set();
         if (!rowOccupiedCols[r].has(entry.mappedStart)) {
           rowOccupiedCols[r].add(entry.mappedStart);
@@ -1147,7 +1149,6 @@
         r++;
       }
     });
-
     const wideRowCount = rowOccupiedCols.length;
     const totalRows = wideRowCount + 1;
     const anyNarrowWidgets = nonEmptyCols.some((origC1) => origC1 >= 1 && bucketItems[origC1 - 1].length > 0);
@@ -1272,7 +1273,6 @@
 
     list.innerHTML = '';
 
-    // 1. Виджеты рабочей сетки
     widgets.forEach((def) => {
       const row = document.createElement('label');
       row.className = 'fw-modal-item';
@@ -1293,7 +1293,6 @@
       list.appendChild(row);
     });
 
-    // 2. Внешние панели (включая трекер «Путь смены»)
     externalModules.forEach((mod) => {
       const row = document.createElement('label');
       row.className = 'fw-modal-item';
