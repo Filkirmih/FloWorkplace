@@ -135,6 +135,7 @@ body.bg-sleep * {
   box-shadow: 0 8px 24px rgba(0, 0, 0, .32);
   flex-shrink: 0;
 }
+
 .fw-brand {
   display: flex;
   align-items: center;
@@ -167,8 +168,8 @@ body.bg-sleep * {
 }
 
 .fw-top-btn {
-  height: 28px;
-  padding: 0 10px;
+  min-height: 28px;
+  padding: 4px 10px;
   border-radius: 9px;
   font-size: 11.5px;
   font-weight: 500;
@@ -223,7 +224,6 @@ body.bg-sleep * {
   max-width: 1260px;
   margin: 0 auto;
 }
-
 .fw-col {
   height: 100%;
   min-height: 0;
@@ -522,8 +522,8 @@ body.is-dragging-widget .fw-board:not(.is-locked) .fw-gap-slot {
   color: var(--muted);
   font-size: 11px;
   min-width: 21px;
-  height: 20px;
-  padding: 0 5px;
+  min-height: 20px;
+  padding: 1px 5px;
   border-radius: 6px;
   cursor: pointer;
   display: inline-flex;
@@ -563,7 +563,7 @@ body.is-dragging-widget .fw-w-body {
 }
 
 /* =========================================================================
-   ЗАПРЕТ ОБРЕЗКИ ТЕКСТА В БЛОКАХ, СПИСКАХ И ЧИПАХ
+   ЗАПРЕТ ОБРЕЗКИ ТЕКСТА И КНОПОК ВО ВСЕХ БЛОКАХ И СПИСКАХ
    ========================================================================= */
 
 .fw-t-bhdr,
@@ -581,13 +581,73 @@ body.is-dragging-widget .fw-w-body {
 .pc-fname,
 .pc-iname,
 .pc-isub,
-.mp-hint {
+.mp-hint,
+button,
+.fw-top-btn,
+.fw-h-btn,
+.fw-h-pill-btn,
+.fw-h-tab,
+.fw-t-ctrls button,
+.fw-t-swbtn,
+.fw-t-mini,
+.pch-btn,
+.mp-btn,
+.r-cbtn,
+.r-sbtn,
+.r-ubtn,
+.r-gchip,
+.sw-cfg-btn,
+.sw-seg button,
+.sw-btn-save,
+.sw-btn-hide {
+  height: auto !important;
   white-space: normal !important;
   overflow: visible !important;
   text-overflow: unset !important;
   word-break: break-word;
   overflow-wrap: anywhere;
   line-height: 1.3;
+}
+
+.fw-top-btn,
+.fw-h-btn,
+.mp-btn,
+.r-cbtn,
+.r-sbtn,
+.r-ubtn,
+.sw-cfg-btn,
+.sw-seg button,
+.sw-btn-save,
+.sw-btn-hide {
+  min-height: 30px !important;
+  padding-top: 5px !important;
+  padding-bottom: 5px !important;
+}
+
+.fw-h-pill-btn,
+.fw-t-mini,
+.fw-t-swbtn {
+  min-height: 24px !important;
+  padding-top: 4px !important;
+  padding-bottom: 4px !important;
+}
+
+.fw-h-row,
+.fw-h-pane > div:last-child,
+.fw-t-ctrls,
+.fw-t-chips,
+.fw-t-sgrp,
+.mp-bar,
+.r-frow,
+.r-urow,
+.pch-ctrl,
+.sw-seg,
+.sw-pop-foot {
+  flex-wrap: wrap !important;
+}
+
+.fw-h-pane {
+  padding-bottom: 8px !important;
 }
 
 .pc-item,
