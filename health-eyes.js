@@ -89,18 +89,12 @@
     }
   }
 
-  function isInsideShiftHours() {
-    const sw = window.FlowShiftWalk?.getState?.();
-    if (!sw || !sw.start || !sw.end) return true;
-    const now = new Date();
-    const curMin = now.getHours() * 60 + now.getMinutes();
-    const [sh, sm] = sw.start.split(':').map(Number);
-    const [eh, em] = sw.end.split(':').map(Number);
-    const startMin = (sh || 0) * 60 + (sm || 0);
-    let endMin = (eh || 0) * 60 + (em || 0);
-    if (endMin <= startMin) endMin += 1440;
-    const adjCur = curMin < startMin - 180 && endMin > 1440 ? curMin + 1440 : curMin;
-    return adjCur >= startMin && adjCur <= endMin;
+    function isInsideShiftHours() {
+    if (!state.onlyWorkHours) return true;
+    if (typeof window.FlowShiftWalk?.isWorkingNow === 'function') {
+      return window.FlowShiftWalk.isWorkingNow();
+    }
+    return true;
   }
 
   function injectStyles() {
