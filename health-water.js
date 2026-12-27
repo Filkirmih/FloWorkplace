@@ -7,10 +7,10 @@
     dateKey: getTodayKey(),
     consumedMl: 0,
     coffeeCups: 0,
-    logs: [], // { id, ml, time, type: 'water' | 'coffee' }
-    mode: 'auto', // 'auto' | 'manual'
+    logs: [],
+    mode: 'auto',
     weightKg: 75,
-    activity: 'office', // 'office' | 'moderate' | 'active'
+    activity: 'office',
     manualGoalMl: 2250,
     presets: [200, 250, 500],
     remindMin: 60,
@@ -99,7 +99,7 @@
     }
   }
 
-    function isInsideShiftHours() {
+  function isInsideShiftHours() {
     if (!state.onlyWorkHours) return true;
     if (typeof window.FlowShiftWalk?.isWorkingNow === 'function') {
       return window.FlowShiftWalk.isWorkingNow();
@@ -112,7 +112,7 @@
     const st = document.createElement('style');
     st.id = 'fw-health-water-styles';
     st.textContent = [
-      '.hw-hero{display:flex;align-items:center;gap:12px;background:rgba(10,14,22,.46);border:1px solid var(--brd);border-radius:15px;padding:10px 12px}',
+      '.hw-hero{display:flex;align-items:center;gap:12px;background:rgba(10,14,22,.46);border:1px solid var(--brd);border-radius:15px;padding:10px 12px;flex-shrink:0}',
       '.hw-glass{width:54px;height:78px;border-radius:8px 8px 14px 14px;border:2px solid rgba(56,189,248,.55);background:rgba(15,23,42,.65);position:relative;overflow:hidden;flex-shrink:0;box-shadow:inset 0 0 12px rgba(0,0,0,.45)}',
       '.hw-glass.done{border-color:rgba(104,184,142,.75);box-shadow:0 0 16px rgba(104,184,142,.22),inset 0 0 10px rgba(0,0,0,.35)}',
       '.hw-fill{position:absolute;left:0;right:0;bottom:0;height:0%;background:linear-gradient(180deg,rgba(56,189,248,.78),rgba(2,132,199,.92));transition:height .55s cubic-bezier(.22,1,.36,1)}',
@@ -126,22 +126,24 @@
       '.hw-sub-line{font-size:11px;color:var(--muted);line-height:1.35}',
       '.hw-sub-line strong{color:#7dd3fc;font-weight:600}',
       '.hw-sub-line.done strong{color:#8ce0b3}',
-      '.hw-presets{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}',
+      '.hw-presets{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;flex-shrink:0}',
       '.hw-pbtn{height:36px;border-radius:11px;background:rgba(56,189,248,.16);border:1px solid rgba(56,189,248,.45);color:#e0f2fe;font-size:12px;font-weight:600;display:flex;align-items:center;justify-content:center;gap:4px}',
       '.hw-pbtn:hover{background:rgba(56,189,248,.26);border-color:rgba(56,189,248,.75)}',
-      '.hw-sec-row{display:flex;gap:6px;align-items:center}',
+      '.hw-sec-row{display:flex;gap:6px;align-items:center;flex-shrink:0}',
       '.hw-coffee-btn{flex:1;height:30px;border-radius:9px;background:rgba(224,159,90,.16);border:1px solid rgba(224,159,90,.42);color:#fde68a;font-size:11px;font-weight:500;display:flex;align-items:center;justify-content:center;gap:5px}',
       '.hw-undo-btn{height:30px;padding:0 10px;border-radius:9px;background:rgba(255,255,255,.05);border:1px solid var(--brd);color:var(--muted);font-size:11.5px}',
       '.hw-undo-btn:disabled{opacity:.35;cursor:default}',
       '.hw-cfg-toggle{height:30px;padding:0 10px;border-radius:9px;background:rgba(255,255,255,.06);border:1px solid var(--brd);color:var(--text);font-size:11.5px}',
-      '.hw-cfg-box{background:rgba(10,14,22,.55);border:1px solid rgba(56,189,248,.32);border-radius:13px;padding:9px 10px;display:flex;flex-direction:column;gap:8px;font-size:11px;color:var(--muted)}',
+      '.hw-cfg-box{background:rgba(10,14,22,.55);border:1px solid rgba(56,189,248,.32);border-radius:13px;padding:9px 10px;display:flex;flex-direction:column;gap:8px;font-size:11px;color:var(--muted);flex-shrink:0}',
       '.hw-seg{display:flex;gap:4px}',
       '.hw-seg button{flex:1;height:26px;border-radius:7px;background:rgba(255,255,255,.04);border:1px solid var(--brd);color:var(--muted);font-size:10.5px}',
       '.hw-seg button.active{background:rgba(56,189,248,.24);border-color:rgba(56,189,248,.6);color:var(--text);font-weight:600}',
       '.hw-inp-sm{width:64px;height:26px;background:rgba(0,0,0,.4);border:1px solid var(--brd);border-radius:7px;padding:0 6px;color:var(--text);font-size:11.5px;text-align:center;outline:none}',
-      '.hw-logs{display:flex;flex-direction:column;gap:3px;max-height:92px;overflow-y:auto;padding-top:4px;border-top:1px solid rgba(255,255,255,.06)}',
+      '.hw-logs{display:flex;flex-direction:column;gap:3px;flex:1 1 56px;min-height:56px;overflow-y:auto;padding-top:4px;border-top:1px solid rgba(255,255,255,.06)}',
       '.hw-litem{display:flex;justify-content:space-between;align-items:center;font-size:11px;color:var(--muted);padding:2px 4px;border-radius:6px}',
-      '.hw-litem:hover{background:rgba(255,255,255,.04)}'
+      '.hw-litem:hover{background:rgba(255,255,255,.04)}',
+      '.fw-widget[data-widget-id="health"][data-size="normal"] .hw-logs{display:none}',
+      '.fw-widget[data-widget-id="health"][data-size="mini"] .hw-sec-row,.fw-widget[data-widget-id="health"][data-size="mini"] .hw-cfg-box,.fw-widget[data-widget-id="health"][data-size="mini"] .hw-logs{display:none}'
     ].join('');
     document.head.appendChild(st);
   }
@@ -280,12 +282,13 @@
             ).join('')}
           </div>
         </div>
-         <div class="fw-h-row">
+        <div class="fw-h-row">
           <span>Только в рабочее время:</span>
           <button type="button" class="fw-h-pill-btn ${state.onlyWorkHours ? 'on' : ''}" id="hw-work-only">
             ${state.onlyWorkHours ? '✓ По рабочему графику' : 'Круглосуточно'}
           </button>
         </div>
+      </div>
     ` : '';
 
     const logsHtml = state.logs.length
