@@ -428,7 +428,6 @@
     }
     c.restore();
   }
-
   function drawHead(c, hx, hy, tilt, ratio, isF, rest, crawl) {
     const skin = '#f5cbb4', skinShadow = '#dfa78c';
     const hairMain = isF ? '#b85335' : '#4a3728';
@@ -1196,6 +1195,7 @@
       subStatus
     };
   }
+
   function ensureDockSkeleton() {
     if (!rootEl || dockDom) return;
     rootEl.innerHTML =
@@ -1271,7 +1271,6 @@
       });
     }
   }
-
   function animLoop(now) {
     rafId = requestAnimationFrame(animLoop);
     if (!state.visible || document.visibilityState !== 'visible' || !ctx || !canvasEl) {
