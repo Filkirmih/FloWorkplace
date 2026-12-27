@@ -586,7 +586,7 @@ body.is-dragging-widget .fw-w-body {
 }
 
 /* =========================================================================
-   3 РЕЖИМА КАРТОЧЕК: NORMAL / FULL И АДАПТАЦИЯ ВКЛАДОК ЗДОРОВЬЯ
+   3 РЕЖИМА КАРТОЧЕК: NORMAL / FULL И ПЛАВНОЕ МАСШТАБИРОВАНИЕ ЗДОРОВЬЯ
    ========================================================================= */
 
 .fw-widget[data-widget-id="timer"][data-size="normal"] .fw-t-vol,
@@ -604,6 +604,7 @@ body.is-dragging-widget .fw-w-body {
   display: flex !important;
   flex-direction: column !important;
   overflow: hidden !important;
+  container-type: size;
 }
 
 .fw-h-pane {
@@ -613,22 +614,92 @@ body.is-dragging-widget .fw-w-body {
 .fw-h-pane.open {
   flex: 1 1 0 !important;
   min-height: 0 !important;
+  height: 100% !important;
   display: flex !important;
   flex-direction: column !important;
-  justify-content: flex-start !important;
-  gap: 8px !important;
+  justify-content: space-between !important;
+  gap: clamp(3px, 1.8cqh, 8px) !important;
   overflow-y: auto !important;
   overflow-x: hidden !important;
   padding-right: 2px;
 }
 
-.fw-h-pane.open::after {
-  content: "";
-  display: block;
-  min-height: 4px;
-  flex-shrink: 0;
+/* Плавное сжатие всех кнопок и элементов внутри Офисного здоровья под высоту карточки */
+.fw-widget[data-widget-id="health"] .fw-h-tab {
+  padding: clamp(3px, 1.2cqh, 6px) 4px !important;
 }
 
+.fw-widget[data-widget-id="health"] .fw-h-bar {
+  padding: clamp(2px, 0.9cqh, 4px) 8px !important;
+}
+
+.fw-widget[data-widget-id="health"] .fw-h-btn,
+.fw-widget[data-widget-id="health"] .hw-coffee-btn,
+.fw-widget[data-widget-id="health"] .hw-undo-btn,
+.fw-widget[data-widget-id="health"] .hw-cfg-toggle {
+  height: clamp(25px, 7.5cqh, 31px) !important;
+  font-size: clamp(10.5px, 3cqh, 11.5px) !important;
+}
+
+.fw-widget[data-widget-id="health"] .hw-pbtn {
+  height: clamp(27px, 8.5cqh, 36px) !important;
+  font-size: clamp(11px, 3.2cqh, 12px) !important;
+}
+
+.fw-widget[data-widget-id="health"] .hw-hero,
+.fw-widget[data-widget-id="health"] .hp-visual,
+.fw-widget[data-widget-id="health"] .hx-card {
+  padding: clamp(5px, 2cqh, 10px) 10px !important;
+  gap: clamp(4px, 1.6cqh, 8px) !important;
+}
+
+.fw-widget[data-widget-id="health"] .hw-glass {
+  width: clamp(40px, 12cqh, 54px) !important;
+  height: clamp(52px, 18cqh, 76px) !important;
+}
+
+.fw-widget[data-widget-id="health"] .he-stage {
+  height: clamp(74px, 28cqh, 124px) !important;
+}
+
+.fw-widget[data-widget-id="health"] .hp-svg-box {
+  width: clamp(86px, 24cqh, 116px) !important;
+  height: clamp(68px, 21cqh, 92px) !important;
+}
+
+.fw-widget[data-widget-id="health"] .hp-list {
+  gap: clamp(3px, 1.1cqh, 5px) !important;
+}
+
+.fw-widget[data-widget-id="health"] .hp-chk {
+  padding: clamp(3px, 1.3cqh, 6px) 9px !important;
+  font-size: clamp(10.5px, 3cqh, 11.5px) !important;
+}
+
+.fw-widget[data-widget-id="health"] .hx-anim-box {
+  width: clamp(78px, 22cqh, 106px) !important;
+  height: clamp(68px, 20cqh, 94px) !important;
+}
+
+.fw-widget[data-widget-id="health"] .hx-steps {
+  padding: clamp(4px, 1.4cqh, 6px) 8px !important;
+  font-size: clamp(10px, 2.8cqh, 11px) !important;
+}
+
+.fw-widget[data-widget-id="health"] .he-foot,
+.fw-widget[data-widget-id="health"] .hp-foot,
+.fw-widget[data-widget-id="health"] .hx-foot {
+  font-size: clamp(10px, 2.7cqh, 11px) !important;
+}
+
+.fw-widget[data-widget-id="health"] .he-seg button,
+.fw-widget[data-widget-id="health"] .hp-seg button,
+.fw-widget[data-widget-id="health"] .hx-seg button {
+  padding: clamp(2px, 0.7cqh, 3px) 6px !important;
+  font-size: clamp(9.5px, 2.5cqh, 10px) !important;
+}
+
+/* Режим «Рабочий» для Офисного здоровья: убираем второстепенные настройки и логи */
 .fw-widget[data-widget-id="health"][data-size="normal"] .hw-logs,
 .fw-widget[data-widget-id="health"][data-size="normal"] .he-desc,
 .fw-widget[data-widget-id="health"][data-size="normal"] .he-foot,
@@ -636,56 +707,6 @@ body.is-dragging-widget .fw-w-body {
 .fw-widget[data-widget-id="health"][data-size="normal"] .hx-foot,
 .fw-widget[data-widget-id="health"][data-size="normal"] .hx-stealth {
   display: none !important;
-}
-
-.fw-widget[data-widget-id="health"][data-size="normal"] .fw-h-pane.open {
-  gap: 6px !important;
-}
-
-.fw-widget[data-widget-id="health"][data-size="normal"] .hw-hero {
-  padding: 7px 10px !important;
-}
-
-.fw-widget[data-widget-id="health"][data-size="normal"] .hw-glass {
-  width: 44px !important;
-  height: 60px !important;
-}
-
-.fw-widget[data-widget-id="health"][data-size="normal"] .hw-pbtn {
-  height: 31px !important;
-}
-
-.fw-widget[data-widget-id="health"][data-size="normal"] .he-stage {
-  height: 92px !important;
-}
-
-.fw-widget[data-widget-id="health"][data-size="normal"] .hp-visual {
-  padding: 6px 8px !important;
-}
-
-.fw-widget[data-widget-id="health"][data-size="normal"] .hp-svg-box {
-  width: 96px !important;
-  height: 76px !important;
-}
-
-.fw-widget[data-widget-id="health"][data-size="normal"] .hp-chk {
-  padding: 4px 8px !important;
-  font-size: 11px !important;
-}
-
-.fw-widget[data-widget-id="health"][data-size="normal"] .hx-card {
-  padding: 7px 9px !important;
-  gap: 6px !important;
-}
-
-.fw-widget[data-widget-id="health"][data-size="normal"] .hx-anim-box {
-  width: 84px !important;
-  height: 74px !important;
-}
-
-.fw-widget[data-widget-id="health"][data-size="normal"] .hx-steps {
-  padding: 5px 7px !important;
-  font-size: 10.5px !important;
 }
 
 /* Плавное пропорциональное сжатие элементов Таймера */
