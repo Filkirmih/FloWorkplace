@@ -19,8 +19,9 @@
 
   const COMPACT_BAR_WIDGETS = new Set(['media-header', 'favorites']);
 
-  const MIN_WIDGET_HEIGHTS = {
+    const MIN_WIDGET_HEIGHTS = {
     'timer': 135,
+    'pomodoro': 135,
     'media-header': 64,
     'favorites': 88,
     'radio': 130,
@@ -29,6 +30,7 @@
 
   const CONDENSE_HEIGHTS = {
     'timer': 335,
+    'pomodoro': 300,
     'media-header': 68,
     'favorites': 92,
     'radio': 175,
@@ -37,6 +39,7 @@
 
   const HOME_SLOTS = {
     'timer': { col: 0, order: 0 },
+    'pomodoro': { col: 0, order: 1 },
     'media-header': { col: 1, order: 0 },
     'radio': { col: 1, order: 1 },
     'favorites': { col: 2, order: 0 },
