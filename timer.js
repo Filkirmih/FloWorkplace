@@ -315,6 +315,12 @@ function addSession(item){
   saveSharedLog();
   renderAllLogs();
 }
+function updateLatestSession(patch){
+  if(!sharedSessions.length)return;
+  Object.assign(sharedSessions[0],patch);
+  saveSharedLog();
+  renderAllLogs();
+}
 function bindLog(el){
   if(!el)return;
   logContainers.add(el);
@@ -417,7 +423,7 @@ window.FlowTimerCore={
   wakeAudio,scheduleSleep,startBg,stopBg,previewBg,keepWave,
   playSignal,clearManualSignal,clearScheduledSignal,isDeadlineMatched,
   setWakeLock,triggerVibe,setFavicon,formatTime,sendNotif,
-  addSession,bindLog,
+  addSession,updateLatestSession,bindLog,
   paintSlider:(el,pct,c)=>{if(el)el.style.setProperty('--track-bg',`linear-gradient(to right,${c} 0%,${c} ${pct}%,rgba(255,255,255,.35) ${pct}%,rgba(255,255,255,.35) 100%)`)}
 };
 })();
