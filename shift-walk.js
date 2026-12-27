@@ -133,7 +133,7 @@
     const NOTIF_THEMES = {
     lunch:   { bg1: '#2a1f10', bg2: '#181410', accent: '#e5c05b', glow: 'rgba(229,192,91,.38)', tag: 'ОБЕДЕННЫЙ ПЕРЕРЫВ' },
     meeting: { bg1: '#102236', bg2: '#0f1622', accent: '#5b9bd5', glow: 'rgba(91,155,213,.40)', tag: 'ВСТРЕЧА ПО РАСПИСАНИЮ' },
-        end: { bg1: '#10291e', bg2: '#0e1714', accent: '#68b88e', glow: 'rgba(104,184,142,.40)', tag: 'КОНЕЦ РАБОЧЕГО ДНЯ' }
+    end:     { bg1: '#10291e', bg2: '#0e1714', accent: '#68b88e', glow: 'rgba(104,184,142,.40)', tag: 'КОНЕЦ РАБОЧЕГО ДНЯ' }
   };
 
   function makeNotifBanner(kind, iconEmoji, title, timeStr) {
@@ -190,13 +190,37 @@
         body,
         icon: bannerUrl,
         image: bannerUrl,
-        tag: 'flow-shift-milestone',
-        renotify: true
+        tag: `flow-shift-${kind}-${timeStr}`,
+        renotify: true,
+        requireInteraction: true
       });
       n.onclick = () => { window.focus(); n.close(); };
     } catch (e) {}
   }
 
+  function checkMilestoneVoiceTriggers(metrics) {
+    if (!state.visible || !metrics || metrics.isDayOff) return;
+    const now = new Date();
+    const todayTag = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}`;
+
+    for (const ms of metrics.milestones) {
+      if (ms.diffMin === 0) {
+        const triggerKey = `${todayTag}_${ms.id}_${ms.time}`;
+        if (lastSpokenKey !== triggerKey) {
+          lastSpokenKey = triggerKey;
+          const kind = ms.id === 'sys_end' ? 'end'
+            : ms.id === 'sys_lunch' ? 'lunch'
+            : ms.id === 'sys_start' ? 'start' : 'meeting';
+          speakNonHuman(kind, false);
+          if (kind === 'lunch' || kind === 'meeting' || kind === 'end') {
+            sendSystemCallNotif(kind, ms.icon, ms.title, ms.time, ms.desc);
+          }
+        }
+        break;
+      }
+    }
+  }
+  
   function checkMilestoneVoiceTriggers(metrics) {
     if (!state.visible || !metrics) return;
     const now = new Date();
@@ -1059,14 +1083,11 @@
     drawUfoSaucer();
   }
 
-  let latestMetrics = null;
+    let latestMetrics = null;
 
   function getShiftMetrics() {
-    const isDayOff = Array.isArray(state.workDays) && !state.workDays.includes(now.getDay());
-    const timerModeEl = document.querySelector('.fw-t-mode.rest');
-    const isResting = isDayOff || Boolean(timerModeEl && timerModeEl.offsetParent !== null);
-
     const now = new Date();
+    const isDayOff = Array.isArray(state.workDays) && !state.workDays.includes(now.getDay());
     const nowMin = now.getHours() * 60 + now.getMinutes() + now.getSeconds() / 60;
     const startMin = timeToMin(state.start);
     let endMin = timeToMin(state.end);
@@ -1081,7 +1102,7 @@
     const pct = Math.round(clampedRatio * 100);
 
     const timerModeEl = document.querySelector('.fw-t-mode.rest');
-    const isResting = Boolean(timerModeEl && timerModeEl.offsetParent !== null);
+    const isResting = isDayOff || Boolean(timerModeEl && timerModeEl.offsetParent !== null);
 
     const milestones = [];
     const pushMilestone = (id, timeStr, title, icon, desc, isSystem = false, isHome = false) => {
@@ -1092,20 +1113,20 @@
       milestones.push({ id, time: timeStr, title, icon, desc, pos, diffMin, passed: diffMin <= 0, isSystem, isHome });
     };
 
-      pushMilestone('sys_start', state.start, 'Начало дня', '🚀', 'Начало рабочего дня. Удачи и плавного потока!', true, false);
+    pushMilestone('sys_start', state.start, 'Начало дня', '🚀', 'Начало рабочего дня. Удачи и плавного потока!', true, false);
     if (isValidTime(state.lunch)) {
       pushMilestone('sys_lunch', state.lunch, 'Обед', '🍲', state.lunchNote || DEFAULT_STATE.lunchNote, true, false);
     }
     state.events.forEach(ev => {
       pushMilestone(ev.id, ev.time, ev.title, '📌', ev.desc || 'Запланированное событие рабочего дня', false, false);
     });
-    pushMilestone('sys_end', state.end, 'Финиш · Дом', '🏁', 'Окончание смены. Вы отлично поработали!', true, true);
+    pushMilestone('sys_end', state.end, 'Финиш · Дом', '🏁', 'Окончание рабочего дня. Вы отлично поработали!', true, true);
 
     milestones.sort((a, b) => a.pos - b.pos);
     const nextMs = milestones.find(x => !x.passed && x.id !== 'sys_start') || null;
     if (nextMs) nextMs.isNext = true;
 
-        let subStatus = '';
+    let subStatus = '';
     if (isDayOff) subStatus = 'Выходной день · Отдыхаем';
     else if (rawRatio < 0) subStatus = `Начало в ${state.start} (через ${formatDurationMin(startMin - curMin)})`;
     else if (rawRatio >= 1) subStatus = `Рабочий день завершён в ${state.end}`;
@@ -1115,13 +1136,17 @@
     const mm = String(now.getMinutes()).padStart(2, '0');
     const dateLabel = now.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short', weekday: 'short' }).replace(/\.$/, '');
 
-    return { clock: `${hh}:${mm}`, dateLabel, pct: isDayOff ? 0 : pct, clampedRatio: isDayOff ? 0 : clampedRatio, rawRatio, isResting, isDayOff, milestones, subStatus };
-
-    const hh = String(now.getHours()).padStart(2, '0');
-    const mm = String(now.getMinutes()).padStart(2, '0');
-    const dateLabel = now.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short', weekday: 'short' }).replace(/\.$/, '');
-
-    return { clock: `${hh}:${mm}`, dateLabel, pct, clampedRatio, rawRatio, isResting, milestones, subStatus };
+    return {
+      clock: `${hh}:${mm}`,
+      dateLabel,
+      pct: isDayOff ? 0 : pct,
+      clampedRatio: isDayOff ? 0 : clampedRatio,
+      rawRatio,
+      isResting,
+      isDayOff,
+      milestones,
+      subStatus
+    };
   }
 
   function renderDock() {
@@ -1141,7 +1166,7 @@
       return `<div class="${cls.join(' ')}" style="left:${ms.pos.toFixed(2)}%" data-ms-id="${esc(ms.id)}" title="${esc(ms.time)} — ${esc(ms.title)}"><div class="sw-sign"><span>${ms.icon}</span><span>${esc(ms.time)}</span></div><div class="sw-pole"></div></div>`;
     }).join('');
 
-        rootEl.innerHTML = `<div class="sw-info"><div class="sw-stat"><div class="sw-stat-main"><span>🕒 ${m.clock}</span><span class="sw-pct ${m.pct >= 100 ? 'done' : ''}">${m.pct}%</span></div><div class="sw-stat-sub">${esc(m.subStatus)}</div></div><button type="button" class="sw-cfg-btn" data-act="open-cfg" title="Настроить рабочий день, героя, голос и встречи">⚙ ${esc(m.dateLabel)}</button></div><div class="sw-track-wrap"><div class="sw-road"><div class="sw-road-fill" style="width:${fillPct}%"></div>${postsHtml}<div class="sw-walker" style="left:${charLeft}%" data-act="walker-click"><canvas id="sw-walker-cv" width="120" height="86"></canvas></div></div></div>`;
+    rootEl.innerHTML = `<div class="sw-info"><div class="sw-stat"><div class="sw-stat-main"><span>🕒 ${m.clock}</span><span class="sw-pct ${m.pct >= 100 ? 'done' : ''}">${m.pct}%</span></div><div class="sw-stat-sub">${esc(m.subStatus)}</div></div><button type="button" class="sw-cfg-btn" data-act="open-cfg" title="Настроить рабочий день, героя, голос и встречи">⚙ ${esc(m.dateLabel)}</button></div><div class="sw-track-wrap"><div class="sw-road"><div class="sw-road-fill" style="width:${fillPct}%"></div>${postsHtml}<div class="sw-walker" style="left:${charLeft}%" data-act="walker-click"><canvas id="sw-walker-cv" width="120" height="86"></canvas></div></div></div>`;
 
     canvasEl = rootEl.querySelector('#sw-walker-cv');
     ctx = canvasEl ? canvasEl.getContext('2d') : null;
@@ -1193,6 +1218,7 @@
     ctx.clearRect(0, 0, canvasEl.width, canvasEl.height);
     drawCharacter(ctx, 82, 60, ratio, isRest);
   }
+
   function openRadialClockPicker(initialTime, allowClear, onApply) {
     const old = document.getElementById('sw-clock-modal');
     if (old) old.remove();
@@ -1309,7 +1335,7 @@
       const evListHtml = state.events.length
         ? state.events.slice().sort((a, b) => timeToMin(a.time) - timeToMin(b.time)).map(ev => `<div class="sw-ev-item"><span><strong>${esc(ev.time)}</strong> · ${esc(ev.title)}</span><button type="button" class="sw-ev-del" data-del-ev="${esc(ev.id)}">✕</button></div>`).join('')
         : '<div style="font-size:11px;color:var(--muted);text-align:center;padding:4px 0">Пока нет дополнительных встреч</div>';
-      pop.innerHTML = `<div class="sw-field"><span>Рабочие дни недели</span><div class="sw-seg">${daysHtml}</div></div>🚶 Настройка рабочего дня</span><button type="button" class="sw-pop-close" data-act="close">✕</button></div><div class="sw-field"><span>Персонаж на дорожке (и тембр голоса)</span><div class="sw-seg"><button type="button" data-gender="male" class="${state.gender === 'male' ? 'active' : ''}">👨 Мужчина</button><button type="button" data-gender="female" class="${state.gender === 'female' ? 'active' : ''}">👩 Женщина</button></div></div><div class="sw-field"><span>Голосовой зов на нечеловеческом языке</span><div class="sw-seg"><button type="button" id="sw-voice-toggle" class="${state.voiceEnabled ? 'active' : ''}">${state.voiceEnabled ? '🔊 Голос включён' : '🔇 Без звука'}</button><button type="button" id="sw-test-lunch">🍲 Обед</button><button type="button" id="sw-test-meet">📅 Созвон</button></div></div><div class="sw-field"><span>Проверить пасхалку прямо сейчас</span><div class="sw-seg"><button type="button" data-test-egg="ufo">🛸 НЛО</button><button type="button" data-test-egg="superman">🦸 Супер</button><button type="button" data-test-egg="banana">🍌 Банан</button><button type="button" data-test-egg="dance">💃 Танец</button></div></div><div class="sw-form-grid"><div class="sw-field"><span>Начало дня</span><button type="button" class="sw-inp" id="sw-in-start" style="text-align:left;font-weight:600">🕒 ${esc(state.start)}</button></div><div class="sw-field"><span>Конец дня</span><button type="button" class="sw-inp" id="sw-in-end" style="text-align:left;font-weight:600">🕒 ${esc(state.end)}</button></div></div><div class="sw-form-grid"><div class="sw-field"><span>Время обеда</span><button type="button" class="sw-inp" id="sw-in-lunch" style="text-align:left;font-weight:600">${state.lunch ? '🕒 ' + esc(state.lunch) : 'Без обеда'}</button></div><label class="sw-field"><span>Заметка к обеду</span><input type="text" class="sw-inp" id="sw-in-lnote" placeholder="Обеденный перерыв" value="${esc(state.lunchNote)}"></label></div><div class="sw-field"><span>Добавить столб-встречу на путь</span><div style="display:flex;gap:5px"><button type="button" class="sw-inp" id="sw-ev-time" data-val="15:00" style="width:86px;flex-shrink:0;font-weight:600">🕒 15:00</button><input type="text" class="sw-inp" id="sw-ev-title" placeholder="Созвон / Дедлайн" style="flex:1;min-width:0"><button type="button" class="sw-cfg-btn" id="sw-ev-add" style="height:30px">+</button></div><input type="text" class="sw-inp" id="sw-ev-desc" placeholder="Подробности (покажутся при клике на столб)"></div><div class="sw-ev-list">${evListHtml}</div><div class="sw-pop-foot"><button type="button" class="sw-btn-hide" id="sw-hide-bar">Отключить модуль</button><button type="button" class="sw-btn-save" id="sw-save-cfg">Сохранить</button></div>`;
+      pop.innerHTML = `<div class="sw-pop-hdr"><span>🚶 Настройка рабочего дня</span><button type="button" class="sw-pop-close" data-act="close">✕</button></div><div class="sw-field"><span>Рабочие дни недели</span><div class="sw-seg">${daysHtml}</div></div><div class="sw-field"><span>Персонаж на дорожке (и тембр голоса)</span><div class="sw-seg"><button type="button" data-gender="male" class="${state.gender === 'male' ? 'active' : ''}">👨 Мужчина</button><button type="button" data-gender="female" class="${state.gender === 'female' ? 'active' : ''}">👩 Женщина</button></div></div><div class="sw-field"><span>Голосовой зов на нечеловеческом языке</span><div class="sw-seg"><button type="button" id="sw-voice-toggle" class="${state.voiceEnabled ? 'active' : ''}">${state.voiceEnabled ? '🔊 Голос включён' : '🔇 Без звука'}</button><button type="button" id="sw-test-lunch">🍲 Обед</button><button type="button" id="sw-test-meet">📅 Созвон</button></div></div><div class="sw-field"><span>Проверить пасхалку прямо сейчас</span><div class="sw-seg"><button type="button" data-test-egg="ufo">🛸 НЛО</button><button type="button" data-test-egg="superman">🦸 Супер</button><button type="button" data-test-egg="banana">🍌 Банан</button><button type="button" data-test-egg="dance">💃 Танец</button></div></div><div class="sw-form-grid"><div class="sw-field"><span>Начало дня</span><button type="button" class="sw-inp" id="sw-in-start" style="text-align:left;font-weight:600">🕒 ${esc(state.start)}</button></div><div class="sw-field"><span>Конец дня</span><button type="button" class="sw-inp" id="sw-in-end" style="text-align:left;font-weight:600">🕒 ${esc(state.end)}</button></div></div><div class="sw-form-grid"><div class="sw-field"><span>Время обеда</span><button type="button" class="sw-inp" id="sw-in-lunch" style="text-align:left;font-weight:600">${state.lunch ? '🕒 ' + esc(state.lunch) : 'Без обеда'}</button></div><label class="sw-field"><span>Заметка к обеду</span><input type="text" class="sw-inp" id="sw-in-lnote" placeholder="Обеденный перерыв" value="${esc(state.lunchNote)}"></label></div><div class="sw-field"><span>Добавить столб-встречу на путь</span><div style="display:flex;gap:5px"><button type="button" class="sw-inp" id="sw-ev-time" data-val="15:00" style="width:86px;flex-shrink:0;font-weight:600">🕒 15:00</button><input type="text" class="sw-inp" id="sw-ev-title" placeholder="Созвон / Дедлайн" style="flex:1;min-width:0"><button type="button" class="sw-cfg-btn" id="sw-ev-add" style="height:30px">+</button></div><input type="text" class="sw-inp" id="sw-ev-desc" placeholder="Подробности (покажутся при клике на столб)"></div><div class="sw-ev-list">${evListHtml}</div><div class="sw-pop-foot"><button type="button" class="sw-btn-hide" id="sw-hide-bar">Отключить модуль</button><button type="button" class="sw-btn-save" id="sw-save-cfg">Сохранить</button></div>`;
       pop.querySelector('[data-act="close"]').onclick = closePopover;
       pop.querySelectorAll('[data-gender]').forEach(btn => { btn.onclick = () => { state.gender = btn.dataset.gender === 'female' ? 'female' : 'male'; saveState(); renderDock(); speakNonHuman('poke', false); togglePopover({ type: 'settings' }); }; });
       pop.querySelector('#sw-voice-toggle').onclick = () => { state.voiceEnabled = !state.voiceEnabled; saveState(); if (state.voiceEnabled) speakNonHuman('poke', true); togglePopover({ type: 'settings' }); };
@@ -1329,15 +1355,19 @@
         state.events.push({ id: 'ev_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5), time: t, title, desc });
         saveState(); renderDock(); togglePopover({ type: 'settings' });
       };
-            pop.querySelectorAll('[data-wday]').forEach(btn => {
+      pop.querySelectorAll('[data-del-ev]').forEach(btn => {
+        btn.onclick = () => {
+          state.events = state.events.filter(x => x.id !== btn.dataset.delEv);
+          saveState(); renderDock(); togglePopover({ type: 'settings' });
+        };
+      });
+      pop.querySelectorAll('[data-wday]').forEach(btn => {
         btn.onclick = () => {
           const d = Number(btn.dataset.wday);
           const idx = state.workDays.indexOf(d);
           if (idx >= 0) state.workDays.splice(idx, 1);
           else state.workDays.push(d);
-          saveState();
-          renderDock();
-          togglePopover({ type: 'settings' });
+          saveState(); renderDock(); togglePopover({ type: 'settings' });
         };
       });
       pop.querySelector('#sw-hide-bar').onclick = () => { setBarVisible(false, true); closePopover(); };
@@ -1368,7 +1398,7 @@
     document.body.appendChild(rootEl);
     document.addEventListener('click', e => { if (activePopover && !e.target.closest('#sw-popover') && !e.target.closest('#fw-shift-walk') && !e.target.closest('#sw-clock-modal')) closePopover(); });
     document.addEventListener('keydown', e => { if (e.key === 'Escape') { const cm = document.getElementById('sw-clock-modal'); if (cm) cm.remove(); else if (activePopover) closePopover(); } });
-        window.FlowWorkspace?.registerExternalModule?.({ id: 'shift-walk', title: 'Путь рабочего дня (Персонаж)', badge: 'Нижняя шкала', visible: state.visible, onToggle(nextVis) { setBarVisible(nextVis, false); } });
+    window.FlowWorkspace?.registerExternalModule?.({ id: 'shift-walk', title: 'Путь рабочего дня (Персонаж)', badge: 'Нижняя шкала', visible: state.visible, onToggle(nextVis) { setBarVisible(nextVis, false); } });
     setBarVisible(state.visible, false);
     if (!rafId) rafId = requestAnimationFrame(animLoop);
     tickTimer = setInterval(() => { if (state.visible) renderDock(); }, 15000);
@@ -1377,7 +1407,7 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
   else init();
 
-    function isWorkingNow() {
+  function isWorkingNow() {
     const m = getShiftMetrics();
     return !m.isDayOff && m.rawRatio >= 0 && m.rawRatio <= 1;
   }
@@ -1390,3 +1420,4 @@
     isWorkingNow,
     getState: () => structuredClone(state)
   };
+})();
