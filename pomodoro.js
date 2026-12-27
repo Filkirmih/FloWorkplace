@@ -79,13 +79,30 @@ function closeBrowserNotif(){
   if(activeNotif){try{activeNotif.close()}catch(e){}activeNotif=null}
 }
 
+function makeTomatoBanner(title){
+  const c=document.createElement('canvas');c.width=360;c.height=180;
+  const x=c.getContext('2d');
+  const g=x.createLinearGradient(0,0,360,180);
+  g.addColorStop(0,'#2b1318');g.addColorStop(1,'#10261d');
+  x.fillStyle=g;x.fillRect(0,0,360,180);
+  x.fillStyle='#e06c75';x.fillRect(0,0,8,180);
+  x.font='bold 11px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif';
+  x.fillStyle='#8ce0b3';x.fillText('POMODORO · ВРЕМЯ ОТДЫХА',26,42);
+  x.font='bold 20px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif';
+  x.fillStyle='#f4f7fb';x.fillText(title.replace(/^🍅\s*/,'').slice(0,28),26,82);
+  x.font='500 14px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif';
+  x.fillStyle='#f28b93';x.fillText('Flow Workplace · Фокус завершён',26,120);
+  return c.toDataURL('image/png');
+}
+
 function sendTomatoNotification(title,body){
   if(!('Notification'in window)||Notification.permission!=='granted')return;
   const icon=getTomatoIcon();
+  const image=makeTomatoBanner(title);
   try{
     closeBrowserNotif();
     const n=new Notification(title,{
-      body,icon,badge:icon,tag:'flow-pomo-done',renotify:true,requireInteraction:true
+      body,icon,image,badge:icon,tag:'flow-pomo-done',renotify:true,requireInteraction:true
     });
     activeNotif=n;
     n.onclick=()=>{
