@@ -19,8 +19,6 @@
   padding: 0;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   -webkit-tap-highlight-color: transparent;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, .045) transparent;
 }
 
 html, body {
@@ -948,7 +946,7 @@ input[type="range"].rest-slider::-moz-range-thumb {
   box-shadow: 0 0 3px rgba(104, 184, 142, .28);
 }
 
-/* Минималистичные скроллбары (1px) без подсветки и дорожки */
+/* Полосы прокрутки: минимальная толщина (1px) и фиксированный цвет без подсветки */
 ::-webkit-scrollbar {
   width: 1px !important;
   height: 1px !important;
@@ -964,17 +962,17 @@ input[type="range"].rest-slider::-moz-range-thumb {
   box-shadow: none !important;
 }
 
-::-webkit-scrollbar-thumb {
+::-webkit-scrollbar-thumb,
+::-webkit-scrollbar-thumb:hover,
+::-webkit-scrollbar-thumb:active,
+::-webkit-scrollbar-thumb:focus,
+::-webkit-scrollbar-thumb:window-inactive {
   background: rgba(255, 255, 255, .045) !important;
+  background-color: rgba(255, 255, 255, .045) !important;
   border: none !important;
   box-shadow: none !important;
+  outline: none !important;
   border-radius: 999px !important;
-}
-
-::-webkit-scrollbar-thumb:hover,
-::-webkit-scrollbar-thumb:active {
-  background: rgba(255, 255, 255, .08) !important;
-  box-shadow: none !important;
 }
 
 /* Модальное окно настроек модулей и JSON */
