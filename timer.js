@@ -117,7 +117,13 @@ function injectStyles(){
     '@keyframes pomoPop{from{transform:scale(.9);opacity:0}to{transform:scale(1);opacity:1}}',
     '@keyframes pomoBounce{0%,100%{transform:translateY(0) rotate(-2deg)}50%{transform:translateY(-6px) rotate(2deg)}}',
     '.fw-t-chip.pomo-active{border-color:#e06c75;color:#fdebec;background:rgba(224,108,117,.24)}',
-    'input[type="range"].pomo-slider::-webkit-slider-thumb{background:#e06c75}'
+    'input[type="range"].pomo-slider::-webkit-slider-thumb{background:#e06c75}',
+    '.fw-t-confirm-bg{position:fixed;inset:0;z-index:98500;background:rgba(6,9,15,.78);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);display:flex;align-items:center;justify-content:center;padding:16px}',
+    '.fw-t-confirm{width:100%;max-width:360px;background:rgba(21,26,36,.98);border:1px solid rgba(229,192,91,.55);border-radius:20px;padding:20px;box-shadow:0 20px 54px rgba(0,0,0,.82);display:flex;flex-direction:column;gap:12px;text-align:center}',
+    '.fw-t-confirm-title{font-size:15px;font-weight:600;color:var(--text)}',
+    '.fw-t-confirm-desc{font-size:12.5px;color:var(--muted);line-height:1.45}',
+    '.fw-t-confirm-acts{display:flex;gap:8px;margin-top:4px}',
+    '.fw-t-confirm-acts button{flex:1;height:36px;border-radius:11px;font-size:12.5px;font-weight:600}'
   ].join('');
   document.head.appendChild(st);
 }
@@ -242,7 +248,6 @@ async function setWakeLock(a){
   }catch(e){}
 }
 
-// --- Единый журнал фактических сессий (Поток + Помидоро) ---
 let unifiedSessions=[],logContainers=new Set(),
 logClearArmed=false,logClearT=null,armedLogId='',rowArmT=null,holdT=null,holdX=0,holdY=0;
 
@@ -400,8 +405,30 @@ function showActiveSlot(){
   });
 }
 
-function switchMode(id,silent=false){
-  if(!modes.has(id)||id===activeMode)return;
+function confirmModeSwitch(info,onConfirm){
+  const old=document.getElementById('fw-t-confirm-modal');
+  if(old)old.remove();
+
+  const bg=document.createElement('div');
+  bg.id='fw-t-confirm-modal';
+  bg.className='fw-t-confirm-bg';
+  bg.innerHTML=`<div class="fw-t-confirm">
+    <div class="fw-t-confirm-title">${info.title||'Таймер сейчас запущен'}</div>
+    <div class="fw-t-confirm-desc">${info.desc||'Остановить текущий таймер и перейти на другую вкладку?'}</div>
+    <div class="fw-t-confirm-acts">
+      <button type="button" class="fw-btn-sec" data-act="cancel">Остаться</button>
+      <button type="button" class="fw-btn-warn" data-act="ok">${info.okLabel||'Переключить'}</button>
+    </div>
+  </div>`;
+
+  const close=()=>bg.remove();
+  bg.onclick=e=>{if(e.target===bg)close()};
+  bg.querySelector('[data-act="cancel"]').onclick=close;
+  bg.querySelector('[data-act="ok"]').onclick=()=>{close();onConfirm()};
+  document.body.appendChild(bg);
+}
+
+function applySwitchMode(id,silent=false){
   modes.get(activeMode)?.onDeactivate?.();
   activeMode=id;
   if(!silent){
@@ -410,6 +437,17 @@ function switchMode(id,silent=false){
   renderTabs();
   showActiveSlot();
   modes.get(activeMode)?.onActivate?.();
+}
+
+function switchMode(id,silent=false){
+  if(!modes.has(id)||id===activeMode)return;
+  const cur=modes.get(activeMode);
+  const check=!silent&&typeof cur?.canDeactivate==='function'?cur.canDeactivate():null;
+  if(check){
+    confirmModeSwitch(check,()=>applySwitchMode(id,silent));
+    return;
+  }
+  applySwitchMode(id,silent);
 }
 
 function mountModeSlot(def){
