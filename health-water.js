@@ -147,6 +147,7 @@
     ].join('');
     document.head.appendChild(st);
   }
+
   function addDrink(ml, type = 'water') {
     ensureToday();
     const now = new Date();
@@ -193,6 +194,7 @@
   }
 
   function checkWaterReminder() {
+    if (window.FlowHealthCore?.isTabEnabled?.('water') === false) return;
     ensureToday();
     syncNavSub();
     if (state.remindMin <= 0 || !state.nextRemindAt) return;
