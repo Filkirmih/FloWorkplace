@@ -227,7 +227,6 @@ function resetRestConfirm(){clearTimeout(restConfirmTimer);restConfirmTimer=null
 function resetLogClearConfirm(){clearTimeout(logClearTimer);logClearTimer=null;logClearArmed=false}
 function clearHoldTimer(){clearTimeout(holdTimer);holdTimer=null}
 function resetArmedRow(){clearHoldTimer();clearTimeout(rowArmTimer);rowArmTimer=null;armedRowIdx=-1}
-
 function renderLog(){
   if(!dom.log)return;
   if(!sessions.length){
@@ -426,7 +425,6 @@ function reschedulePendingSignal(){
   if(state==='rest'){const rem=Math.max(0,restEndAt-Date.now());if(rem>150)playSignal(rem/1000,true)}
   else if(state==='work')clearScheduledSignal();
 }
-
 function startTicker(){if(!tickInterval)tickInterval=setInterval(tick,500)}
 function stopTicker(){if(tickInterval){clearInterval(tickInterval);tickInterval=null}}
 async function setWakeLock(a){
@@ -676,16 +674,16 @@ document.addEventListener('visibilitychange',()=>{
 window.addEventListener('pagehide',()=>{if(state==='work'||state==='rest')saveSessionState()});
 
 window.FlowWorkspace?.registerWidget({
-  id: 'timer',
-  title: 'Таймер потока (85%)',
-  defaultSpan: 1,
-  defaultVisible: true,
+  id:'timer',
+  title:'Таймер потока (85%)',
+  defaultSpan:1,
+  defaultVisible:true,
   mount,
-  onToggle(isVisible) {
-    if (!isVisible && state === 'work') {
-      pauseWork();
-    } else if (!isVisible && state === 'rest') {
-      stopAll(false);
+  onToggle(isVisible){
+    if(!isVisible){
+      hideToast();
+      if(state==='work')pauseWork();
+      else if(state==='rest')stopAll(false);
     }
   }
 });
