@@ -9,9 +9,10 @@
 
   const STORAGE_KEY = 'flow_health_eyes_v2';
   const MODEL_LOCAL_PATH = './models/face_landmarker.task';
-  const MODEL_CDN_PATH = 'https://googleapis.com';
+  const MODEL_CDN_PATH = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/latest/face_landmarker.task';
   const MEDIAPIPE_ESM_URL = 'https://jsdelivr.net';
   const MEDIAPIPE_WASM_URL = 'https://jsdelivr.net';
+
 
   // Ключевые точки век MediaPipe Face Mesh (478 точек) для расчёта Eye Aspect Ratio (EAR)
   const LEFT_EYE = { top: 159, bottom: 145, left: 33, right: 133 };
