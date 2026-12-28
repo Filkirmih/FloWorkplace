@@ -1,7 +1,7 @@
 /**
- * Модуль заботы о зрении «Глаза 20-20-20 + CV-трекер моргания» (health-eyes.js) — Часть 1/2
+ * Модуль заботы о зрении «Глаза 20-20-20 + CV-трекер моргания» (health-eyes.js) — Часть 1/3
  * Полностью автономный режим: локальные модель (models/) и движок MediaPipe (vendor/).
- * Детектор быстрых морганий на любом расстоянии (вплотную и вдали) + фоновый трекинг через Web Worker.
+ * Поддерживает личную норму моргания (отклонение от привычного темпа) и ручную настройку порога.
  */
 (() => {
   'use strict';
@@ -14,8 +14,6 @@
   // Ключевые точки век MediaPipe Face Mesh (478 точек) для расчёта Eye Aspect Ratio (EAR)
   const LEFT_EYE = { top: 159, bottom: 145, left: 33, right: 133 };
   const RIGHT_EYE = { top: 386, bottom: 374, left: 362, right: 263 };
-
-  const LOW_BLINK_NORM_BPM = 10; // Порог редкого моргания (норма для офиса >= 15 морг./мин)
 
   const EXERCISES = [
     {
@@ -53,13 +51,17 @@
   function loadState() {
     const def = {
       date: getTodayKey(),
-      earThreshold: 0.24,       // Автоматически вычисляемый порог EAR
-      minBlinkFrames: 1,        // Автоматически определяемый фильтр по освещению (1 или 2 кадра)
-      showPreview: true,        // Показывать ли мини-превью камеры
-      autoStartExercise: true,  // Запускать ли анимацию 20-20-20 при старте перерыва
+      earThreshold: 0.24,        // Автоматически вычисляемый порог EAR
+      minBlinkFrames: 1,         // Автоматически определяемый фильтр по освещению (1 или 2 кадра)
+      blinkAlertMode: 'auto',    // 'auto' = отклонение от личной привычной нормы | 'fixed' = фиксированный порог
+      targetBlinkBpm: 12,        // Настраиваемый пользователем порог (6..25 морг./мин)
+      personalBaselineBpm: 0,    // Накопленная личная норма пользователя (морг./мин)
+      personalSamplesCount: 0,   // Сколько минут замерено для расчёта личной нормы
+      showPreview: true,         // Показывать ли мини-превью камеры
+      autoStartExercise: true,   // Запускать ли анимацию 20-20-20 при старте перерыва
       totalBlinks: 0,
       breaksCompleted: 0,
-      minuteHistory: []         // История { label: 'HH:MM', bpm: number } для графика
+      minuteHistory: []          // История { label: 'HH:MM', bpm: number } для графика
     };
     try {
       const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
@@ -69,6 +71,10 @@
         ...def,
         earThreshold: Number.isFinite(raw.earThreshold) ? Math.min(0.34, Math.max(0.14, raw.earThreshold)) : 0.24,
         minBlinkFrames: raw.minBlinkFrames === 2 ? 2 : 1,
+        blinkAlertMode: raw.blinkAlertMode === 'fixed' ? 'fixed' : 'auto',
+        targetBlinkBpm: Number.isFinite(raw.targetBlinkBpm) ? Math.min(25, Math.max(6, Math.round(raw.targetBlinkBpm))) : 12,
+        personalBaselineBpm: Number.isFinite(raw.personalBaselineBpm) ? Math.max(0, raw.personalBaselineBpm) : 0,
+        personalSamplesCount: Number.isFinite(raw.personalSamplesCount) ? Math.max(0, Math.round(raw.personalSamplesCount)) : 0,
         showPreview: raw.showPreview !== false,
         autoStartExercise: raw.autoStartExercise !== false,
         totalBlinks: isToday ? (Number(raw.totalBlinks) || 0) : 0,
@@ -92,9 +98,16 @@
     }, 300);
   }
 
+  function getActiveBlinkThreshold() {
+    if (state.blinkAlertMode === 'auto' && state.personalSamplesCount >= 2 && state.personalBaselineBpm >= 8) {
+      return Math.max(5, Math.round(state.personalBaselineBpm * 0.72));
+    }
+    return state.targetBlinkBpm;
+  }
+
   // --- 2. Web Worker для точных таймеров 20-20-20 и фонового CV-тикера ---
-  const WORK_INTERVAL_SEC = 20 * 60; // 20 минут
-  const BREAK_DURATION_SEC = 20;     // 20 секунд
+  const WORK_INTERVAL_SEC = 20 * 60;
+  const BREAK_DURATION_SEC = 20;
 
   let timerWorker = null;
   let workerBlobUrl = '';
@@ -152,13 +165,38 @@
     if (cvActive) timerWorker.postMessage({ cmd: 'cv_start' });
   }
 
-  function triggerLowBlinkAlert(bpmValue) {
+  function triggerLowBlinkAlert(bpmValue, thresholdUsed) {
     const now = Date.now();
-    if (now - lastLowBlinkAlertTs < 180000) return;
+    if (now - lastLowBlinkAlertTs < 150000) return;
     lastLowBlinkAlertTs = now;
 
-    const msg = `Вы моргаете реже нормы (${bpmValue} морг./мин при норме ≥ 15). Поморгайте 3–5 раз, чтобы увлажнить глаза.`;
+    const isPersonal = state.blinkAlertMode === 'auto' && state.personalSamplesCount >= 2;
+    const reasonText = isPersonal
+      ? `Вы стали моргать реже своей обычной нормы (${bpmValue}/мин против обычных ~${Math.round(state.personalBaselineBpm)}/мин).`
+      : `Частота моргания упала до ${bpmValue}/мин (ниже вашего порога ${thresholdUsed}/мин).`;
+
+    const msg = `${reasonText} Поморгайте 3–5 раз, чтобы увлажнить глаза.`;
     setCvMessage(msg, 'warn');
+
+    if (!toastEl) {
+      toastEl = document.createElement('div');
+      toastEl.className = 'anc-toast';
+      document.body.appendChild(toastEl);
+    }
+    toastEl.className = 'anc-toast show lvl-1';
+    toastEl.innerHTML = `
+      <div class="anc-top">
+        <span class="anc-badge">👁 Контроль моргания · ${isPersonal ? 'Отклонение от вашей нормы' : 'Ниже порога'}</span>
+        <button type="button" class="anc-close" data-low-close="1">✕</button>
+      </div>
+      <div class="anc-title">Частота моргания: ${bpmValue} в мин</div>
+      <div class="anc-desc">${reasonText} Сделайте 3–5 спокойных морганий.</div>
+      <div class="anc-bar">
+        <button type="button" class="anc-btn prim" data-low-close="1">Понятно, поморгал</button>
+      </div>
+    `;
+    toastEl.querySelectorAll('[data-low-close]').forEach((b) => { b.onclick = hideBreakToast; });
+
     window.FlowHealthCore?.notify?.({
       tabId: 'eyes',
       title: '👁 Редкое моргание — увлажните глаза',
@@ -168,24 +206,46 @@
       tagLabel: 'КОНТРОЛЬ МОРГАНИЯ'
     });
   }
-
   function handleWorkerSecond(deltaSec) {
     if (cvActive) {
       cvActiveSeconds += deltaSec;
+      if (faceStatus === 'open' || faceStatus === 'blink') {
+        facePresentSecInMinute += deltaSec;
+      }
+
       if (cvActiveSeconds >= 60) {
         cvActiveSeconds %= 60;
         const bpm = currentMinuteBlinks;
+        const wasPresent = facePresentSecInMinute >= 30;
+        facePresentSecInMinute = 0;
+
         const d = new Date();
         const label = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
         state.minuteHistory.push({ label, bpm });
         if (state.minuteHistory.length > 45) state.minuteHistory.shift();
         currentMinuteBlinks = 0;
-        saveState();
 
-        if (faceStatus !== 'no_face' && faceStatus !== 'too_far' && bpm < LOW_BLINK_NORM_BPM) {
-          triggerLowBlinkAlert(bpm);
+        if (wasPresent) {
+          const threshold = getActiveBlinkThreshold();
+          if (bpm < threshold) {
+            triggerLowBlinkAlert(bpm, threshold);
+          }
+
+          if (bpm >= 5) {
+            if (state.personalSamplesCount === 0 || state.personalBaselineBpm <= 0) {
+              state.personalBaselineBpm = bpm;
+            } else {
+              state.personalBaselineBpm = Number((state.personalBaselineBpm * 0.8 + bpm * 0.2).toFixed(1));
+            }
+            state.personalSamplesCount += 1;
+          }
         }
-        if (!document.hidden) drawBlinkChart();
+
+        saveState();
+        if (!document.hidden) {
+          updateLiveCvMetrics();
+          drawBlinkChart();
+        }
       }
     }
 
@@ -211,7 +271,7 @@
     syncTimerUI();
   }
 
-  // --- 3. Эскалация напоминаний 20-20-20 (In-app Toast -> Звук -> Notifications API) ---
+  // --- 3. Эскалация напоминаний 20-20-20 ---
   let toastEl = null;
 
   function triggerBreakDue() {
@@ -318,6 +378,7 @@
     window.FlowHealthCore?.playSoftCue?.();
     syncTimerUI();
   }
+
   // --- 4. Компьютерное зрение (Детектор резкого спада + адаптация вплотную и вдали) ---
   let faceLandmarker = null;
   let currentDelegate = 'GPU';
@@ -334,17 +395,17 @@
   let isCurrentlyBlinking = false;
   let currentMinuteBlinks = 0;
   let cvActiveSeconds = 0;
+  let facePresentSecInMinute = 0;
   let sessionStartTs = 0;
   let statusBanner = { text: '', kind: '' };
 
-  // Состояние автокалибровки, буфер пиков и защита от смены дистанции
   const CALIBRATION_TARGET_FRAMES = 18;
   let calibratingFrames = 0;
   let calibratingEarSum = 0;
   let calibratingLumaSum = 0;
   let adaptiveOpenEar = 0;
   let baselineEyeWidthPx = 0;
-  let earHistory = []; // Кольцевой буфер последних 12 значений EAR для поимки быстрых провалов
+  let earHistory = [];
   let ambientLuma = 128;
   let frameCounter = 0;
 
@@ -437,7 +498,6 @@
       setCvMessage('Калибровка под разрез глаз, дистанцию и освещение...', 'info');
     }
   }
-
   function calcSingleEyeEAR(landmarks, idx) {
     const pTop = landmarks[idx.top];
     const pBot = landmarks[idx.bottom];
@@ -478,7 +538,6 @@
 
     frameCounter += 1;
 
-    // 1. Стартовая калибровка
     if (calibratingFrames > 0) {
       faceStatus = 'calibrating';
       if (currentEar > 0.13) {
@@ -507,10 +566,9 @@
       return;
     }
 
-    // 2. Отслеживание резкой смены дистанции (вплотную к камере / откинулись назад)
     if (baselineEyeWidthPx <= 0) baselineEyeWidthPx = eyeWidthPx;
     const distShift = Math.abs(eyeWidthPx - baselineEyeWidthPx) / baselineEyeWidthPx;
-    const isCloseUp = eyeWidthPx > 44; // Голова крупно в кадре
+    const isCloseUp = eyeWidthPx > 44;
 
     if (distShift > 0.15 && !isCurrentlyBlinking && currentEar > 0.13) {
       baselineEyeWidthPx = baselineEyeWidthPx * 0.3 + eyeWidthPx * 0.7;
@@ -520,7 +578,6 @@
       baselineEyeWidthPx = baselineEyeWidthPx * 0.95 + eyeWidthPx * 0.05;
     }
 
-    // 3. Фоновая проверка освещения каждые ~45 кадров
     if (frameCounter % 45 === 0) {
       const curLuma = measureFrameBrightness(video);
       ambientLuma = ambientLuma * 0.7 + curLuma * 0.3;
@@ -531,7 +588,6 @@
       }
     }
 
-    // 4. Обновление нормы открытого глаза ТОЛЬКО когда веко неподвижно (защита от «убегания» порога)
     const earDelta = prevEar > 0 ? Math.abs(currentEar - prevEar) : 0;
     const isEyeSteady = earDelta < 0.014;
     if (!isCurrentlyBlinking && isEyeSteady && currentEar > 0.14) {
@@ -540,25 +596,19 @@
         ? adaptiveOpenEar * (1 - alpha) + currentEar * alpha
         : currentEar;
 
-      // При крупном плане (вблизи) быстрое моргание из-за смазывания даёт меньшую амплитуду — ставим порог 0.84
       const baseRatio = isCloseUp ? 0.84 : (state.minBlinkFrames === 2 ? 0.82 : 0.80);
       const targetThreshold = Math.min(0.34, Math.max(0.14, adaptiveOpenEar * baseRatio));
       state.earThreshold = Number((state.earThreshold * 0.8 + targetThreshold * 0.2).toFixed(3));
     }
 
-    // 5. Кольцевой буфер недавних пиков EAR (12 кадров) для поимки быстрых морганий вблизи
     earHistory.push(currentEar);
     if (earHistory.length > 12) earHistory.shift();
     const recentPeakEar = Math.max(...earHistory);
 
-    // Двойной критерий закрытого века:
-    // А) Опускание ниже порога state.earThreshold
-    // Б) Резкий провал на >= 14% от недавнего пика (ловит быстрые моргания вплотную к камере!)
     const isBelowAbsThreshold = currentEar > 0 && currentEar < state.earThreshold;
     const isSharpDip = recentPeakEar > 0.16 && (recentPeakEar - currentEar) / recentPeakEar >= 0.14;
     const isEyeClosed = isBelowAbsThreshold || isSharpDip;
 
-    // Вблизи даже при умеренном свете реагируем за 1 кадр, чтобы не пропускать быстрое смыкание
     const reqFrames = (!isCloseUp && state.minBlinkFrames === 2) ? 2 : 1;
 
     if (isEyeClosed) {
@@ -622,6 +672,7 @@
       baselineEyeWidthPx = 0;
       prevEar = 0;
       earHistory = [];
+      facePresentSecInMinute = 0;
       if (!sessionStartTs) sessionStartTs = Date.now();
 
       startAutoCalibration(true);
@@ -656,6 +707,7 @@
     baselineEyeWidthPx = 0;
     prevEar = 0;
     earHistory = [];
+    facePresentSecInMinute = 0;
     faceStatus = 'off';
     currentEar = 0;
     closedFrameStreak = 0;
@@ -718,10 +770,19 @@
 
     if (earEl) earEl.textContent = cvActive && currentEar > 0 ? currentEar.toFixed(2) : '—';
     if (blinksEl) blinksEl.textContent = String(state.totalBlinks);
-    if (bpmEl) bpmEl.textContent = `${getAverageBpm()}/м`;
+
+    const avgBpm = getAverageBpm();
+    const activeThresh = getActiveBlinkThreshold();
+    if (bpmEl) {
+      bpmEl.textContent = `${avgBpm}/м`;
+      bpmEl.style.color = (cvActive || state.minuteHistory.length > 0) && avgBpm > 0 && avgBpm < activeThresh
+        ? 'var(--w2)'
+        : 'var(--text)';
+    }
+
     if (autoInfoEl) {
       autoInfoEl.textContent = cvActive
-        ? `Порог: ${state.earThreshold.toFixed(2)} · ${state.minBlinkFrames === 2 ? '🌙 Темно' : '☀️ Светло'}`
+        ? `EAR: ${state.earThreshold.toFixed(2)} · ${state.minBlinkFrames === 2 ? '🌙 Темно' : '☀️ Светло'}`
         : 'Автонастройка при запуске';
     }
 
@@ -755,10 +816,10 @@
     ctx.scale(dpr, dpr);
     ctx.clearRect(0, 0, w, h);
 
-    // Пунктирная линия нормы (15 морганий/мин)
-    const maxVal = 28;
-    const normY = h - 12 - (15 / maxVal) * (h - 22);
-    ctx.strokeStyle = 'rgba(104, 184, 142, 0.35)';
+    const activeThresh = getActiveBlinkThreshold();
+    const maxVal = Math.max(28, activeThresh + 8);
+    const normY = h - 12 - (activeThresh / maxVal) * (h - 22);
+    ctx.strokeStyle = 'rgba(104, 184, 142, 0.4)';
     ctx.setLineDash([4, 4]);
     ctx.beginPath();
     ctx.moveTo(0, normY);
@@ -798,7 +859,7 @@
     pts.forEach((p, idx) => {
       const x = padX + idx * stepX;
       const y = h - 12 - (Math.min(maxVal, Math.max(0, p.bpm)) / maxVal) * (h - 22);
-      ctx.fillStyle = p.bpm < LOW_BLINK_NORM_BPM ? '#e09f5a' : '#68b88e';
+      ctx.fillStyle = p.bpm < activeThresh ? '#e09f5a' : '#68b88e';
       ctx.beginPath();
       ctx.arc(x, y, 2.5, 0, Math.PI * 2);
       ctx.fill();
@@ -931,6 +992,17 @@
       }
       .fwe-kpi-val { font-size: 13.5px; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
       .fwe-kpi-lbl { font-size: 9.5px; color: var(--muted); }
+      .fwe-norm-bar {
+        display: flex; align-items: center; justify-content: space-between; gap: 6px;
+        padding: 4px 8px; border-radius: 9px; background: rgba(10, 14, 22, .38);
+        border: 1px solid rgba(255, 255, 255, .05); font-size: 10.5px; color: var(--muted); flex-shrink: 0;
+      }
+      .fwe-step-grp { display: flex; align-items: center; gap: 4px; }
+      .fwe-step-btn {
+        width: 20px; height: 20px; border-radius: 6px; background: rgba(255, 255, 255, .06);
+        border: 1px solid var(--brd); color: var(--text); font-size: 12px; line-height: 1;
+        display: inline-flex; align-items: center; justify-content: center;
+      }
       .fwe-chart-box {
         padding: 6px 8px; border-radius: 11px; background: rgba(10, 14, 22, .42);
         border: 1px solid rgba(255, 255, 255, .06); display: flex; flex-direction: column; gap: 3px; flex-shrink: 0;
@@ -978,6 +1050,9 @@
     injectStyles();
     const curEx = EXERCISES.find((x) => x.id === activeExerciseId) || EXERCISES[0];
     const notifPerm = 'Notification' in window ? Notification.permission : 'unsupported';
+    const isAutoNorm = state.blinkAlertMode === 'auto';
+    const activeThresh = getActiveBlinkThreshold();
+    const hasPersonal = isAutoNorm && state.personalSamplesCount >= 2 && state.personalBaselineBpm >= 8;
 
     paneEl.innerHTML = `
       <div class="fwe-privacy">
@@ -1039,9 +1114,21 @@
         </div>
       </div>
 
+      <div class="fwe-norm-bar">
+        <button type="button" class="fw-h-pill-btn ${isAutoNorm ? 'on' : ''}" id="fwe-norm-mode" title="Переключить: отслеживать падение от вашего обычного темпа или от фиксированного порога">
+          ${isAutoNorm ? '🎯 От своей нормы' : '📏 Фикс. порог'}
+        </button>
+        <div class="fwe-step-grp" title="Минимальная частота моргания в минуту">
+          <span>${hasPersonal ? `Своя ~${Math.round(state.personalBaselineBpm)} →` : 'Порог:'}</span>
+          <button type="button" class="fwe-step-btn" id="fwe-norm-dec">−</button>
+          <strong style="color:var(--text);min-width:32px;text-align:center">${activeThresh}/м</strong>
+          <button type="button" class="fwe-step-btn" id="fwe-norm-inc">+</button>
+        </div>
+      </div>
+
       <div class="fwe-chart-box">
         <div class="fwe-chart-hdr">
-          <span>Частота моргания (норма ≥ 15/мин)</span>
+          <span>Частота моргания (порог: ${activeThresh}/мин)</span>
           <span>Перерывов: ${state.breaksCompleted}</span>
         </div>
         <canvas id="fwe-chart"></canvas>
@@ -1104,6 +1191,24 @@
     const notifBtn = paneEl.querySelector('#fwe-notif-btn');
     if (notifBtn) notifBtn.onclick = requestNotificationPermissionByClick;
 
+    paneEl.querySelector('#fwe-norm-mode').onclick = () => {
+      state.blinkAlertMode = state.blinkAlertMode === 'auto' ? 'fixed' : 'auto';
+      saveState();
+      renderPane();
+    };
+    paneEl.querySelector('#fwe-norm-dec').onclick = () => {
+      state.blinkAlertMode = 'fixed';
+      state.targetBlinkBpm = Math.max(6, state.targetBlinkBpm - 1);
+      saveState();
+      renderPane();
+    };
+    paneEl.querySelector('#fwe-norm-inc').onclick = () => {
+      state.blinkAlertMode = 'fixed';
+      state.targetBlinkBpm = Math.min(25, state.targetBlinkBpm + 1);
+      saveState();
+      renderPane();
+    };
+
     paneEl.querySelectorAll('[data-ex-id]').forEach((btn) => {
       btn.onclick = () => {
         stopExercise();
@@ -1154,17 +1259,18 @@
   window.FlowEyesDebug = {
     testLowBlinkAlert() {
       lastLowBlinkAlertTs = 0;
-      triggerLowBlinkAlert(6);
+      triggerLowBlinkAlert(6, getActiveBlinkThreshold());
     },
     getMetrics() {
       return {
         cvActive,
+        blinkAlertMode: state.blinkAlertMode,
+        targetBlinkBpm: state.targetBlinkBpm,
+        personalBaselineBpm: state.personalBaselineBpm,
+        personalSamplesCount: state.personalSamplesCount,
+        activeBlinkThreshold: getActiveBlinkThreshold(),
         currentEar: Number(currentEar.toFixed(3)),
         earThreshold: Number(state.earThreshold.toFixed(3)),
-        adaptiveOpenEar: Number(adaptiveOpenEar.toFixed(3)),
-        baselineEyeWidthPx: Math.round(baselineEyeWidthPx),
-        minBlinkFrames: state.minBlinkFrames,
-        ambientLuma: Math.round(ambientLuma),
         totalBlinks: state.totalBlinks,
         currentMinuteBlinks
       };
