@@ -9,9 +9,8 @@
 
   const STORAGE_KEY = 'flow_health_eyes_v2';
   const MODEL_LOCAL_PATH = './models/face_landmarker.task';
-  const MODEL_CDN_PATH = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/latest/face_landmarker.task';
-  const MEDIAPIPE_ESM_URL = 'https://jsdelivr.net';
-  const MEDIAPIPE_WASM_URL = 'https://jsdelivr.net';
+  const MEDIAPIPE_ESM_URL = './vendor/mediapipe/vision_bundle.mjs';
+  const MEDIAPIPE_WASM_URL = './vendor/mediapipe/wasm';
 
 
   // Ключевые точки век MediaPipe Face Mesh (478 точек) для расчёта Eye Aspect Ratio (EAR)
@@ -338,30 +337,22 @@
     return `Не удалось запустить камеру (${name || 'ошибка устройства'}). Проверьте разрешения браузера.`;
   }
 
-  async function initFaceLandmarker() {
+    async function initFaceLandmarker() {
     if (faceLandmarker) return faceLandmarker;
     const vision = await import(/* @vite-ignore */ MEDIAPIPE_ESM_URL);
     const { FilesetResolver, FaceLandmarker } = vision;
     const filesetResolver = await FilesetResolver.forVisionTasks(MEDIAPIPE_WASM_URL);
 
-    // Используем локальный public/models/face_landmarker.task с fallback на официальный CDN
-    let modelPath = MODEL_CDN_PATH;
-    try {
-      const headRes = await fetch(MODEL_LOCAL_PATH, { method: 'HEAD' });
-      if (headRes.ok) modelPath = MODEL_LOCAL_PATH;
-    } catch (e) {}
-
-    // Пробуем аппаратный GPU delegate, при ошибке переходим на CPU
     try {
       faceLandmarker = await FaceLandmarker.createFromOptions(filesetResolver, {
-        baseOptions: { modelAssetPath: modelPath, delegate: 'GPU' },
+        baseOptions: { modelAssetPath: MODEL_LOCAL_PATH, delegate: 'GPU' },
         runningMode: 'VIDEO',
         numFaces: 1
       });
       currentDelegate = 'GPU';
     } catch (gpuErr) {
       faceLandmarker = await FaceLandmarker.createFromOptions(filesetResolver, {
-        baseOptions: { modelAssetPath: modelPath, delegate: 'CPU' },
+        baseOptions: { modelAssetPath: MODEL_LOCAL_PATH, delegate: 'CPU' },
         runningMode: 'VIDEO',
         numFaces: 1
       });
