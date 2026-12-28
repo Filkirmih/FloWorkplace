@@ -1,7 +1,7 @@
 /**
  * Модуль заботы о зрении «Глаза 20-20-20 + CV-трекер моргания» (health-eyes.js) — Часть 1/2
  * Полностью автономный режим: локальные модель (models/) и движок MediaPipe (vendor/).
- * Адаптивный EAR (учёт дистанции, поворота головы и позы) + фоновый трекинг через Web Worker.
+ * Полная автонастройка при старте (разрез глаз, дистанция, освещение) + непрерывная адаптация.
  */
 (() => {
   'use strict';
@@ -14,6 +14,8 @@
   // Ключевые точки век MediaPipe Face Mesh (478 точек) для расчёта Eye Aspect Ratio (EAR)
   const LEFT_EYE = { top: 159, bottom: 145, left: 33, right: 133 };
   const RIGHT_EYE = { top: 386, bottom: 374, left: 362, right: 263 };
+
+  const LOW_BLINK_NORM_BPM = 10; // Порог редкого моргания (норма для офиса >= 15 морг./мин)
 
   const EXERCISES = [
     {
@@ -51,8 +53,8 @@
   function loadState() {
     const def = {
       date: getTodayKey(),
-      earThreshold: 0.24,       // Порог EAR (диапазон 0.16–0.32)
-      minBlinkFrames: 1,        // Освещение: 1 = Светло (1 кадр), 2 = Темно (2 кадра, фильтр шума)
+      earThreshold: 0.23,       // Автоматически вычисляемый порог EAR
+      minBlinkFrames: 1,        // Автоматически определяемый фильтр по освещению (1 или 2 кадра)
       showPreview: true,        // Показывать ли мини-превью камеры
       autoStartExercise: true,  // Запускать ли анимацию 20-20-20 при старте перерыва
       totalBlinks: 0,
@@ -65,7 +67,7 @@
       const isToday = raw.date === getTodayKey();
       return {
         ...def,
-        earThreshold: Number.isFinite(raw.earThreshold) ? Math.min(0.32, Math.max(0.16, raw.earThreshold)) : 0.24,
+        earThreshold: Number.isFinite(raw.earThreshold) ? Math.min(0.32, Math.max(0.15, raw.earThreshold)) : 0.23,
         minBlinkFrames: raw.minBlinkFrames === 2 ? 2 : 1,
         showPreview: raw.showPreview !== false,
         autoStartExercise: raw.autoStartExercise !== false,
@@ -101,10 +103,10 @@
   let timerPhase = 'work'; // 'work' | 'break_due' | 'breaking'
   let escalationTimer = null;
   let wasHiddenAtBreak = false;
+  let lastLowBlinkAlertTs = 0;
 
   function createTimerWorker() {
     if (timerWorker) return;
-    // Воркер генерирует 1-секундные тики для 20-20-20 и 65-мс импульсы для детекции моргания в фоне
     const workerCode = `
       let secId = null;
       let cvId = null;
@@ -135,7 +137,6 @@
     let lastWorkerTs = Date.now();
     timerWorker.onmessage = (e) => {
       if (e.data?.type === 'cv_tick') {
-        // Когда вкладка в фоне или перекрыта другим окном, rAF остановлен — обрабатываем кадр здесь
         if (document.hidden && cvActive) {
           detectSingleFrame();
         }
@@ -151,18 +152,42 @@
     if (cvActive) timerWorker.postMessage({ cmd: 'cv_start' });
   }
 
+  function triggerLowBlinkAlert(bpmValue) {
+    const now = Date.now();
+    // Не спамим чаще одного раза в 3 минуты при реальной работе
+    if (now - lastLowBlinkAlertTs < 180000) return;
+    lastLowBlinkAlertTs = now;
+
+    const msg = `Вы моргаете реже нормы (${bpmValue} морг./мин при норме ≥ 15). Поморгайте 3–5 раз, чтобы увлажнить глаза.`;
+    setCvMessage(msg, 'warn');
+    window.FlowHealthCore?.notify?.({
+      tabId: 'eyes',
+      title: '👁 Редкое моргание — увлажните глаза',
+      body: msg,
+      accent: '#e09f5a',
+      bg: '#261d10',
+      tagLabel: 'КОНТРОЛЬ МОРГАНИЯ'
+    });
+  }
+
   function handleWorkerSecond(deltaSec) {
     // 1. Записываем частоту морганий в историю раз в минуту при активной камере
     if (cvActive) {
       cvActiveSeconds += deltaSec;
       if (cvActiveSeconds >= 60) {
         cvActiveSeconds %= 60;
+        const bpm = currentMinuteBlinks;
         const d = new Date();
         const label = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-        state.minuteHistory.push({ label, bpm: currentMinuteBlinks });
+        state.minuteHistory.push({ label, bpm });
         if (state.minuteHistory.length > 45) state.minuteHistory.shift();
         currentMinuteBlinks = 0;
         saveState();
+
+        // Если лицо было в кадре, но пользователь моргал реже порога — мягко предупреждаем
+        if (faceStatus !== 'no_face' && faceStatus !== 'too_far' && bpm < LOW_BLINK_NORM_BPM) {
+          triggerLowBlinkAlert(bpm);
+        }
         if (!document.hidden) drawBlinkChart();
       }
     }
@@ -179,7 +204,6 @@
         triggerBreakDue();
       }
     } else if (timerPhase === 'breaking') {
-      // Page Visibility API: не засчитываем «прогул», если вкладка свернута во время отдыха
       if (document.hidden) {
         wasHiddenAtBreak = true;
         return;
@@ -192,24 +216,20 @@
     syncTimerUI();
   }
 
-  // --- 3. Эскалация напоминаний (In-app Toast -> Звук FlowHealthCore -> Notifications API) ---
+  // --- 3. Эскалация напоминаний 20-20-20 (In-app Toast -> Звук -> Notifications API) ---
   let toastEl = null;
 
   function triggerBreakDue() {
     timerPhase = 'break_due';
     clearTimeout(escalationTimer);
     window.FlowHealthCore?.setTabAlert?.('eyes', true);
-
-    // Ступень 1: Мягкое in-app уведомление
     showBreakToast(1);
 
-    // Ступень 2 (через 12 сек): мягкий звуковой сигнал через FlowHealthCore
     escalationTimer = setTimeout(() => {
       if (timerPhase !== 'break_due') return;
       showBreakToast(2);
       window.FlowHealthCore?.playSoftCue?.();
 
-      // Ступень 3 (ещё через 15 сек): системное уведомление (учитывает режим «Пауза в фокусе»)
       escalationTimer = setTimeout(() => {
         if (timerPhase !== 'break_due') return;
         showBreakToast(3);
@@ -303,7 +323,7 @@
     window.FlowHealthCore?.playSoftCue?.();
     syncTimerUI();
   }
-  // --- 4. Компьютерное зрение (MediaPipe Face Landmarker + Адаптивный EAR) ---
+  // --- 4. Компьютерное зрение (Полная автонастройка + непрерывная адаптация) ---
   let faceLandmarker = null;
   let currentDelegate = 'GPU';
   let cvLoading = false;
@@ -313,7 +333,7 @@
   let lastVideoTime = -1;
 
   let currentEar = 0;
-  let faceStatus = 'off'; // 'off' | 'no_face' | 'too_far' | 'open' | 'blink'
+  let faceStatus = 'off'; // 'off' | 'calibrating' | 'no_face' | 'too_far' | 'open' | 'blink'
   let closedFrameStreak = 0;
   let isCurrentlyBlinking = false;
   let currentMinuteBlinks = 0;
@@ -321,10 +341,35 @@
   let sessionStartTs = 0;
   let statusBanner = { text: '', kind: '' };
 
-  // Параметры автокалибровки и плавающей базовой линии открытого глаза
+  // Состояние автокалибровки (запускается автоматически при старте камеры) и фоновой адаптации
+  const CALIBRATION_TARGET_FRAMES = 20;
   let calibratingFrames = 0;
-  let calibratingSum = 0;
+  let calibratingEarSum = 0;
+  let calibratingLumaSum = 0;
   let adaptiveOpenEar = 0;
+  let ambientLuma = 128; // Средняя яркость кадра (0..255)
+  let frameCounter = 0;
+
+  // Миниатюрный canvas для быстрой оценки освещённости кадра без нагрузки на CPU
+  const lumaCanvas = document.createElement('canvas');
+  lumaCanvas.width = 32;
+  lumaCanvas.height = 24;
+  const lumaCtx = lumaCanvas.getContext('2d', { willReadFrequently: true });
+
+  function measureFrameBrightness(video) {
+    if (!lumaCtx || !video || video.readyState < 2) return ambientLuma;
+    try {
+      lumaCtx.drawImage(video, 0, 0, 32, 24);
+      const data = lumaCtx.getImageData(0, 0, 32, 24).data;
+      let sum = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        sum += data[i] * 0.299 + data[i + 1] * 0.587 + data[i + 2] * 0.114;
+      }
+      return sum / (32 * 24);
+    } catch (e) {
+      return ambientLuma;
+    }
+  }
 
   function setCvMessage(text, kind = 'info') {
     statusBanner = { text, kind };
@@ -384,20 +429,16 @@
     return faceLandmarker;
   }
 
-  function startEarCalibration() {
-    if (!cvActive) {
-      setCvMessage('Сначала включите трекер камеры, чтобы откалибровать порог под ваши глаза.', 'warn');
-      return;
+  function startAutoCalibration(silent = false) {
+    calibratingFrames = CALIBRATION_TARGET_FRAMES;
+    calibratingEarSum = 0;
+    calibratingLumaSum = 0;
+    faceStatus = 'calibrating';
+    if (!silent) {
+      setCvMessage('Автонастройка под разрез глаз и освещение...', 'info');
     }
-    calibratingFrames = 25;
-    calibratingSum = 0;
-    setCvMessage('Смотрите прямо в экран с открытыми глазами 1 секунду...', 'info');
   }
 
-  /**
-   * Расчёт Eye Aspect Ratio (EAR) по ключевым точкам век:
-   * EAR = (|top - bottom|) / (|left - right|)
-   */
   function calcSingleEyeEAR(landmarks, idx) {
     const pTop = landmarks[idx.top];
     const pBot = landmarks[idx.bottom];
@@ -410,17 +451,15 @@
     return horiz > 1e-5 ? vert / horiz : 0;
   }
 
-  function processLandmarks(landmarks) {
+  function processLandmarks(landmarks, video) {
     const leftEar = calcSingleEyeEAR(landmarks, LEFT_EYE);
     const rightEar = calcSingleEyeEAR(landmarks, RIGHT_EYE);
 
-    // При повороте головы к второму монитору один глаз сжимается перспективой.
-    // При прямом взгляде берём среднее, но при сильном повороте доверяем более открытому (ближнему) глазу.
+    // Защита от поворота головы (к второму монитору): при сильной разнице доверяем ближнему глазу
     const earDiff = Math.abs(leftEar - rightEar);
     currentEar = earDiff > 0.06 ? Math.max(leftEar, rightEar) : (leftEar + rightEar) / 2;
 
-    // Контроль дистанции: проверяем видимую ширину глаза в пикселях кадра
-    const video = paneEl?.querySelector('#fwe-video');
+    // Проверка дистанции по ширине глаза в пикселях кадра
     const frameW = video?.videoWidth || 320;
     const leftWidthPx = Math.hypot(
       landmarks[LEFT_EYE.left].x - landmarks[LEFT_EYE.right].x,
@@ -434,40 +473,59 @@
       return;
     }
 
-    // Если запущена ручная автокалибровка: замеряем норму открытого глаза и ставим порог 78%
-    if (calibratingFrames > 0 && currentEar > 0.15) {
-      calibratingSum += currentEar;
-      calibratingFrames -= 1;
-      if (calibratingFrames === 0) {
-        const avgOpenEar = calibratingSum / 25;
-        adaptiveOpenEar = avgOpenEar;
-        state.earThreshold = Math.min(0.32, Math.max(0.16, Number((avgOpenEar * 0.78).toFixed(2))));
-        saveState();
-        setCvMessage(
-          `Готово: открытый глаз ${avgOpenEar.toFixed(2)}, порог EAR установлен на ${state.earThreshold.toFixed(2)}.`,
-          'info'
-        );
-        renderPane();
+    frameCounter += 1;
+
+    // 1. Автоматическая стартовая калибровка (разрез глаз + яркость комнаты)
+    if (calibratingFrames > 0) {
+      faceStatus = 'calibrating';
+      if (currentEar > 0.14) {
+        calibratingEarSum += currentEar;
+        calibratingLumaSum += measureFrameBrightness(video);
+        calibratingFrames -= 1;
+
+        if (calibratingFrames === 0) {
+          const avgOpen = calibratingEarSum / CALIBRATION_TARGET_FRAMES;
+          ambientLuma = calibratingLumaSum / CALIBRATION_TARGET_FRAMES;
+          adaptiveOpenEar = avgOpen;
+
+          // При слабом освещении (luma < 75) включаем 2-кадровый фильтр шума и чуть повышаем порог
+          const isLowLight = ambientLuma < 75;
+          state.minBlinkFrames = isLowLight ? 2 : 1;
+          const ratioFactor = isLowLight ? 0.80 : 0.77;
+          state.earThreshold = Math.min(0.32, Math.max(0.15, Number((avgOpen * ratioFactor).toFixed(2))));
+          saveState();
+          setCvMessage('', '');
+          renderPane();
+        }
       }
       return;
     }
 
-    // Плавная адаптация базовой линии (EMA), если пользователь откинулся в кресле или изменил угол взгляда
-    if (!isCurrentlyBlinking && currentEar > state.earThreshold * 1.08) {
-      adaptiveOpenEar = adaptiveOpenEar > 0
-        ? adaptiveOpenEar * 0.96 + currentEar * 0.04
-        : currentEar;
+    // 2. Фоновая проверка освещения каждые ~45 кадров (~1.5 сек) для плавной подстройки в течение дня
+    if (frameCounter % 45 === 0) {
+      const curLuma = measureFrameBrightness(video);
+      ambientLuma = ambientLuma * 0.7 + curLuma * 0.3;
+      const nextFrames = ambientLuma < 72 ? 2 : 1;
+      if (nextFrames !== state.minBlinkFrames) {
+        state.minBlinkFrames = nextFrames;
+        saveState();
+      }
     }
 
-    // Итоговый эффективный порог учитывает ручной ползунок и плавно подстраивается под текущую позу
-    const effectiveThreshold = adaptiveOpenEar > 0
-      ? (state.earThreshold * 0.65) + (adaptiveOpenEar * 0.78 * 0.35)
-      : state.earThreshold;
+    // 3. Непрерывная плавная подстройка базовой линии открытого глаза (EMA) при смене позы/дистанции
+    if (!isCurrentlyBlinking && currentEar > state.earThreshold * 1.06) {
+      adaptiveOpenEar = adaptiveOpenEar > 0
+        ? adaptiveOpenEar * 0.95 + currentEar * 0.05
+        : currentEar;
 
-    // Чувствительность по освещению: Светло = 1 кадр, Темно = 2 кадра подряд
+      const ratioFactor = state.minBlinkFrames === 2 ? 0.80 : 0.77;
+      const targetThreshold = Math.min(0.32, Math.max(0.15, adaptiveOpenEar * ratioFactor));
+      state.earThreshold = Number((state.earThreshold * 0.92 + targetThreshold * 0.08).toFixed(3));
+    }
+
     const reqFrames = state.minBlinkFrames === 2 ? 2 : 1;
 
-    if (currentEar > 0 && currentEar < effectiveThreshold) {
+    if (currentEar > 0 && currentEar < state.earThreshold) {
       closedFrameStreak += 1;
       if (closedFrameStreak >= reqFrames && !isCurrentlyBlinking) {
         isCurrentlyBlinking = true;
@@ -497,7 +555,7 @@
     }
 
     cvLoading = true;
-    setCvMessage('Загрузка локальной ML-модели MediaPipe...', 'info');
+    setCvMessage('Запуск камеры и автонастройка...', 'info');
     renderPane();
 
     try {
@@ -524,6 +582,9 @@
       isCurrentlyBlinking = false;
       adaptiveOpenEar = 0;
       if (!sessionStartTs) sessionStartTs = Date.now();
+
+      // Автоматически запускаем калибровку сразу при включении камеры
+      startAutoCalibration(true);
       setCvMessage('', '');
       renderPane();
       runDetectionLoop();
@@ -569,7 +630,7 @@
       try {
         const res = faceLandmarker.detectForVideo(video, performance.now());
         if (res?.faceLandmarks?.length > 0) {
-          processLandmarks(res.faceLandmarks[0]);
+          processLandmarks(res.faceLandmarks[0], video);
         } else {
           faceStatus = 'no_face';
           currentEar = 0;
@@ -610,14 +671,21 @@
     const blinksEl = paneEl.querySelector('[data-role="blinks-val"]');
     const bpmEl = paneEl.querySelector('[data-role="bpm-val"]');
     const stEl = paneEl.querySelector('[data-role="face-status"]');
+    const autoInfoEl = paneEl.querySelector('[data-role="auto-info"]');
 
     if (earEl) earEl.textContent = cvActive && currentEar > 0 ? currentEar.toFixed(2) : '—';
     if (blinksEl) blinksEl.textContent = String(state.totalBlinks);
     if (bpmEl) bpmEl.textContent = `${getAverageBpm()}/м`;
+    if (autoInfoEl) {
+      autoInfoEl.textContent = cvActive
+        ? `Автопорог: ${state.earThreshold.toFixed(2)} · ${state.minBlinkFrames === 2 ? '🌙 Темно' : '☀️ Светло'}`
+        : 'Автонастройка при запуске';
+    }
 
     if (stEl) {
       const map = {
         off: { text: 'Камера выкл.', cls: 'off' },
+        calibrating: { text: 'Автонастройка...', cls: 'blink' },
         no_face: { text: 'Лицо не обнаружено', cls: 'warn' },
         too_far: { text: 'Слишком далеко', cls: 'warn' },
         open: { text: 'Глаза открыты', cls: 'ok' },
@@ -687,7 +755,7 @@
     pts.forEach((p, idx) => {
       const x = padX + idx * stepX;
       const y = h - 12 - (Math.min(maxVal, Math.max(0, p.bpm)) / maxVal) * (h - 22);
-      ctx.fillStyle = p.bpm < 10 ? '#e09f5a' : '#68b88e';
+      ctx.fillStyle = p.bpm < LOW_BLINK_NORM_BPM ? '#e09f5a' : '#68b88e';
       ctx.beginPath();
       ctx.arc(x, y, 2.5, 0, Math.PI * 2);
       ctx.fill();
@@ -767,7 +835,7 @@
     renderPane();
   }
 
-  // --- 7. Стили и рендер интерфейса вкладки «Глаза» ---
+  // --- 7. Стили и минималистичный рендер вкладки «Глаза» ---
   function injectStyles() {
     if (document.getElementById('fw-eyes-cv-styles')) return;
     const st = document.createElement('style');
@@ -826,10 +894,6 @@
       }
       .fwe-chart-hdr { display: flex; justify-content: space-between; font-size: 10px; color: var(--muted); }
       .fwe-chart-box canvas { width: 100%; height: 64px; display: block; }
-      .fwe-ear-row {
-        display: flex; align-items: center; gap: 6px; padding: 5px 8px; flex-wrap: wrap;
-        border-radius: 9px; background: rgba(10, 14, 22, .38); font-size: 10.5px; color: var(--muted); flex-shrink: 0;
-      }
       .fwe-ex-tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; flex-shrink: 0; }
       .fwe-palming {
         position: absolute; inset: 0; background: radial-gradient(circle, rgba(16, 24, 38, .92), rgba(7, 10, 16, .98));
@@ -871,7 +935,6 @@
     injectStyles();
     const curEx = EXERCISES.find((x) => x.id === activeExerciseId) || EXERCISES[0];
     const notifPerm = 'Notification' in window ? Notification.permission : 'unsupported';
-    const isBright = state.minBlinkFrames === 1;
 
     paneEl.innerHTML = `
       <div class="fwe-privacy">
@@ -893,15 +956,19 @@
         <div class="fwe-cam-ctrl">
           <div class="fw-h-row">
             <span class="fwe-st-badge off" data-role="face-status">Камера выкл.</span>
-            <span class="fw-h-muted" style="font-size:10px">${cvActive ? `ML: ${currentDelegate}` : ''}</span>
+            <span class="fw-h-muted" data-role="auto-info" style="font-size:10px">Автонастройка при запуске</span>
           </div>
           <div class="fwe-cam-btns">
             <button type="button" class="fw-h-pill-btn ${cvActive ? 'on' : ''}" id="fwe-cam-toggle">
-              ${cvLoading ? '⏳ Загрузка...' : cvActive ? '⏹ Остановить' : '▶ Включить трекер'}
+              ${cvLoading ? '⏳ Запуск...' : cvActive ? '⏹ Стоп' : '▶ Включить трекер'}
             </button>
             <button type="button" class="fw-h-pill-btn" id="fwe-prev-toggle">
-              ${state.showPreview ? '👁 Скрыть видео' : '👁 Показать видео'}
+              ${state.showPreview ? '👁 Скрыть' : '👁 Видео'}
             </button>
+            ${cvActive
+              ? '<button type="button" class="fw-h-pill-btn" id="fwe-recal-btn" title="Повторно замерить разрез глаз и освещение">🎯 Авто</button>'
+              : ''
+            }
             ${notifPerm === 'default'
               ? '<button type="button" class="fw-h-pill-btn" id="fwe-notif-btn" title="Разрешить системные уведомления">🔔 Уведомл.</button>'
               : ''
@@ -927,16 +994,6 @@
           <span class="fwe-kpi-val" data-role="2020-val" style="color:#8ce0b3">${fmtMinSec(workRemainingSec)}</span>
           <span class="fwe-kpi-lbl">До 20-20-20</span>
         </div>
-      </div>
-
-      <div class="fwe-ear-row">
-        <span>Порог EAR:</span>
-        <input type="range" class="rest-slider" id="fwe-ear-slider" min="0.16" max="0.32" step="0.01" value="${state.earThreshold}">
-        <strong id="fwe-ear-lbl" style="color:var(--text);min-width:30px">${state.earThreshold.toFixed(2)}</strong>
-        <button type="button" class="fw-h-pill-btn" id="fwe-cal-btn" title="Подстроить порог под разрез ваших глаз за 1 сек">🎯 Авто</button>
-        <button type="button" class="fw-h-pill-btn ${isBright ? 'on' : ''}" id="fwe-light-btn" title="Освещение в комнате: Светло (1 кадр — быстрые моргания) / Темно (2 кадра — меньше шумов)">
-          ${isBright ? '☀️ Светло' : '🌙 Темно'}
-        </button>
       </div>
 
       <div class="fwe-chart-box">
@@ -998,20 +1055,9 @@
       saveState();
       renderPane();
     };
-    const earSlider = paneEl.querySelector('#fwe-ear-slider');
-    earSlider.oninput = (e) => {
-      state.earThreshold = parseFloat(e.target.value) || 0.24;
-      adaptiveOpenEar = 0; // При ручной подстройке сбрасываем EMA к новому порогу
-      const lbl = paneEl.querySelector('#fwe-ear-lbl');
-      if (lbl) lbl.textContent = state.earThreshold.toFixed(2);
-      saveState();
-    };
-    paneEl.querySelector('#fwe-cal-btn').onclick = startEarCalibration;
-    paneEl.querySelector('#fwe-light-btn').onclick = () => {
-      state.minBlinkFrames = state.minBlinkFrames === 1 ? 2 : 1;
-      saveState();
-      renderPane();
-    };
+    const recalBtn = paneEl.querySelector('#fwe-recal-btn');
+    if (recalBtn) recalBtn.onclick = () => startAutoCalibration(false);
+
     const notifBtn = paneEl.querySelector('#fwe-notif-btn');
     if (notifBtn) notifBtn.onclick = requestNotificationPermissionByClick;
 
@@ -1041,7 +1087,7 @@
     requestAnimationFrame(drawBlinkChart);
   }
 
-  // --- 8. Page Visibility API и очистка ресурсов ---
+  // --- 8. Page Visibility API, диагностика и очистка ресурсов ---
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) {
       if (wasHiddenAtBreak && timerPhase === 'breaking') {
@@ -1061,6 +1107,26 @@
     }
     if (workerBlobUrl) URL.revokeObjectURL(workerBlobUrl);
   });
+
+  // Диагностический хелпер для быстрой проверки оповещения о редком моргании из консоли
+  window.FlowEyesDebug = {
+    testLowBlinkAlert() {
+      lastLowBlinkAlertTs = 0;
+      triggerLowBlinkAlert(6);
+    },
+    getMetrics() {
+      return {
+        cvActive,
+        currentEar: Number(currentEar.toFixed(3)),
+        earThreshold: Number(state.earThreshold.toFixed(3)),
+        adaptiveOpenEar: Number(adaptiveOpenEar.toFixed(3)),
+        minBlinkFrames: state.minBlinkFrames,
+        ambientLuma: Math.round(ambientLuma),
+        totalBlinks: state.totalBlinks,
+        currentMinuteBlinks
+      };
+    }
+  };
 
   // --- 9. Регистрация вкладки в FlowHealthCore ---
   window.FlowHealthCore?.registerTab({
