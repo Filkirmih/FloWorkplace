@@ -1,530 +1,972 @@
+/**
+ * Модуль заботы о зрении «Глаза 20-20-20 + CV-трекер моргания» (health-eyes.js) — Часть 1/2
+ * Совместим с FlowHealthCore (health-core.js) и стилями style.css (.he-*).
+ * Privacy-first: видео обрабатывается локально в браузере (MediaPipe Face Landmarker).
+ * Таймеры работают в изолированном Blob Web Worker без троттлинга в фоновых вкладках.
+ */
 (() => {
   'use strict';
 
-  const STORAGE_KEY = 'flow_health_eyes_v1';
+  const STORAGE_KEY = 'flow_health_eyes_v2';
+  const MODEL_LOCAL_PATH = './models/face_landmarker.task';
+  const MODEL_CDN_PATH = 'https://googleapis.com';
+  const MEDIAPIPE_ESM_URL = 'https://jsdelivr.net';
+  const MEDIAPIPE_WASM_URL = 'https://jsdelivr.net';
 
-  const MODES = {
-    '20-20-20': {
-      id: '20-20-20',
-      label: '20-20-20',
-      title: 'Правило 20-20-20 + Моргание',
-      durSec: 20,
-      desc: 'Переведите взгляд на предмет в 6 метрах от экрана (в окно) и спокойно моргайте в такт пульсации.'
+  // Ключевые точки век MediaPipe Face Mesh (478 точек) для расчёта Eye Aspect Ratio (EAR)
+  const LEFT_EYE = { top: 159, bottom: 145, left: 33, right: 133 };
+  const RIGHT_EYE = { top: 386, bottom: 374, left: 362, right: 263 };
+
+  const EXERCISES = [
+    {
+      id: 'dot',
+      title: 'Прослеживание точки',
+      durationSec: 20,
+      desc: 'Следите взглядом за зелёной точкой по периметру рамки, не поворачивая голову.'
     },
-    'figure8': {
-      id: 'figure8',
-      label: 'Восьмёрка ∞',
-      title: 'Плавная восьмёрка по всему экрану',
-      durSec: 40,
-      desc: 'Не поворачивая головы, плавно следите взглядом за сферой по всей ширине экрана.'
+    {
+      id: 'eight',
+      title: 'Восьмёрка (∞)',
+      durationSec: 20,
+      desc: 'Плавно описывайте глазами знак бесконечности вслед за маркером для снятия спазма аккомодации.'
     },
-    'focus-palm': {
-      id: 'focus-palm',
-      label: 'Фокус + Пальминг',
-      title: 'Глубокий фокус (Близко — Далеко) + Пальминг',
-      durSec: 50,
-      desc: 'Следите за уходящей вдаль точкой в 3D-перспективе, а в конце закройте глаза тёплыми ладонями.'
+    {
+      id: 'focus',
+      title: 'Вдаль — вблизь',
+      durationSec: 20,
+      desc: 'Переводите фокус: 5 сек на кончик пальца (30 см) → 5 сек на объект за окном (от 6 метров).'
+    },
+    {
+      id: 'palming',
+      title: 'Палминг (отдых в темноте)',
+      durationSec: 30,
+      desc: 'Разогрейте ладони и мягко прикройте закрытые глаза без давления. Расслабьте веки.'
     }
-  };
+  ];
 
-  let state = loadState();
-  let paneEl = null;
-  let miniCanvas = null;
-  let miniCtx = null;
-  let fsModal = null;
-  let fsCanvas = null;
-  let fsCtx = null;
-
-  let running = false;
-  let elapsedSec = 0;
-  let lastFrameMs = 0;
-  let rafId = null;
-  let remindTimer = null;
-
+  // --- 1. Состояние и персистентность (localStorage) ---
   function getTodayKey() {
     const d = new Date();
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
   }
 
   function loadState() {
+    const def = {
+      date: getTodayKey(),
+      earThreshold: 0.23,       // Порог EAR (настраивается в диапазоне 0.18–0.28)
+      showPreview: true,        // Показывать ли мини-превью камеры
+      autoStartExercise: true,  // Запускать ли анимацию 20-20-20 при старте перерыва
+      totalBlinks: 0,
+      breaksCompleted: 0,
+      minuteHistory: []         // История { label: 'HH:MM', bpm: number } для графика
+    };
     try {
       const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
-      const today = getTodayKey();
+      if (!raw || typeof raw !== 'object') return def;
+      const isToday = raw.date === getTodayKey();
       return {
-        dateKey: today,
-        doneToday: raw?.dateKey === today ? Math.max(0, Number(raw.doneToday) || 0) : 0,
-        mode: raw?.mode && MODES[raw.mode] ? raw.mode : '20-20-20',
-        remindMin: [0, 20, 30, 45, 60].includes(Number(raw?.remindMin)) ? Number(raw.remindMin) : 20,
-        nextRemindAt: Number(raw?.nextRemindAt) || 0
+        ...def,
+        earThreshold: Number.isFinite(raw.earThreshold) ? Math.min(0.28, Math.max(0.18, raw.earThreshold)) : 0.23,
+        showPreview: raw.showPreview !== false,
+        autoStartExercise: raw.autoStartExercise !== false,
+        totalBlinks: isToday ? (Number(raw.totalBlinks) || 0) : 0,
+        breaksCompleted: isToday ? (Number(raw.breaksCompleted) || 0) : 0,
+        minuteHistory: isToday && Array.isArray(raw.minuteHistory) ? raw.minuteHistory.slice(-45) : []
       };
     } catch (e) {
-      return { dateKey: getTodayKey(), doneToday: 0, mode: '20-20-20', remindMin: 20, nextRemindAt: 0 };
+      return def;
     }
   }
 
+  let state = loadState();
+  let saveTimer = 0;
   function saveState() {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    } catch (e) {}
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      try {
+        state.date = getTodayKey();
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      } catch (e) {}
+    }, 300);
   }
 
-  function ensureToday() {
-    const today = getTodayKey();
-    if (state.dateKey !== today) {
-      state.dateKey = today;
-      state.doneToday = 0;
-      saveState();
+  // --- 2. Web Worker для точных таймеров 20-20-20 (устойчив к троттлингу в фоне) ---
+  const WORK_INTERVAL_SEC = 20 * 60; // 20 минут
+  const BREAK_DURATION_SEC = 20;     // 20 секунд
+
+  let timerWorker = null;
+  let workerBlobUrl = '';
+  let workRemainingSec = WORK_INTERVAL_SEC;
+  let breakRemainingSec = BREAK_DURATION_SEC;
+  let timerPhase = 'work'; // 'work' | 'break_due' | 'breaking'
+  let escalationTimer = null;
+  let wasHiddenAtBreak = false;
+
+  function createTimerWorker() {
+    if (timerWorker) return;
+    const workerCode = `
+      let intervalId = null;
+      self.onmessage = function(e) {
+        const cmd = e.data && e.data.cmd;
+        if (cmd === 'start') {
+          if (intervalId) clearInterval(intervalId);
+          intervalId = setInterval(() => {
+            self.postMessage({ type: 'tick', now: Date.now() });
+          }, 1000);
+        } else if (cmd === 'stop') {
+          if (intervalId) { clearInterval(intervalId); intervalId = null; }
+        }
+      };
+    `;
+    const blob = new Blob([workerCode], { type: 'application/javascript' });
+    workerBlobUrl = URL.createObjectURL(blob);
+    timerWorker = new Worker(workerBlobUrl);
+
+    let lastWorkerTs = Date.now();
+    timerWorker.onmessage = (e) => {
+      if (e.data?.type !== 'tick') return;
+      const now = e.data.now || Date.now();
+      const deltaSec = Math.max(1, Math.round((now - lastWorkerTs) / 1000));
+      lastWorkerTs = now;
+      handleWorkerSecond(deltaSec);
+    };
+    timerWorker.postMessage({ cmd: 'start' });
+  }
+
+  function handleWorkerSecond(deltaSec) {
+    // 1. Записываем частоту морганий в историю раз в минуту при активной камере
+    if (cvActive) {
+      cvActiveSeconds += deltaSec;
+      if (cvActiveSeconds >= 60) {
+        cvActiveSeconds %= 60;
+        const d = new Date();
+        const label = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+        state.minuteHistory.push({ label, bpm: currentMinuteBlinks });
+        if (state.minuteHistory.length > 45) state.minuteHistory.shift();
+        currentMinuteBlinks = 0;
+        saveState();
+        drawBlinkChart();
+      }
     }
-  }
 
-  function scheduleNextReminder(fromNow = true) {
-    if (state.remindMin <= 0) {
-      state.nextRemindAt = 0;
-      saveState();
+    // 2. Учитываем настройку отключения вкладки из FlowHealthCore
+    if (window.FlowHealthCore?.isTabEnabled && !window.FlowHealthCore.isTabEnabled('eyes')) {
       return;
     }
-    if (fromNow || !state.nextRemindAt || state.nextRemindAt <= Date.now()) {
-      state.nextRemindAt = Date.now() + state.remindMin * 60 * 1000;
-      saveState();
+
+    // 3. Таймер правила 20-20-20
+    if (timerPhase === 'work') {
+      workRemainingSec = Math.max(0, workRemainingSec - deltaSec);
+      if (workRemainingSec === 0) {
+        triggerBreakDue();
+      }
+    } else if (timerPhase === 'breaking') {
+      // Page Visibility API: не засчитываем «прогул», если вкладка свернута во время отдыха
+      if (document.hidden) {
+        wasHiddenAtBreak = true;
+        return;
+      }
+      breakRemainingSec = Math.max(0, breakRemainingSec - deltaSec);
+      if (breakRemainingSec === 0) {
+        completeBreak();
+      }
+    }
+    syncTimerUI();
+  }
+
+  // --- 3. Эскалация напоминаний (In-app Toast -> Звук FlowHealthCore -> Notifications API) ---
+  let toastEl = null;
+
+  function triggerBreakDue() {
+    timerPhase = 'break_due';
+    clearTimeout(escalationTimer);
+    window.FlowHealthCore?.setTabAlert?.('eyes', true);
+
+    // Ступень 1: Мягкое in-app уведомление
+    showBreakToast(1);
+
+    // Ступень 2 (через 12 сек): мягкий звуковой сигнал через FlowHealthCore
+    escalationTimer = setTimeout(() => {
+      if (timerPhase !== 'break_due') return;
+      showBreakToast(2);
+      window.FlowHealthCore?.playSoftCue?.();
+
+      // Ступень 3 (ещё через 15 сек): системное уведомление (учитывает режим «Пауза в фокусе»)
+      escalationTimer = setTimeout(() => {
+        if (timerPhase !== 'break_due') return;
+        showBreakToast(3);
+        window.FlowHealthCore?.notify?.({
+          tabId: 'eyes',
+          title: '👁 Перерыв для глаз (20-20-20)',
+          body: 'Посмотрите на объект в 6 метрах от вас в течение 20 секунд и поморгайте.',
+          accent: '#68b88e',
+          bg: '#10261d',
+          tagLabel: 'ЗАБОТА О ЗРЕНИИ · 20-20-20'
+        });
+      }, 15000);
+    }, 12000);
+
+    syncTimerUI();
+  }
+
+  function requestNotificationPermissionByClick() {
+    if (!('Notification' in window)) {
+      setCvMessage('Браузер не поддерживает системные уведомления. Используются встроенные тосты.', 'warn');
+      return;
+    }
+    if (Notification.permission === 'denied') {
+      setCvMessage('Уведомления заблокированы в настройках браузера (нажмите на замок в адресной строке).', 'err');
+      renderPane();
+      return;
+    }
+    Notification.requestPermission().then(() => renderPane()).catch(() => {});
+  }
+
+  function showBreakToast(level) {
+    if (!toastEl) {
+      toastEl = document.createElement('div');
+      toastEl.className = 'anc-toast';
+      document.body.appendChild(toastEl);
+    }
+    toastEl.className = `anc-toast show lvl-${level}`;
+    const badges = {
+      1: '👁 Правило 20-20-20 · Мягкое напоминание',
+      2: '🔔 Правило 20-20-20 · Пора дать глазам отдых',
+      3: '⚠️ Правило 20-20-20 · Нагрузка на зрение > 20 мин'
+    };
+    toastEl.innerHTML = `
+      <div class="anc-top">
+        <span class="anc-badge">${badges[level] || badges[1]}</span>
+        <button type="button" class="anc-close" data-toast-act="snooze" title="Отложить на 5 мин">✕</button>
+      </div>
+      <div class="anc-title">Посмотрите вдаль на 20 секунд</div>
+      <div class="anc-desc">Переведите взгляд на объект в 6 метрах от экрана и поморгайте, чтобы увлажнить роговицу.</div>
+      <div class="anc-bar">
+        <button type="button" class="anc-btn prim" data-toast-act="start">▶ Начать 20 сек</button>
+        <button type="button" class="anc-btn sec" data-toast-act="snooze">+5 мин</button>
+      </div>
+    `;
+    toastEl.querySelectorAll('[data-toast-act="start"]').forEach((b) => { b.onclick = () => startBreakNow(); });
+    toastEl.querySelectorAll('[data-toast-act="snooze"]').forEach((b) => { b.onclick = () => snoozeBreak(5); });
+  }
+
+  function hideBreakToast() {
+    clearTimeout(escalationTimer);
+    if (toastEl) toastEl.classList.remove('show');
+  }
+
+  function startBreakNow() {
+    hideBreakToast();
+    window.FlowHealthCore?.setTabAlert?.('eyes', false);
+    timerPhase = 'breaking';
+    breakRemainingSec = BREAK_DURATION_SEC;
+    if (state.autoStartExercise) {
+      startExercise(activeExerciseId || 'dot', BREAK_DURATION_SEC);
+    }
+    syncTimerUI();
+  }
+
+  function snoozeBreak(mins = 5) {
+    hideBreakToast();
+    window.FlowHealthCore?.setTabAlert?.('eyes', false);
+    timerPhase = 'work';
+    workRemainingSec = mins * 60;
+    syncTimerUI();
+  }
+
+  function completeBreak() {
+    hideBreakToast();
+    stopExercise();
+    timerPhase = 'work';
+    workRemainingSec = WORK_INTERVAL_SEC;
+    state.breaksCompleted += 1;
+    saveState();
+    window.FlowHealthCore?.setTabAlert?.('eyes', false);
+    window.FlowHealthCore?.playSoftCue?.();
+    syncTimerUI();
+  }
+  // --- 4. Компьютерное зрение (MediaPipe Face Landmarker + EAR) ---
+  let faceLandmarker = null;
+  let currentDelegate = 'GPU';
+  let cvLoading = false;
+  let cvActive = false;
+  let mediaStream = null;
+  let rafId = 0;
+  let lastVideoTime = -1;
+
+  let currentEar = 0;
+  let faceStatus = 'off'; // 'off' | 'no_face' | 'open' | 'blink'
+  let closedFrameStreak = 0;
+  let isCurrentlyBlinking = false;
+  let currentMinuteBlinks = 0;
+  let cvActiveSeconds = 0;
+  let sessionStartTs = 0;
+  let statusBanner = { text: '', kind: '' };
+
+  function setCvMessage(text, kind = 'info') {
+    statusBanner = { text, kind };
+    const box = paneEl?.querySelector('[data-role="cv-alert"]');
+    if (!box) return;
+    if (!text) {
+      box.style.display = 'none';
+      box.textContent = '';
+      return;
+    }
+    box.style.display = 'block';
+    box.className = `fwe-alert ${kind}`;
+    box.textContent = text;
+  }
+
+  function mapCameraError(err) {
+    const name = err?.name || '';
+    if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+      return 'Доступ к камере запрещён. Нажмите на иконку замка/камеры в адресной строке браузера, разрешите доступ и повторите попытку.';
+    }
+    if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+      return 'Веб-камера не найдена. Подключите камеру к устройству и проверьте её в настройках системы.';
+    }
+    if (name === 'NotReadableError' || name === 'TrackStartError') {
+      return 'Камера занята другим приложением (Zoom, Teams, Telegram или другая вкладка). Закройте его и попробуйте снова.';
+    }
+    if (name === 'OverconstrainedError') {
+      return 'Камера не поддерживает запрошенные параметры. Попробуйте переподключить устройство.';
+    }
+    if (name === 'SecurityError' || !window.isSecureContext) {
+      return 'Доступ к камере возможен только в защищённом контексте (HTTPS или localhost).';
+    }
+    return `Не удалось запустить камеру (${name || 'ошибка устройства'}). Проверьте разрешения браузера.`;
+  }
+
+  async function initFaceLandmarker() {
+    if (faceLandmarker) return faceLandmarker;
+    const vision = await import(/* @vite-ignore */ MEDIAPIPE_ESM_URL);
+    const { FilesetResolver, FaceLandmarker } = vision;
+    const filesetResolver = await FilesetResolver.forVisionTasks(MEDIAPIPE_WASM_URL);
+
+    // Используем локальный public/models/face_landmarker.task с fallback на официальный CDN
+    let modelPath = MODEL_CDN_PATH;
+    try {
+      const headRes = await fetch(MODEL_LOCAL_PATH, { method: 'HEAD' });
+      if (headRes.ok) modelPath = MODEL_LOCAL_PATH;
+    } catch (e) {}
+
+    // Пробуем аппаратный GPU delegate, при ошибке переходим на CPU
+    try {
+      faceLandmarker = await FaceLandmarker.createFromOptions(filesetResolver, {
+        baseOptions: { modelAssetPath: modelPath, delegate: 'GPU' },
+        runningMode: 'VIDEO',
+        numFaces: 1
+      });
+      currentDelegate = 'GPU';
+    } catch (gpuErr) {
+      faceLandmarker = await FaceLandmarker.createFromOptions(filesetResolver, {
+        baseOptions: { modelAssetPath: modelPath, delegate: 'CPU' },
+        runningMode: 'VIDEO',
+        numFaces: 1
+      });
+      currentDelegate = 'CPU';
+    }
+    return faceLandmarker;
+  }
+
+  /**
+   * Расчёт Eye Aspect Ratio (EAR) по ключевым точкам век:
+   * EAR = (|top - bottom|) / (|left - right|)
+   */
+  function calcSingleEyeEAR(landmarks, idx) {
+    const pTop = landmarks[idx.top];
+    const pBot = landmarks[idx.bottom];
+    const pLeft = landmarks[idx.left];
+    const pRight = landmarks[idx.right];
+    if (!pTop || !pBot || !pLeft || !pRight) return 0;
+
+    const vert = Math.hypot(pTop.x - pBot.x, pTop.y - pBot.y);
+    const horiz = Math.hypot(pLeft.x - pRight.x, pLeft.y - pRight.y);
+    return horiz > 1e-5 ? vert / horiz : 0;
+  }
+
+  function processLandmarks(landmarks) {
+    const leftEar = calcSingleEyeEAR(landmarks, LEFT_EYE);
+    const rightEar = calcSingleEyeEAR(landmarks, RIGHT_EYE);
+    currentEar = (leftEar + rightEar) / 2;
+
+    // Моргание фиксируется, если EAR ниже порога 2+ кадра подряд и затем возвращается выше порога
+    if (currentEar > 0 && currentEar < state.earThreshold) {
+      closedFrameStreak += 1;
+      if (closedFrameStreak >= 2 && !isCurrentlyBlinking) {
+        isCurrentlyBlinking = true;
+        faceStatus = 'blink';
+      }
+    } else {
+      if (isCurrentlyBlinking && closedFrameStreak >= 2 && closedFrameStreak <= 18) {
+        state.totalBlinks += 1;
+        currentMinuteBlinks += 1;
+        saveState();
+      }
+      closedFrameStreak = 0;
+      isCurrentlyBlinking = false;
+      faceStatus = 'open';
     }
   }
 
-  function isInsideShiftHours() {
-    if (typeof window.FlowShiftWalk?.isWorkingNow === 'function') {
-      return window.FlowShiftWalk.isWorkingNow();
+  async function startCameraTracking() {
+    if (cvActive || cvLoading) return;
+    if (!window.isSecureContext) {
+      setCvMessage('Требуется HTTPS или localhost для доступа к веб-камере.', 'err');
+      return;
     }
-    return true;
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setCvMessage('Ваш браузер не поддерживает API захвата веб-камеры (getUserMedia).', 'err');
+      return;
+    }
+
+    cvLoading = true;
+    setCvMessage('Загрузка локальной ML-модели MediaPipe...', 'info');
+    renderPane();
+
+    try {
+      await initFaceLandmarker();
+      mediaStream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'user', width: { ideal: 320 }, height: { ideal: 240 } },
+        audio: false
+      });
+
+      const video = paneEl?.querySelector('#fwe-video');
+      if (!video) throw new Error('Video element not mounted');
+      video.srcObject = mediaStream;
+      await video.play();
+
+      cvActive = true;
+      cvLoading = false;
+      lastVideoTime = -1;
+      closedFrameStreak = 0;
+      isCurrentlyBlinking = false;
+      if (!sessionStartTs) sessionStartTs = Date.now();
+      setCvMessage('', '');
+      renderPane();
+      runDetectionLoop();
+    } catch (err) {
+      cvLoading = false;
+      cvActive = false;
+      stopCameraTracks();
+      setCvMessage(mapCameraError(err), 'err');
+      renderPane();
+    }
   }
 
+  function stopCameraTracks() {
+    cancelAnimationFrame(rafId);
+    if (mediaStream) {
+      mediaStream.getTracks().forEach((t) => t.stop());
+      mediaStream = null;
+    }
+    const video = paneEl?.querySelector('#fwe-video');
+    if (video) video.srcObject = null;
+  }
+
+  function stopCameraTracking() {
+    cvActive = false;
+    cvLoading = false;
+    faceStatus = 'off';
+    currentEar = 0;
+    closedFrameStreak = 0;
+    isCurrentlyBlinking = false;
+    stopCameraTracks();
+    renderPane();
+  }
+
+  function runDetectionLoop() {
+    if (!cvActive) return;
+    const video = paneEl?.querySelector('#fwe-video');
+    if (video && faceLandmarker && video.readyState >= 2 && video.currentTime !== lastVideoTime) {
+      lastVideoTime = video.currentTime;
+      try {
+        const res = faceLandmarker.detectForVideo(video, performance.now());
+        if (res?.faceLandmarks?.length > 0) {
+          processLandmarks(res.faceLandmarks[0]);
+        } else {
+          faceStatus = 'no_face';
+          currentEar = 0;
+          closedFrameStreak = 0;
+          isCurrentlyBlinking = false;
+        }
+      } catch (e) {}
+      updateLiveCvMetrics();
+    }
+    rafId = requestAnimationFrame(runDetectionLoop);
+  }
+
+  // --- 5. Визуализация метрик и график частоты моргания ---
+  function getAverageBpm() {
+    if (state.minuteHistory.length > 0) {
+      const sum = state.minuteHistory.reduce((acc, p) => acc + p.bpm, 0);
+      return Math.round(sum / state.minuteHistory.length);
+    }
+    if (cvActive && sessionStartTs) {
+      const elapsedMin = Math.max(1 / 6, (Date.now() - sessionStartTs) / 60000);
+      return Math.round(currentMinuteBlinks / elapsedMin);
+    }
+    return 0;
+  }
+
+  function updateLiveCvMetrics() {
+    if (!paneEl) return;
+    const earEl = paneEl.querySelector('[data-role="ear-val"]');
+    const blinksEl = paneEl.querySelector('[data-role="blinks-val"]');
+    const bpmEl = paneEl.querySelector('[data-role="bpm-val"]');
+    const stEl = paneEl.querySelector('[data-role="face-status"]');
+
+    if (earEl) earEl.textContent = cvActive && currentEar > 0 ? currentEar.toFixed(2) : '—';
+    if (blinksEl) blinksEl.textContent = String(state.totalBlinks);
+    if (bpmEl) bpmEl.textContent = `${getAverageBpm()}/м`;
+
+    if (stEl) {
+      const map = {
+        off: { text: 'Камера выкл.', cls: 'off' },
+        no_face: { text: 'Лицо не обнаружено', cls: 'warn' },
+        open: { text: 'Глаза открыты', cls: 'ok' },
+        blink: { text: 'Моргание', cls: 'blink' }
+      };
+      const cur = map[faceStatus] || map.off;
+      stEl.textContent = cur.text;
+      stEl.className = `fwe-st-badge ${cur.cls}`;
+    }
+  }
+
+  function drawBlinkChart() {
+    const canvas = paneEl?.querySelector('#fwe-chart');
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const w = Math.max(220, Math.floor(rect.width || 280));
+    const h = 64;
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = w * dpr;
+    canvas.height = h * dpr;
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.scale(dpr, dpr);
+    ctx.clearRect(0, 0, w, h);
+
+    // Пунктирная линия нормы (15 морганий/мин)
+    const maxVal = 28;
+    const normY = h - 12 - (15 / maxVal) * (h - 22);
+    ctx.strokeStyle = 'rgba(104, 184, 142, 0.35)';
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.moveTo(0, normY);
+    ctx.lineTo(w, normY);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    const pts = [...state.minuteHistory];
+    if (cvActive) pts.push({ label: 'сейчас', bpm: currentMinuteBlinks });
+
+    if (pts.length < 2) {
+      ctx.fillStyle = 'rgba(154, 161, 176, 0.78)';
+      ctx.font = '11px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(
+        pts.length === 1 ? `Текущая минута: ${pts[0].bpm} морг./мин` : 'Включите камеру для графика частоты моргания',
+        w / 2,
+        h / 2 + 4
+      );
+      return;
+    }
+
+    const padX = 8;
+    const stepX = (w - padX * 2) / (pts.length - 1);
+
+    ctx.beginPath();
+    pts.forEach((p, idx) => {
+      const x = padX + idx * stepX;
+      const y = h - 12 - (Math.min(maxVal, Math.max(0, p.bpm)) / maxVal) * (h - 22);
+      if (idx === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.strokeStyle = '#5b9bd5';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    pts.forEach((p, idx) => {
+      const x = padX + idx * stepX;
+      const y = h - 12 - (Math.min(maxVal, Math.max(0, p.bpm)) / maxVal) * (h - 22);
+      ctx.fillStyle = p.bpm < 10 ? '#e09f5a' : '#68b88e';
+      ctx.beginPath();
+      ctx.arc(x, y, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+    });
+  }
+
+  // --- 6. Анимированные упражнения для глаз (4 режима) ---
+  let activeExerciseId = 'dot';
+  let exerciseRunning = false;
+  let exerciseSecLeft = 20;
+  let exerciseRaf = 0;
+  let exerciseInterval = 0;
+  let exerciseStartTs = 0;
+
+  function startExercise(id, customDurationSec = null) {
+    stopExercise();
+    const ex = EXERCISES.find((x) => x.id === id) || EXERCISES[0];
+    activeExerciseId = ex.id;
+    exerciseRunning = true;
+    exerciseSecLeft = customDurationSec || ex.durationSec;
+    exerciseStartTs = performance.now();
+    renderPane();
+
+    exerciseInterval = setInterval(() => {
+      exerciseSecLeft -= 1;
+      const tEl = paneEl?.querySelector('[data-role="ex-timer"]');
+      if (tEl) tEl.textContent = `${Math.max(0, exerciseSecLeft)} с`;
+      if (exerciseSecLeft <= 0) {
+        stopExercise();
+        if (timerPhase === 'breaking') completeBreak();
+      }
+    }, 1000);
+
+    const animateDot = (now) => {
+      if (!exerciseRunning) return;
+      const dot = paneEl?.querySelector('[data-role="ex-dot"]');
+      const focusBadge = paneEl?.querySelector('[data-role="ex-focus-cue"]');
+      const t = (now - exerciseStartTs) / 1000;
+
+      if (dot) {
+        if (activeExerciseId === 'dot') {
+          const phase = (t % 8) / 8;
+          let x = 50, y = 50;
+          if (phase < 0.25) { x = 14 + (phase / 0.25) * 72; y = 20; }
+          else if (phase < 0.5) { x = 86; y = 20 + ((phase - 0.25) / 0.25) * 60; }
+          else if (phase < 0.75) { x = 86 - ((phase - 0.5) / 0.25) * 72; y = 80; }
+          else { x = 14; y = 80 - ((phase - 0.75) / 0.25) * 60; }
+          dot.style.left = `${x}%`;
+          dot.style.top = `${y}%`;
+          dot.style.transform = 'translate(-50%, -50%) scale(1)';
+        } else if (activeExerciseId === 'eight') {
+          const angle = t * 1.4;
+          const x = 50 + 36 * Math.sin(angle);
+          const y = 50 + 26 * Math.sin(angle * 2);
+          dot.style.left = `${x}%`;
+          dot.style.top = `${y}%`;
+          dot.style.transform = 'translate(-50%, -50%) scale(1)';
+        } else if (activeExerciseId === 'focus') {
+          const isNear = Math.floor(t / 5) % 2 === 0;
+          dot.style.left = '50%';
+          dot.style.top = '50%';
+          dot.style.transform = `translate(-50%, -50%) scale(${isNear ? 1.85 : 0.65})`;
+          if (focusBadge) {
+            focusBadge.textContent = isNear ? 'Фокус ВБЛИЗЬ (палец, 30 см)' : 'Фокус ВДАЛЬ (окно, 6+ м)';
+          }
+        }
+      }
+      exerciseRaf = requestAnimationFrame(animateDot);
+    };
+    exerciseRaf = requestAnimationFrame(animateDot);
+  }
+
+  function stopExercise() {
+    exerciseRunning = false;
+    clearInterval(exerciseInterval);
+    cancelAnimationFrame(exerciseRaf);
+    renderPane();
+  }
+
+  // --- 7. Стили и рендер интерфейса вкладки «Глаза» ---
   function injectStyles() {
-    if (document.getElementById('fw-health-eyes-styles')) return;
+    if (document.getElementById('fw-eyes-cv-styles')) return;
     const st = document.createElement('style');
-    st.id = 'fw-health-eyes-styles';
-    st.textContent = [
-      '.he-modes{display:grid;grid-template-columns:repeat(3,1fr);gap:5px;flex-shrink:0}',
-      '.he-mbtn{height:clamp(24px,6.8cqh,30px);padding:0 4px;border-radius:10px;background:rgba(255,255,255,.04);border:1px solid var(--brd);color:var(--muted);font-size:10.5px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
-      '.he-mbtn.active{background:rgba(104,184,142,.22);border-color:rgba(104,184,142,.6);color:var(--text);font-weight:600}',
-      '.he-stage{position:relative;width:100%;height:126px;flex-shrink:0;border-radius:15px;background:radial-gradient(circle at 50% 50%,rgba(16,38,29,.85) 0%,rgba(9,13,22,.92) 100%);border:1px solid rgba(104,184,142,.32);overflow:hidden;display:flex;align-items:center;justify-content:center;cursor:pointer;transition:border-color .2s}',
-      '.he-stage:hover{border-color:rgba(104,184,142,.7)}',
-      '.he-stage canvas{width:100%;height:100%;display:block}',
-      '.he-overlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:10px;text-align:center;pointer-events:none}',
-      '.he-cue{font-size:12.5px;font-weight:600;color:#eaf8f0;text-shadow:0 2px 10px rgba(0,0,0,.85)}',
-      '.he-timer{font-size:11px;font-weight:600;color:#8ce0b3;font-variant-numeric:tabular-nums;background:rgba(0,0,0,.5);padding:2px 9px;border-radius:8px;border:1px solid rgba(104,184,142,.38)}',
-      '.he-desc{text-align:left;flex-shrink:0}',
-      '.he-foot{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:11px;color:var(--muted);flex-shrink:0}',
-      '.he-seg{display:flex;gap:3px}',
-      '.he-seg button{padding:3px 6px;border-radius:7px;background:rgba(255,255,255,.04);border:1px solid var(--brd);color:var(--muted);font-size:10px}',
-      '.he-seg button.active{background:rgba(104,184,142,.22);border-color:rgba(104,184,142,.55);color:var(--text);font-weight:600}',
-      '.he-fs-bg{position:fixed;inset:0;z-index:98500;background:radial-gradient(circle at 50% 50%,#0e1924 0%,#06090f 100%);display:flex;flex-direction:column;overflow:hidden;user-select:none;animation:heFsFade .25s ease}',
-      '@keyframes heFsFade{from{opacity:0}to{opacity:1}}',
-      '.he-fs-top{position:absolute;top:18px;left:22px;right:22px;z-index:10;display:flex;align-items:center;justify-content:space-between;gap:12px}',
-      '.he-fs-pill{padding:6px 14px;border-radius:12px;background:rgba(15,23,42,.78);backdrop-filter:blur(10px);border:1px solid rgba(104,184,142,.42);font-size:13px;font-weight:600;color:#eaf8f0;display:flex;align-items:center;gap:10px;font-variant-numeric:tabular-nums}',
-      '.he-fs-close{height:36px;padding:0 16px;border-radius:12px;background:rgba(255,255,255,.08);backdrop-filter:blur(10px);border:1px solid rgba(255,255,255,.18);color:var(--text);font-size:13px;font-weight:600}',
-      '.he-fs-close:hover{background:rgba(224,90,90,.28);border-color:rgba(224,90,90,.65);color:#fff}',
-      '.he-fs-canvas{width:100%;height:100%;display:block}',
-      '.he-fs-bottom{position:absolute;bottom:28px;left:50%;transform:translateX(-50%);z-index:10;width:min(640px,92vw);padding:12px 20px;border-radius:16px;background:rgba(13,18,28,.82);backdrop-filter:blur(12px);border:1px solid rgba(104,184,142,.38);text-align:center;pointer-events:none}',
-      '.he-fs-cue{font-size:18px;font-weight:600;color:#f4f7fb;line-height:1.35}',
-      '.he-fs-sub{font-size:12.5px;color:var(--muted);margin-top:4px}',
-      '.fw-widget[data-widget-id="health"][data-size="mini"] .he-stage{height:64px}',
-      '.fw-widget[data-widget-id="health"][data-size="mini"] .he-desc,.fw-widget[data-widget-id="health"][data-size="mini"] .he-foot{display:none}'
-    ].join('');
+    st.id = 'fw-eyes-cv-styles';
+    st.textContent = `
+      .fwe-privacy {
+        display: flex; align-items: center; gap: 6px; padding: 5px 8px;
+        border-radius: 9px; background: rgba(104, 184, 142, .12);
+        border: 1px solid rgba(104, 184, 142, .35); color: #bdf0d4;
+        font-size: 10.5px; line-height: 1.3; text-align: left; flex-shrink: 0;
+      }
+      .fwe-alert {
+        padding: 6px 8px; border-radius: 9px; font-size: 11px; line-height: 1.35;
+        text-align: left; flex-shrink: 0;
+      }
+      .fwe-alert.info { background: rgba(91, 155, 213, .16); border: 1px solid rgba(91, 155, 213, .45); color: #cde4fa; }
+      .fwe-alert.warn { background: rgba(229, 192, 91, .16); border: 1px solid rgba(229, 192, 91, .45); color: #fdf0c2; }
+      .fwe-alert.err  { background: rgba(224, 90, 90, .18); border: 1px solid rgba(224, 90, 90, .5); color: #ffd4d4; }
+      .fwe-cam-box {
+        display: flex; align-items: center; gap: 9px; padding: 7px 9px;
+        border-radius: 12px; background: rgba(10, 14, 22, .5); border: 1px solid var(--brd); flex-shrink: 0;
+      }
+      .fwe-vid-wrap {
+        position: relative; width: 84px; height: 62px; border-radius: 9px;
+        background: #090c12; border: 1px solid rgba(255, 255, 255, .12);
+        overflow: hidden; flex-shrink: 0; display: flex; align-items: center; justify-content: center;
+      }
+      .fwe-vid-wrap.hidden-prev video { opacity: 0; }
+      .fwe-vid-wrap video {
+        width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); transition: opacity .2s;
+      }
+      .fwe-vid-stub {
+        position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+        font-size: 10px; color: var(--muted); pointer-events: none; text-align: center; padding: 2px;
+      }
+      .fwe-cam-ctrl { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; text-align: left; }
+      .fwe-cam-btns { display: flex; gap: 5px; flex-wrap: wrap; }
+      .fwe-st-badge {
+        display: inline-block; align-self: flex-start; padding: 2px 7px; border-radius: 6px;
+        font-size: 10.5px; font-weight: 600;
+      }
+      .fwe-st-badge.off   { background: rgba(255, 255, 255, .06); color: var(--muted); }
+      .fwe-st-badge.warn  { background: rgba(229, 192, 91, .18); color: var(--w1); }
+      .fwe-st-badge.ok    { background: rgba(104, 184, 142, .18); color: #8ce0b3; }
+      .fwe-st-badge.blink { background: rgba(91, 155, 213, .28); color: #bae0ff; }
+      .fwe-kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; flex-shrink: 0; }
+      .fwe-kpi {
+        padding: 5px 4px; border-radius: 10px; background: rgba(10, 14, 22, .44);
+        border: 1px solid rgba(255, 255, 255, .06); display: flex; flex-direction: column; align-items: center;
+      }
+      .fwe-kpi-val { font-size: 13.5px; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
+      .fwe-kpi-lbl { font-size: 9.5px; color: var(--muted); }
+      .fwe-chart-box {
+        padding: 6px 8px; border-radius: 11px; background: rgba(10, 14, 22, .42);
+        border: 1px solid rgba(255, 255, 255, .06); display: flex; flex-direction: column; gap: 3px; flex-shrink: 0;
+      }
+      .fwe-chart-hdr { display: flex; justify-content: space-between; font-size: 10px; color: var(--muted); }
+      .fwe-chart-box canvas { width: 100%; height: 64px; display: block; }
+      .fwe-ear-row {
+        display: flex; align-items: center; gap: 7px; padding: 4px 8px;
+        border-radius: 9px; background: rgba(10, 14, 22, .38); font-size: 10.5px; color: var(--muted); flex-shrink: 0;
+      }
+      .fwe-ex-tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; flex-shrink: 0; }
+      .fwe-palming {
+        position: absolute; inset: 0; background: radial-gradient(circle, rgba(16, 24, 38, .92), rgba(7, 10, 16, .98));
+        display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; z-index: 3;
+      }
+    `;
     document.head.appendChild(st);
   }
 
-  function syncNavSub() {
-    ensureToday();
-    if (running) {
-      const m = MODES[state.mode];
-      const left = Math.max(0, Math.ceil(m.durSec - elapsedSec));
-      window.FlowHealthCore?.setTabSub('eyes', `${left} сек`);
-    } else {
-      window.FlowHealthCore?.setTabSub('eyes', `${state.doneToday} раз`);
-    }
+  let paneEl = null;
+
+  function fmtMinSec(sec) {
+    const s = Math.max(0, Math.floor(sec));
+    return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
   }
 
-  function checkEyesReminder() {
-    if (window.FlowHealthCore?.isTabEnabled?.('eyes') === false) return;
-    ensureToday();
-    if (!running) syncNavSub();
-    if (running || state.remindMin <= 0 || !state.nextRemindAt) return;
-    if (Date.now() < state.nextRemindAt) return;
+  function syncTimerUI() {
+    const label = timerPhase === 'breaking'
+      ? `${breakRemainingSec}с отдых`
+      : timerPhase === 'break_due'
+        ? 'Перерыв!'
+        : fmtMinSec(workRemainingSec);
 
-    scheduleNextReminder(true);
-    if (!isInsideShiftHours()) return;
+    window.FlowHealthCore?.setTabSub?.('eyes', label);
 
-    window.FlowHealthCore?.notify({
-      tabId: 'eyes',
-      title: '👁 Пауза для глаз (20 секунд)',
-      body: 'Отведите взгляд от монитора вдаль или запустите полноэкранный тренажёр.',
-      accent: '#68b88e',
-      bg: '#10291e',
-      tagLabel: 'ГИМНАСТИКА ДЛЯ ГЛАЗ'
-    });
-  }
-
-  function closeFullscreenOverlay() {
-    if (fsModal) {
-      fsModal.remove();
-      fsModal = null;
-      fsCanvas = null;
-      fsCtx = null;
-    }
-  }
-
-  function openFullscreenOverlay() {
-    closeFullscreenOverlay();
-    const m = MODES[state.mode];
-
-    fsModal = document.createElement('div');
-    fsModal.className = 'he-fs-bg';
-    fsModal.innerHTML = `
-      <div class="he-fs-top">
-        <div class="he-fs-pill">
-          <span>👁 ${m.title}</span>
-          <span id="he-fs-tmr" style="color:#8ce0b3">${m.durSec} сек</span>
-        </div>
-        <button type="button" class="he-fs-close" id="he-fs-stop">✕ Завершить (Esc)</button>
-      </div>
-      <canvas class="he-fs-canvas" id="he-fs-cv"></canvas>
-      <div class="he-fs-bottom">
-        <div class="he-fs-cue" id="he-fs-cue"></div>
-        <div class="he-fs-sub">${m.desc}</div>
-      </div>
-    `;
-
-    fsModal.querySelector('#he-fs-stop').onclick = () => stopSession(false);
-    document.body.appendChild(fsModal);
-
-    fsCanvas = fsModal.querySelector('#he-fs-cv');
-    fsCtx = fsCanvas ? fsCanvas.getContext('2d') : null;
-  }
-
-  function startSession() {
-    running = true;
-    elapsedSec = 0;
-    lastFrameMs = performance.now();
-    window.FlowHealthCore?.setTabAlert('eyes', false);
-    openFullscreenOverlay();
-    render();
-    if (!rafId) rafId = requestAnimationFrame(animLoop);
-  }
-
-  function stopSession(completed = false) {
-    running = false;
-    elapsedSec = 0;
-    closeFullscreenOverlay();
-    if (completed) {
-      ensureToday();
-      state.doneToday += 1;
-      scheduleNextReminder(true);
-      saveState();
-      window.FlowHealthCore?.playSoftCue();
-    }
-    render();
-  }
-
-  function drawSceneInto(targetCanvas, targetCtx, nowMs, isFullscreen) {
-    if (!targetCanvas || !targetCtx) return;
-    const rect = targetCanvas.getBoundingClientRect();
-    const w = Math.max(220, Math.floor(rect.width || (isFullscreen ? window.innerWidth : 280)));
-    const h = Math.max(60, Math.floor(rect.height || (isFullscreen ? window.innerHeight : 126)));
-    if (targetCanvas.width !== w || targetCanvas.height !== h) {
-      targetCanvas.width = w;
-      targetCanvas.height = h;
-    }
-
-    targetCtx.clearRect(0, 0, w, h);
-    const cx = w * 0.5;
-    const cy = h * 0.5;
-    const m = MODES[state.mode];
-    const t = running ? elapsedSec : (nowMs * 0.001);
-
-    targetCtx.strokeStyle = isFullscreen ? 'rgba(104, 184, 142, 0.12)' : 'rgba(104, 184, 142, 0.08)';
-    targetCtx.lineWidth = 1;
-    targetCtx.beginPath();
-    targetCtx.moveTo(24, cy); targetCtx.lineTo(w - 24, cy);
-    targetCtx.moveTo(cx, 12); targetCtx.lineTo(cx, h - 12);
-    targetCtx.stroke();
-
-    const drawOrb = (x, y, r, color1, color2, coreAlpha = 1) => {
-      const glowR = Math.max(6, r * 2.5);
-      const g = targetCtx.createRadialGradient(x, y, Math.max(0.5, r * 0.15), x, y, glowR);
-      g.addColorStop(0, color1);
-      g.addColorStop(0.45, color2);
-      g.addColorStop(1, 'rgba(0,0,0,0)');
-      targetCtx.fillStyle = g;
-      targetCtx.beginPath();
-      targetCtx.arc(x, y, glowR, 0, Math.PI * 2);
-      targetCtx.fill();
-
-      if (coreAlpha > 0) {
-        targetCtx.fillStyle = `rgba(234, 248, 240, ${coreAlpha})`;
-        targetCtx.beginPath();
-        targetCtx.arc(x, y, Math.max(1.5, r * 0.52), 0, Math.PI * 2);
-        targetCtx.fill();
-      }
-    };
-
-    if (m.id === '20-20-20') {
-      const phase = (t % 3.5) / 3.5;
-      const blink = phase > 0.78 ? Math.sin(((phase - 0.78) / 0.22) * Math.PI) : 0;
-      const eyeW = isFullscreen ? Math.min(240, w * 0.24) : Math.min(82, w * 0.28);
-      const eyeH = Math.max(3, (1 - blink * 0.92) * (isFullscreen ? 78 : Math.min(28, h * 0.24)));
-
-      targetCtx.strokeStyle = 'rgba(104, 184, 142, 0.65)';
-      targetCtx.lineWidth = isFullscreen ? 3 : 2;
-      targetCtx.beginPath();
-      targetCtx.moveTo(cx - eyeW, cy);
-      targetCtx.quadraticCurveTo(cx, cy - eyeH * 1.6, cx + eyeW, cy);
-      targetCtx.quadraticCurveTo(cx, cy + eyeH * 1.6, cx - eyeW, cy);
-      targetCtx.stroke();
-
-      const orbR = (isFullscreen ? 26 : Math.min(10, h * 0.12)) * (1 - blink * 0.5);
-      drawOrb(cx, cy, orbR, 'rgba(104, 184, 142, 0.95)', 'rgba(56, 189, 248, 0.35)');
-    } else if (m.id === 'figure8') {
-      const rx = isFullscreen ? w * 0.41 : w * 0.36;
-      const ry = isFullscreen ? h * 0.34 : h * 0.32;
-
-      targetCtx.strokeStyle = isFullscreen ? 'rgba(104, 184, 142, 0.22)' : 'rgba(104, 184, 142, 0.16)';
-      targetCtx.lineWidth = isFullscreen ? 2.2 : 1.5;
-      targetCtx.beginPath();
-      for (let i = 0; i <= 80; i++) {
-        const a = (i / 80) * Math.PI * 2;
-        const px = cx + Math.sin(a) * rx;
-        const py = cy + Math.sin(a * 2) * ry * 0.68;
-        i === 0 ? targetCtx.moveTo(px, py) : targetCtx.lineTo(px, py);
-      }
-      targetCtx.stroke();
-
-      const ang = t * (isFullscreen ? 1.15 : 1.45);
-      const ox = cx + Math.sin(ang) * rx;
-      const oy = cy + Math.sin(ang * 2) * ry * 0.68;
-      drawOrb(ox, oy, isFullscreen ? 20 : 11, 'rgba(56, 189, 248, 0.98)', 'rgba(104, 184, 142, 0.45)');
-    } else {
-      if (running && elapsedSec >= 35) {
-        targetCtx.fillStyle = 'rgba(4, 7, 13, 0.86)';
-        targetCtx.fillRect(0, 0, w, h);
-        const baseR = isFullscreen ? 36 : 16;
-        drawOrb(cx, cy, baseR + Math.sin(t * 2) * 5, 'rgba(167, 139, 250, 0.45)', 'rgba(91, 155, 213, 0.16)', 0.5);
-      } else {
-        const wave = (Math.sin(t * 0.85) + 1) * 0.5;
-        const depthCurve = Math.pow(wave, 1.85);
-
-        if (isFullscreen) {
-          const maxRing = Math.min(w, h) * 0.44;
-          const rings = [1, 0.65, 0.40, 0.22, 0.11, 0.045];
-          rings.forEach((scale, idx) => {
-            targetCtx.strokeStyle = `rgba(91, 155, 213, ${0.08 + idx * 0.035})`;
-            targetCtx.lineWidth = 1.2;
-            targetCtx.beginPath();
-            targetCtx.arc(cx, cy, maxRing * scale, 0, Math.PI * 2);
-            targetCtx.stroke();
-          });
-
-          targetCtx.strokeStyle = 'rgba(91, 155, 213, 0.1)';
-          targetCtx.beginPath();
-          targetCtx.moveTo(cx - maxRing, cy - maxRing * 0.6); targetCtx.lineTo(cx + maxRing, cy + maxRing * 0.6);
-          targetCtx.moveTo(cx + maxRing, cy - maxRing * 0.6); targetCtx.lineTo(cx - maxRing, cy + maxRing * 0.6);
-          targetCtx.stroke();
-        }
-
-        const minR = isFullscreen ? 2.2 : 3.0;
-        const maxR = isFullscreen ? 68 : 20;
-        const rad = minR + depthCurve * (maxR - minR);
-        drawOrb(cx, cy, rad, 'rgba(104, 184, 142, 0.95)', 'rgba(56, 189, 248, 0.35)');
-      }
-    }
-  }
-
-  function getCurrentCueText() {
-    const m = MODES[state.mode];
-    if (!running) return m.title;
-    if (m.id === '20-20-20') {
-      const phase = (elapsedSec % 3.5) / 3.5;
-      return phase > 0.78 ? 'Мягко моргните веками...' : 'Посмотрите в окно вдаль (6 метров) 🌿';
-    }
-    if (m.id === 'figure8') {
-      return 'Плавно ведите взглядом за сферой по всему экрану ∞';
-    }
-    if (elapsedSec >= 35) {
-      return 'Пальминг: закройте глаза тёплыми ладонями и расслабьтесь 🤲';
-    }
-    const wave = (Math.sin(elapsedSec * 0.85) + 1) * 0.5;
-    if (wave > 0.65) return 'Фокус БЛИЗКО — сфокусируйтесь на крупной сфере';
-    if (wave < 0.35) return 'Фокус ВДАЛЬ — всматривайтесь в далёкую точку в глубине';
-    return 'Плавный переход фокусировки...';
-  }
-
-  function updateOverlayText() {
-    const m = MODES[state.mode];
-    const left = Math.max(0, Math.ceil(m.durSec - elapsedSec));
-    const cueStr = getCurrentCueText();
-
-    if (paneEl) {
-      const cueEl = paneEl.querySelector('#he-cue');
-      const tmrEl = paneEl.querySelector('#he-tmr');
-      if (cueEl) cueEl.textContent = cueStr;
-      if (tmrEl) {
-        tmrEl.textContent = running
-          ? `Идёт на весь экран: ${left} сек`
-          : `▶ Нажмите для старта на весь экран (${m.durSec} сек)`;
-      }
-    }
-
-    if (fsModal) {
-      const fsCue = fsModal.querySelector('#he-fs-cue');
-      const fsTmr = fsModal.querySelector('#he-fs-tmr');
-      if (fsCue) fsCue.textContent = cueStr;
-      if (fsTmr) fsTmr.textContent = `Осталось: ${left} сек`;
-    }
-  }
-
-  function animLoop(nowMs) {
-    if (!running) {
-      rafId = null;
-      return;
-    }
-    rafId = requestAnimationFrame(animLoop);
-    const dt = Math.min(0.1, (nowMs - (lastFrameMs || nowMs)) / 1000);
-    lastFrameMs = nowMs;
-
-    elapsedSec += dt;
-    const m = MODES[state.mode];
-    syncNavSub();
-    updateOverlayText();
-    if (elapsedSec >= m.durSec) {
-      stopSession(true);
-      return;
-    }
-    if (fsCanvas && fsCtx) {
-      drawSceneInto(fsCanvas, fsCtx, nowMs, true);
-    }
-    if (paneEl && paneEl.offsetParent !== null && miniCanvas && miniCtx) {
-      drawSceneInto(miniCanvas, miniCtx, nowMs, false);
-    }
-  }
-
-  function render() {
-    syncNavSub();
     if (!paneEl) return;
-    const m = MODES[state.mode];
+    const tEl = paneEl.querySelector('[data-role="2020-val"]');
+    if (tEl) {
+      tEl.textContent = timerPhase === 'breaking'
+        ? `${breakRemainingSec}с`
+        : timerPhase === 'break_due'
+          ? 'Пора!'
+          : fmtMinSec(workRemainingSec);
+    }
+  }
 
-    const modesHtml = Object.values(MODES).map(item =>
-      `<button type="button" class="he-mbtn ${item.id === state.mode ? 'active' : ''}" data-emode="${item.id}">${item.label}</button>`
-    ).join('');
+  function renderPane() {
+    if (!paneEl) return;
+    injectStyles();
+    const curEx = EXERCISES.find((x) => x.id === activeExerciseId) || EXERCISES[0];
+    const notifPerm = 'Notification' in window ? Notification.permission : 'unsupported';
 
     paneEl.innerHTML = `
-      <div class="he-modes">${modesHtml}</div>
+      <div class="fwe-privacy">
+        <span>🔒</span>
+        <span>Видео обрабатывается <strong>локально в вашем браузере</strong> и никуда не отправляется.</span>
+      </div>
 
-      <div class="he-stage" id="he-stage-box" title="Нажмите, чтобы развернуть упражнение на весь экран">
-        <canvas id="he-canvas"></canvas>
-        <div class="he-overlay">
-          <div class="he-cue" id="he-cue"></div>
-          <div class="he-timer" id="he-tmr"></div>
+      <div class="fwe-alert ${statusBanner.kind}" data-role="cv-alert" style="display:${statusBanner.text ? 'block' : 'none'}">
+        ${statusBanner.text}
+      </div>
+
+      <div class="fwe-cam-box">
+        <div class="fwe-vid-wrap ${state.showPreview ? '' : 'hidden-prev'}">
+          <video id="fwe-video" playsinline muted></video>
+          <div class="fwe-vid-stub" style="display:${cvActive && state.showPreview ? 'none' : 'flex'}">
+            <span>${cvActive ? '🙈 Превью скрыто' : '📷 Камера выкл.'}</span>
+          </div>
+        </div>
+        <div class="fwe-cam-ctrl">
+          <div class="fw-h-row">
+            <span class="fwe-st-badge off" data-role="face-status">Камера выкл.</span>
+            <span class="fw-h-muted" style="font-size:10px">${cvActive ? `ML: ${currentDelegate}` : ''}</span>
+          </div>
+          <div class="fwe-cam-btns">
+            <button type="button" class="fw-h-pill-btn ${cvActive ? 'on' : ''}" id="fwe-cam-toggle">
+              ${cvLoading ? '⏳ Загрузка...' : cvActive ? '⏹ Остановить' : '▶ Включить трекер'}
+            </button>
+            <button type="button" class="fw-h-pill-btn" id="fwe-prev-toggle">
+              ${state.showPreview ? '👁 Скрыть видео' : '👁 Показать видео'}
+            </button>
+          </div>
         </div>
       </div>
 
-      <div class="fw-h-muted he-desc">${m.desc}</div>
+      <div class="fwe-kpis">
+        <div class="fwe-kpi">
+          <span class="fwe-kpi-val" data-role="ear-val">—</span>
+          <span class="fwe-kpi-lbl">Текущий EAR</span>
+        </div>
+        <div class="fwe-kpi">
+          <span class="fwe-kpi-val" data-role="blinks-val">${state.totalBlinks}</span>
+          <span class="fwe-kpi-lbl">Морганий</span>
+        </div>
+        <div class="fwe-kpi">
+          <span class="fwe-kpi-val" data-role="bpm-val">${getAverageBpm()}/м</span>
+          <span class="fwe-kpi-lbl">Частота</span>
+        </div>
+        <div class="fwe-kpi">
+          <span class="fwe-kpi-val" data-role="2020-val" style="color:#8ce0b3">${fmtMinSec(workRemainingSec)}</span>
+          <span class="fwe-kpi-lbl">До 20-20-20</span>
+        </div>
+      </div>
 
-      <div class="fw-h-row">
-        <button type="button" class="fw-h-btn ${running ? 'sec' : 'mint'}" id="he-toggle-run" style="flex:1">
-          ${running ? '⏹ Остановить' : `⛶ Начать на весь экран (${m.durSec} сек)`}
+      <div class="fwe-ear-row">
+        <span>Порог EAR:</span>
+        <input type="range" class="rest-slider" id="fwe-ear-slider" min="0.18" max="0.28" step="0.01" value="${state.earThreshold}">
+        <strong id="fwe-ear-lbl" style="color:var(--text);min-width:30px">${state.earThreshold.toFixed(2)}</strong>
+        ${notifPerm === 'default'
+          ? '<button type="button" class="fw-h-pill-btn" id="fwe-notif-btn" title="Разрешить системные уведомления">🔔 Уведомл.</button>'
+          : `<span style="font-size:10px" title="Статус системных уведомлений">${notifPerm === 'granted' ? '🔔 Вкл' : '🔕 Выкл'}</span>`
+        }
+      </div>
+
+      <div class="fwe-chart-box">
+        <div class="fwe-chart-hdr">
+          <span>Частота моргания (норма ≥ 15/мин)</span>
+          <span>Перерывов: ${state.breaksCompleted}</span>
+        </div>
+        <canvas id="fwe-chart"></canvas>
+      </div>
+
+      <div class="fwe-ex-tabs">
+        ${EXERCISES.map((ex) => `
+          <button type="button" class="he-mbtn ${ex.id === activeExerciseId ? 'active' : ''}" data-ex-id="${ex.id}">
+            ${ex.title.split(' ')[0]}
+          </button>
+        `).join('')}
+      </div>
+
+      <div class="he-stage">
+        <div class="he-grid-lines"></div>
+        ${curEx.id === 'palming' && exerciseRunning ? `
+          <div class="fwe-palming">
+            <div class="he-step-title">Закройте глаза ладонями</div>
+            <div class="he-step-timer" data-role="ex-timer">${exerciseSecLeft} с</div>
+          </div>
+        ` : `
+          <div class="he-dot" data-role="ex-dot" style="left:50%;top:50%"></div>
+          <div class="he-step-title" data-role="ex-focus-cue">${curEx.title}</div>
+          <div class="he-step-timer" data-role="ex-timer">${exerciseSecLeft} с</div>
+        `}
+      </div>
+
+      <div class="he-desc">${curEx.desc}</div>
+
+      <div class="he-foot-row">
+        <button type="button" class="he-act-btn ${exerciseRunning ? 'fw-btn-warn' : 'fw-btn-rest'}" id="fwe-ex-run">
+          ${exerciseRunning ? '⏸ Остановить разминку' : `▶ Разминка (${curEx.durationSec}с)`}
         </button>
-      </div>
-
-      <div class="he-foot">
-        <span>Сигнал · Выполнено: ${state.doneToday}</span>
-        <div class="he-seg">
-          ${[0, 20, 30, 45, 60].map(min =>
-            `<button type="button" data-erem="${min}" class="${state.remindMin === min ? 'active' : ''}">${min === 0 ? 'Выкл' : min + 'м'}</button>`
-          ).join('')}
-        </div>
+        <button type="button" class="he-rst-btn fw-btn-sec" id="fwe-2020-rst" title="Сбросить таймер 20-20-20">
+          ↺ 20:00
+        </button>
       </div>
     `;
 
-    miniCanvas = paneEl.querySelector('#he-canvas');
-    miniCtx = miniCanvas ? miniCanvas.getContext('2d') : null;
-    updateOverlayText();
-    drawSceneInto(miniCanvas, miniCtx, performance.now(), false);
-
-    paneEl.querySelector('#he-stage-box').onclick = () => {
-      if (!running) startSession();
-      else if (!fsModal) openFullscreenOverlay();
-    };
-
-    paneEl.querySelectorAll('[data-emode]').forEach(btn => {
-      btn.onclick = () => {
-        if (running) stopSession(false);
-        state.mode = btn.dataset.emode;
-        saveState();
-        render();
-      };
-    });
-
-    paneEl.querySelector('#he-toggle-run').onclick = () => {
-      running ? stopSession(false) : startSession();
-    };
-
-    paneEl.querySelectorAll('[data-erem]').forEach(btn => {
-      btn.onclick = () => {
-        state.remindMin = Number(btn.dataset.erem);
-        scheduleNextReminder(true);
-        saveState();
-        render();
-      };
-    });
-
-    if (!rafId) {
-      rafId = requestAnimationFrame(animLoop);
-    }
-  }
-
-      let resizeObs = null;
-
-  function redrawMiniCanvas() {
-    if (!paneEl || paneEl.offsetParent === null || !miniCanvas || !miniCtx) return;
-    drawSceneInto(miniCanvas, miniCtx, performance.now(), false);
-  }
-
-  function mount(container) {
-    injectStyles();
-    paneEl = container;
-    scheduleNextReminder(false);
-    render();
-    requestAnimationFrame(redrawMiniCanvas);
-
-    if (!resizeObs && 'ResizeObserver' in window) {
-      resizeObs = new ResizeObserver(() => {
-        requestAnimationFrame(redrawMiniCanvas);
-      });
-      resizeObs.observe(container);
-    }
-    window.addEventListener('resize', redrawMiniCanvas);
-
-    if (!remindTimer) {
-      remindTimer = setInterval(checkEyesReminder, 20000);
-    }
-    document.addEventListener('keydown', e => {
-      if (e.key === 'Escape' && running) {
-        stopSession(false);
+    if (cvActive && mediaStream) {
+      const vid = paneEl.querySelector('#fwe-video');
+      if (vid && vid.srcObject !== mediaStream) {
+        vid.srcObject = mediaStream;
+        vid.play().catch(() => {});
       }
+    }
+
+    paneEl.querySelector('#fwe-cam-toggle').onclick = () => {
+      if (cvLoading) return;
+      cvActive ? stopCameraTracking() : startCameraTracking();
+    };
+    paneEl.querySelector('#fwe-prev-toggle').onclick = () => {
+      state.showPreview = !state.showPreview;
+      saveState();
+      renderPane();
+    };
+    const earSlider = paneEl.querySelector('#fwe-ear-slider');
+    earSlider.oninput = (e) => {
+      state.earThreshold = parseFloat(e.target.value) || 0.23;
+      const lbl = paneEl.querySelector('#fwe-ear-lbl');
+      if (lbl) lbl.textContent = state.earThreshold.toFixed(2);
+      saveState();
+    };
+    const notifBtn = paneEl.querySelector('#fwe-notif-btn');
+    if (notifBtn) notifBtn.onclick = requestNotificationPermissionByClick;
+
+    paneEl.querySelectorAll('[data-ex-id]').forEach((btn) => {
+      btn.onclick = () => {
+        stopExercise();
+        activeExerciseId = btn.dataset.exId;
+        const found = EXERCISES.find((x) => x.id === activeExerciseId);
+        exerciseSecLeft = found ? found.durationSec : 20;
+        renderPane();
+      };
     });
+
+    paneEl.querySelector('#fwe-ex-run').onclick = () => {
+      exerciseRunning ? stopExercise() : startExercise(activeExerciseId);
+    };
+    paneEl.querySelector('#fwe-2020-rst').onclick = () => {
+      hideBreakToast();
+      window.FlowHealthCore?.setTabAlert?.('eyes', false);
+      timerPhase = 'work';
+      workRemainingSec = WORK_INTERVAL_SEC;
+      syncTimerUI();
+    };
+
+    updateLiveCvMetrics();
+    syncTimerUI();
+    requestAnimationFrame(drawBlinkChart);
   }
 
-  window.FlowHealthCore?.registerTab({
-    id: 'eyes',
-    icon: '👁',
-    label: 'Глаза',
-    defaultSub: '0 раз',
-    mount,
-        onActivate() {
-      render();
-      requestAnimationFrame(redrawMiniCanvas);
+  // --- 8. Page Visibility API и очистка ресурсов ---
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) {
+      if (wasHiddenAtBreak && timerPhase === 'breaking') {
+        wasHiddenAtBreak = false;
+      }
+      syncTimerUI();
+      drawBlinkChart();
     }
   });
 
-  window.FlowHealthEyes = {
-    start: startSession,
-    getState: () => structuredClone(state)
-  };
+  window.addEventListener('beforeunload', () => {
+    stopCameraTracks();
+    if (timerWorker) {
+      timerWorker.postMessage({ cmd: 'stop' });
+      timerWorker.terminate();
+    }
+    if (workerBlobUrl) URL.revokeObjectURL(workerBlobUrl);
+  });
+
+  // --- 9. Регистрация вкладки в FlowHealthCore ---
+  window.FlowHealthCore?.registerTab({
+    id: 'eyes',
+    label: 'Глаза',
+    icon: '👁',
+    defaultSub: '20:00',
+    mount(container) {
+      paneEl = container;
+      createTimerWorker();
+      renderPane();
+    },
+    onActivate() {
+      syncTimerUI();
+      requestAnimationFrame(drawBlinkChart);
+    }
+  });
 })();
