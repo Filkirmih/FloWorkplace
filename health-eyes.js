@@ -1,7 +1,7 @@
 /**
  * Модуль заботы о зрении «Глаза 20-20-20 + CV-трекер моргания» (health-eyes.js) — Часть 1/2
  * Полностью автономный режим: локальные модель (models/) и движок MediaPipe (vendor/).
- * Полная автонастройка при старте (разрез глаз, дистанция, освещение) + непрерывная адаптация.
+ * Адаптивный EAR с мгновенной перестройкой при смене дистанции (близко/далеко) и освещения.
  */
 (() => {
   'use strict';
@@ -67,7 +67,7 @@
       const isToday = raw.date === getTodayKey();
       return {
         ...def,
-        earThreshold: Number.isFinite(raw.earThreshold) ? Math.min(0.32, Math.max(0.15, raw.earThreshold)) : 0.23,
+        earThreshold: Number.isFinite(raw.earThreshold) ? Math.min(0.32, Math.max(0.14, raw.earThreshold)) : 0.23,
         minBlinkFrames: raw.minBlinkFrames === 2 ? 2 : 1,
         showPreview: raw.showPreview !== false,
         autoStartExercise: raw.autoStartExercise !== false,
@@ -154,7 +154,6 @@
 
   function triggerLowBlinkAlert(bpmValue) {
     const now = Date.now();
-    // Не спамим чаще одного раза в 3 минуты при реальной работе
     if (now - lastLowBlinkAlertTs < 180000) return;
     lastLowBlinkAlertTs = now;
 
@@ -171,7 +170,6 @@
   }
 
   function handleWorkerSecond(deltaSec) {
-    // 1. Записываем частоту морганий в историю раз в минуту при активной камере
     if (cvActive) {
       cvActiveSeconds += deltaSec;
       if (cvActiveSeconds >= 60) {
@@ -184,7 +182,6 @@
         currentMinuteBlinks = 0;
         saveState();
 
-        // Если лицо было в кадре, но пользователь моргал реже порога — мягко предупреждаем
         if (faceStatus !== 'no_face' && faceStatus !== 'too_far' && bpm < LOW_BLINK_NORM_BPM) {
           triggerLowBlinkAlert(bpm);
         }
@@ -192,12 +189,10 @@
       }
     }
 
-    // 2. Учитываем настройку отключения вкладки из FlowHealthCore
     if (window.FlowHealthCore?.isTabEnabled && !window.FlowHealthCore.isTabEnabled('eyes')) {
       return;
     }
 
-    // 3. Таймер правила 20-20-20
     if (timerPhase === 'work') {
       workRemainingSec = Math.max(0, workRemainingSec - deltaSec);
       if (workRemainingSec === 0) {
@@ -323,7 +318,7 @@
     window.FlowHealthCore?.playSoftCue?.();
     syncTimerUI();
   }
-  // --- 4. Компьютерное зрение (Полная автонастройка + непрерывная адаптация) ---
+  // --- 4. Компьютерное зрение (Адаптация к дистанции вблизи/вдали + освещение) ---
   let faceLandmarker = null;
   let currentDelegate = 'GPU';
   let cvLoading = false;
@@ -341,16 +336,16 @@
   let sessionStartTs = 0;
   let statusBanner = { text: '', kind: '' };
 
-  // Состояние автокалибровки (запускается автоматически при старте камеры) и фоновой адаптации
+  // Состояние автокалибровки и адаптации к смене дистанции (близко/далеко)
   const CALIBRATION_TARGET_FRAMES = 20;
   let calibratingFrames = 0;
   let calibratingEarSum = 0;
   let calibratingLumaSum = 0;
   let adaptiveOpenEar = 0;
-  let ambientLuma = 128; // Средняя яркость кадра (0..255)
+  let baselineEyeWidthPx = 0; // Эталонная ширина глаза в пикселях для отслеживания приближения/удаления
+  let ambientLuma = 128;
   let frameCounter = 0;
 
-  // Миниатюрный canvas для быстрой оценки освещённости кадра без нагрузки на CPU
   const lumaCanvas = document.createElement('canvas');
   lumaCanvas.width = 32;
   lumaCanvas.height = 24;
@@ -433,9 +428,10 @@
     calibratingFrames = CALIBRATION_TARGET_FRAMES;
     calibratingEarSum = 0;
     calibratingLumaSum = 0;
+    baselineEyeWidthPx = 0;
     faceStatus = 'calibrating';
     if (!silent) {
-      setCvMessage('Автонастройка под разрез глаз и освещение...', 'info');
+      setCvMessage('Калибровка под разрез глаз, дистанцию и освещение...', 'info');
     }
   }
 
@@ -459,14 +455,19 @@
     const earDiff = Math.abs(leftEar - rightEar);
     currentEar = earDiff > 0.06 ? Math.max(leftEar, rightEar) : (leftEar + rightEar) / 2;
 
-    // Проверка дистанции по ширине глаза в пикселях кадра
+    // Измеряем текущую видимую ширину глаза в пикселях кадра (индикатор дистанции до камеры)
     const frameW = video?.videoWidth || 320;
     const leftWidthPx = Math.hypot(
       landmarks[LEFT_EYE.left].x - landmarks[LEFT_EYE.right].x,
       landmarks[LEFT_EYE.left].y - landmarks[LEFT_EYE.right].y
     ) * frameW;
+    const rightWidthPx = Math.hypot(
+      landmarks[RIGHT_EYE.left].x - landmarks[RIGHT_EYE.right].x,
+      landmarks[RIGHT_EYE.left].y - landmarks[RIGHT_EYE.right].y
+    ) * frameW;
+    const eyeWidthPx = Math.max(leftWidthPx, rightWidthPx);
 
-    if (leftWidthPx < 13) {
+    if (eyeWidthPx < 13) {
       faceStatus = 'too_far';
       closedFrameStreak = 0;
       isCurrentlyBlinking = false;
@@ -475,12 +476,15 @@
 
     frameCounter += 1;
 
-    // 1. Автоматическая стартовая калибровка (разрез глаз + яркость комнаты)
+    // 1. Стартовая калибровка (разрез глаз + дистанция + яркость комнаты)
     if (calibratingFrames > 0) {
       faceStatus = 'calibrating';
-      if (currentEar > 0.14) {
+      if (currentEar > 0.13) {
         calibratingEarSum += currentEar;
         calibratingLumaSum += measureFrameBrightness(video);
+        baselineEyeWidthPx = baselineEyeWidthPx > 0
+          ? baselineEyeWidthPx * 0.8 + eyeWidthPx * 0.2
+          : eyeWidthPx;
         calibratingFrames -= 1;
 
         if (calibratingFrames === 0) {
@@ -488,11 +492,10 @@
           ambientLuma = calibratingLumaSum / CALIBRATION_TARGET_FRAMES;
           adaptiveOpenEar = avgOpen;
 
-          // При слабом освещении (luma < 75) включаем 2-кадровый фильтр шума и чуть повышаем порог
           const isLowLight = ambientLuma < 75;
           state.minBlinkFrames = isLowLight ? 2 : 1;
           const ratioFactor = isLowLight ? 0.80 : 0.77;
-          state.earThreshold = Math.min(0.32, Math.max(0.15, Number((avgOpen * ratioFactor).toFixed(2))));
+          state.earThreshold = Math.min(0.32, Math.max(0.14, Number((avgOpen * ratioFactor).toFixed(2))));
           saveState();
           setCvMessage('', '');
           renderPane();
@@ -501,7 +504,20 @@
       return;
     }
 
-    // 2. Фоновая проверка освещения каждые ~45 кадров (~1.5 сек) для плавной подстройки в течение дня
+    // 2. Детекция резкой смены дистанции (если пользователь сильно приблизился к монитору или откинулся назад)
+    if (baselineEyeWidthPx <= 0) baselineEyeWidthPx = eyeWidthPx;
+    const distShift = Math.abs(eyeWidthPx - baselineEyeWidthPx) / baselineEyeWidthPx;
+    const isCloseUp = eyeWidthPx > 46; // Пользователь очень близко к камере (глаз крупный)
+
+    if (distShift > 0.16 && !isCurrentlyBlinking && currentEar > 0.13) {
+      // Мгновенно перестраиваем эталонную дистанцию и базовую линию открытого глаза
+      baselineEyeWidthPx = baselineEyeWidthPx * 0.4 + eyeWidthPx * 0.6;
+      adaptiveOpenEar = adaptiveOpenEar > 0 ? adaptiveOpenEar * 0.35 + currentEar * 0.65 : currentEar;
+    } else {
+      baselineEyeWidthPx = baselineEyeWidthPx * 0.96 + eyeWidthPx * 0.04;
+    }
+
+    // 3. Фоновая проверка освещения каждые ~45 кадров (~1.5 сек)
     if (frameCounter % 45 === 0) {
       const curLuma = measureFrameBrightness(video);
       ambientLuma = ambientLuma * 0.7 + curLuma * 0.3;
@@ -512,15 +528,20 @@
       }
     }
 
-    // 3. Непрерывная плавная подстройка базовой линии открытого глаза (EMA) при смене позы/дистанции
-    if (!isCurrentlyBlinking && currentEar > state.earThreshold * 1.06) {
+    // 4. Непрерывная двусторонняя адаптация базовой линии открытого глаза (EMA)
+    // Если глаза не закрыты (currentEar выше 86% от текущей нормы открытого глаза), плавно обновляем норму
+    const minOpenGuard = adaptiveOpenEar > 0 ? adaptiveOpenEar * 0.86 : state.earThreshold * 1.05;
+    if (!isCurrentlyBlinking && currentEar > minOpenGuard) {
+      // Вблизи угол взгляда меняется сильнее, поэтому адаптация идёт быстрее (0.12 вместо 0.05)
+      const alpha = isCloseUp ? 0.12 : 0.06;
       adaptiveOpenEar = adaptiveOpenEar > 0
-        ? adaptiveOpenEar * 0.95 + currentEar * 0.05
+        ? adaptiveOpenEar * (1 - alpha) + currentEar * alpha
         : currentEar;
 
-      const ratioFactor = state.minBlinkFrames === 2 ? 0.80 : 0.77;
-      const targetThreshold = Math.min(0.32, Math.max(0.15, adaptiveOpenEar * ratioFactor));
-      state.earThreshold = Number((state.earThreshold * 0.92 + targetThreshold * 0.08).toFixed(3));
+      // Вблизи веки опускаются чуть ниже, поэтому используем более точный коэффициент 0.74
+      const baseRatio = isCloseUp ? 0.74 : (state.minBlinkFrames === 2 ? 0.80 : 0.77);
+      const targetThreshold = Math.min(0.32, Math.max(0.14, adaptiveOpenEar * baseRatio));
+      state.earThreshold = Number((state.earThreshold * 0.85 + targetThreshold * 0.15).toFixed(3));
     }
 
     const reqFrames = state.minBlinkFrames === 2 ? 2 : 1;
@@ -555,7 +576,7 @@
     }
 
     cvLoading = true;
-    setCvMessage('Запуск камеры и автонастройка...', 'info');
+    setCvMessage('Запуск камеры и калибровка...', 'info');
     renderPane();
 
     try {
@@ -581,9 +602,9 @@
       closedFrameStreak = 0;
       isCurrentlyBlinking = false;
       adaptiveOpenEar = 0;
+      baselineEyeWidthPx = 0;
       if (!sessionStartTs) sessionStartTs = Date.now();
 
-      // Автоматически запускаем калибровку сразу при включении камеры
       startAutoCalibration(true);
       setCvMessage('', '');
       renderPane();
@@ -613,6 +634,7 @@
     cvLoading = false;
     calibratingFrames = 0;
     adaptiveOpenEar = 0;
+    baselineEyeWidthPx = 0;
     faceStatus = 'off';
     currentEar = 0;
     closedFrameStreak = 0;
@@ -678,14 +700,14 @@
     if (bpmEl) bpmEl.textContent = `${getAverageBpm()}/м`;
     if (autoInfoEl) {
       autoInfoEl.textContent = cvActive
-        ? `Автопорог: ${state.earThreshold.toFixed(2)} · ${state.minBlinkFrames === 2 ? '🌙 Темно' : '☀️ Светло'}`
+        ? `Порог: ${state.earThreshold.toFixed(2)} · ${state.minBlinkFrames === 2 ? '🌙 Темно' : '☀️ Светло'}`
         : 'Автонастройка при запуске';
     }
 
     if (stEl) {
       const map = {
         off: { text: 'Камера выкл.', cls: 'off' },
-        calibrating: { text: 'Автонастройка...', cls: 'blink' },
+        calibrating: { text: 'Калибровка...', cls: 'blink' },
         no_face: { text: 'Лицо не обнаружено', cls: 'warn' },
         too_far: { text: 'Слишком далеко', cls: 'warn' },
         open: { text: 'Глаза открыты', cls: 'ok' },
@@ -835,7 +857,7 @@
     renderPane();
   }
 
-  // --- 7. Стили и минималистичный рендер вкладки «Глаза» ---
+  // --- 7. Стили и рендер интерфейса вкладки «Глаза» ---
   function injectStyles() {
     if (document.getElementById('fw-eyes-cv-styles')) return;
     const st = document.createElement('style');
@@ -960,13 +982,13 @@
           </div>
           <div class="fwe-cam-btns">
             <button type="button" class="fw-h-pill-btn ${cvActive ? 'on' : ''}" id="fwe-cam-toggle">
-              ${cvLoading ? '⏳ Запуск...' : cvActive ? '⏹ Стоп' : '▶ Включить трекер'}
+              ${cvLoading ? '⏳ Запуск...' : cvActive ? '⏹ Остановить' : '▶ Включить трекер'}
             </button>
             <button type="button" class="fw-h-pill-btn" id="fwe-prev-toggle">
-              ${state.showPreview ? '👁 Скрыть' : '👁 Видео'}
+              ${state.showPreview ? '👁 Скрыть видео' : '👁 Показать видео'}
             </button>
             ${cvActive
-              ? '<button type="button" class="fw-h-pill-btn" id="fwe-recal-btn" title="Повторно замерить разрез глаз и освещение">🎯 Авто</button>'
+              ? '<button type="button" class="fw-h-pill-btn" id="fwe-recal-btn" title="Заново откалибровать под текущую позу и освещение">🎯 Калибровка</button>'
               : ''
             }
             ${notifPerm === 'default'
@@ -1108,7 +1130,6 @@
     if (workerBlobUrl) URL.revokeObjectURL(workerBlobUrl);
   });
 
-  // Диагностический хелпер для быстрой проверки оповещения о редком моргании из консоли
   window.FlowEyesDebug = {
     testLowBlinkAlert() {
       lastLowBlinkAlertTs = 0;
@@ -1120,6 +1141,7 @@
         currentEar: Number(currentEar.toFixed(3)),
         earThreshold: Number(state.earThreshold.toFixed(3)),
         adaptiveOpenEar: Number(adaptiveOpenEar.toFixed(3)),
+        baselineEyeWidthPx: Math.round(baselineEyeWidthPx),
         minBlinkFrames: state.minBlinkFrames,
         ambientLuma: Math.round(ambientLuma),
         totalBlinks: state.totalBlinks,
