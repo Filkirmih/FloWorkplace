@@ -1369,7 +1369,7 @@
       }
     };
 
-    if (activeExerciseId === 'pursuit') {
+      if (activeExerciseId === 'pursuit') {
       const pt = normPt || { nx: 0.5 + 0.28 * Math.sin(t * 0.9), ny: 0.5 + 0.24 * Math.sin(t * 1.4) };
       const ox = pt.nx * w;
       const oy = pt.ny * h;
@@ -1391,6 +1391,7 @@
 
       drawOrb(ox, oy, isFullscreen ? 20 : 10.5, 'rgba(104, 184, 142, 0.98)', 'rgba(56, 189, 248, 0.45)');
     } else if (activeExerciseId === 'eight') {
+      pursuitState.trail = [];
       const rx = isFullscreen ? w * 0.41 : w * 0.36;
       const ry = isFullscreen ? h * 0.34 : h * 0.32;
 
