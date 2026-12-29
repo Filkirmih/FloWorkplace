@@ -1,6 +1,6 @@
 /**
  * Модуль заботы о зрении «Глаза 20-20-20 + CV-трекер моргания» (health-eyes.js)
- * Максимальная чувствительность к морганиям (порог 0.87, dip 9%, 1 кадр, 20 FPS) + стабильный запуск камеры.
+ * Максимальная чувствительность к морганиям + защита от поворотов головы (Yaw/скорость/симметрия).
  */
 (() => {
   'use strict';
@@ -392,7 +392,7 @@
     window.FlowHealthCore?.playSoftCue?.();
     syncTimerUI();
   }
-  // --- 4. Компьютерное зрение: высокая чувствительность + безопасный захват ---
+  // --- 4. Компьютерное зрение: высокая чувствительность + защита от поворотов головы ---
   let faceLandmarker = null;
   let landmarkerInitPromise = null;
   let modelUnloadTimer = 0;
@@ -414,6 +414,9 @@
   let currentEar = 0;
   let prevEar = 0;
   let prevEyeWidthNorm = 0;
+  let prevHeadNoseX = 0;
+  let prevHeadNoseY = 0;
+  let headTurnCooldownUntil = 0;
   let fastAdaptFrames = 0;
   let faceStatus = 'off';
   let closedFrameStreak = 0;
@@ -707,8 +710,45 @@
     const leftEar = calcSingleEyeEAR(landmarks, LEFT_EYE);
     const rightEar = calcSingleEyeEAR(landmarks, RIGHT_EYE);
 
+    // 1. Расчёт поворота головы влево/вправо (Yaw) по носу и скулам
+    const pNose = landmarks[1];
+    const pLeftCheek = landmarks[234];
+    const pRightCheek = landmarks[454];
+    let yawRatio = 0.5;
+    if (pNose && pLeftCheek && pRightCheek) {
+      const faceWidth = Math.max(0.01, Math.hypot(pRightCheek.x - pLeftCheek.x, pRightCheek.y - pLeftCheek.y));
+      const noseOffset = Math.hypot(pNose.x - pLeftCheek.x, pNose.y - pLeftCheek.y);
+      yawRatio = noseOffset / faceWidth;
+    }
+
+    // 2. Расчёт скорости движения головы между кадрами
+    let headVelocity = 0;
+    if (pNose && prevHeadNoseX > 0) {
+      headVelocity = Math.hypot(pNose.x - prevHeadNoseX, pNose.y - prevHeadNoseY);
+    }
+    if (pNose) {
+      prevHeadNoseX = pNose.x;
+      prevHeadNoseY = pNose.y;
+    }
+
+    if (headVelocity > 0.022) {
+      headTurnCooldownUntil = now + 220;
+    }
+
+    // Блокируем подсчёт при сильном повороте головы вбок или резком движении
+    const isHeadTurned = yawRatio < 0.28 || yawRatio > 0.72;
+    if (isHeadTurned || now < headTurnCooldownUntil) {
+      closedFrameStreak = 0;
+      blinkStartTs = 0;
+      isCurrentlyBlinking = false;
+      faceStatus = 'open';
+      prevEar = Math.max(leftEar, rightEar);
+      return;
+    }
+
     const earDiff = Math.abs(leftEar - rightEar);
-    currentEar = earDiff > 0.065 ? Math.max(leftEar, rightEar) : (leftEar + rightEar) * 0.5;
+    const isSlightTurn = yawRatio < 0.38 || yawRatio > 0.62;
+    currentEar = (isSlightTurn || earDiff > 0.055) ? Math.max(leftEar, rightEar) : (leftEar + rightEar) * 0.5;
 
     const leftWidthNorm = Math.hypot(landmarks[LEFT_EYE.left].x - landmarks[LEFT_EYE.right].x, landmarks[LEFT_EYE.left].y - landmarks[LEFT_EYE.right].y);
     const rightWidthNorm = Math.hypot(landmarks[RIGHT_EYE.left].x - landmarks[RIGHT_EYE.right].x, landmarks[RIGHT_EYE.left].y - landmarks[RIGHT_EYE.right].y);
@@ -729,12 +769,11 @@
     if (prevEyeWidthNorm > 0 && Math.abs(eyeWidthNorm - prevEyeWidthNorm) > 0.014) fastAdaptFrames = 12;
     prevEyeWidthNorm = eyeWidthNorm;
 
-    const pBridge = landmarks[168], pNose = landmarks[1], pChin = landmarks[152];
+    const pBridge = landmarks[168], pChin = landmarks[152];
     const noseSpan = (pBridge && pChin) ? Math.max(0.01, pChin.y - pBridge.y) : 0.1;
     const pitchRatio = (pBridge && pNose) ? (pNose.y - pBridge.y) / noseSpan : 0.45;
     const isLookingDown = pitchRatio > 0.55;
 
-    // Максимальная чувствительность: порог 0.87 от открытого глаза, фиксация за 1 кадр
     if (calibSamples.length < CALIBRATION_TARGET_FRAMES && currentEar > 0.14) {
       calibSamples.push(currentEar);
       calibLumaSum += ambientLuma;
@@ -787,7 +826,9 @@
     const dropVelocity = prevEar > 0 ? (prevEar - currentEar) : 0;
     const isFastImpulse = dropVelocity >= 0.025 && adaptiveOpenEar > 0 && currentEar < adaptiveOpenEar * 0.92;
 
-    const isEyeClosed = isBelowAbsThreshold || isSharpDip || isFastImpulse;
+    // 3. Проверка симметрии закрытия обоих глаз
+    const bothEyesClosing = (leftEar < state.earThreshold * 1.04) && (rightEar < state.earThreshold * 1.04);
+    const isEyeClosed = (isBelowAbsThreshold || isSharpDip || isFastImpulse) && (isSlightTurn || bothEyesClosing);
 
     if (isEyeClosed) {
       if (closedFrameStreak === 0) blinkStartTs = now;
@@ -933,6 +974,9 @@
       adaptiveOpenEar = 0;
       prevEar = 0;
       prevEyeWidthNorm = 0;
+      prevHeadNoseX = 0;
+      prevHeadNoseY = 0;
+      headTurnCooldownUntil = 0;
       fastAdaptFrames = 12;
       resetEarRing();
       facePresentSecInMinute = 0;
@@ -991,6 +1035,9 @@
     adaptiveOpenEar = 0;
     prevEar = 0;
     prevEyeWidthNorm = 0;
+    prevHeadNoseX = 0;
+    prevHeadNoseY = 0;
+    headTurnCooldownUntil = 0;
     fastAdaptFrames = 0;
     resetEarRing();
     faceStatus = 'off';
