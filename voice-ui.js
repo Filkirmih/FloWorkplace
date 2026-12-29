@@ -1,7 +1,7 @@
 /**
  * Интерфейс виджета «Осознанный голосовой чат» (voice-ui.js)
- * Нативный 3-зонный виджет FlowWorkspace: поддержка режимов mini / normal / full,
- * живой визуализатор ситуативной стерео-панорамы (VAD/OSD), профиль качества и отладка.
+ * Список пользователей онлайн без комнат, мгновенное подключение по клику на человека,
+ * живой визуализатор стерео-панорамы (VAD/OSD) и отладка WebRTC.
  */
 (() => {
   'use strict';
@@ -44,15 +44,12 @@
       }
       .fv-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex-shrink: 0; }
       .fv-dot.on { background: var(--rest); box-shadow: 0 0 8px var(--rest); }
+      .fv-dot.call { background: var(--work); box-shadow: 0 0 8px var(--work); }
       .fv-dot.err { background: var(--w3); }
 
       .fv-err {
         padding: 6px 8px; border-radius: 9px; background: rgba(224, 90, 90, .18);
         border: 1px solid rgba(224, 90, 90, .5); color: #ffd6d6; font-size: 11px; text-align: left; flex-shrink: 0;
-      }
-      .fv-knock-card {
-        padding: 8px 10px; border-radius: 12px; background: rgba(229, 192, 91, .16);
-        border: 1px solid rgba(229, 192, 91, .55); display: flex; flex-direction: column; gap: 6px; flex-shrink: 0;
       }
       .fv-form { display: flex; flex-direction: column; gap: 6px; flex-shrink: 0; }
       .fv-row { display: flex; gap: 6px; align-items: center; }
@@ -65,7 +62,7 @@
 
       .fv-prof-grp { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; flex-shrink: 0; }
       .fv-pbtn {
-        height: 26px; padding: 0 4px; font-size: 10.5px; font-weight: 500;
+        height: 25px; padding: 0 4px; font-size: 10.5px; font-weight: 500;
         background: rgba(255, 255, 255, .04); border: 1px solid var(--brd); color: var(--muted);
       }
       .fv-pbtn.active {
@@ -73,21 +70,21 @@
         border-color: rgba(91, 155, 213, .62); color: #eef5fc; font-weight: 600;
       }
 
-      /* Визуализатор стерео-панорамы «Осознанного чата» */
+      /* Стерео-сцена «Осознанного чата» */
       .fv-stage {
-        padding: 7px 9px; border-radius: 12px; background: rgba(10, 14, 22, .52);
-        border: 1px solid rgba(91, 155, 213, .28); display: flex; flex-direction: column; gap: 5px; flex-shrink: 0;
+        padding: 6px 8px; border-radius: 11px; background: rgba(10, 14, 22, .52);
+        border: 1px solid rgba(91, 155, 213, .32); display: flex; flex-direction: column; gap: 4px; flex-shrink: 0;
       }
       .fv-stage.is-split {
-        border-color: rgba(104, 184, 142, .62);
-        box-shadow: 0 0 16px rgba(104, 184, 142, .16);
+        border-color: rgba(104, 184, 142, .65);
+        box-shadow: 0 0 14px rgba(104, 184, 142, .16);
       }
       .fv-stage-hdr {
         display: flex; justify-content: space-between; align-items: center;
         font-size: 10px; color: var(--muted);
       }
       .fv-pan-track {
-        position: relative; height: 22px; border-radius: 8px;
+        position: relative; height: 20px; border-radius: 7px;
         background: linear-gradient(90deg, rgba(91,155,213,.16) 0%, rgba(255,255,255,.04) 50%, rgba(167,139,250,.16) 100%);
         border: 1px solid rgba(255, 255, 255, .08); overflow: hidden;
       }
@@ -97,7 +94,7 @@
       }
       .fv-pan-node {
         position: absolute; top: 50%; transform: translate(-50%, -50%);
-        padding: 1px 6px; border-radius: 6px; font-size: 9.5px; font-weight: 600;
+        padding: 1px 6px; border-radius: 5px; font-size: 9.5px; font-weight: 600;
         background: rgba(30, 41, 59, .92); border: 1px solid rgba(255, 255, 255, .22);
         color: var(--text); white-space: nowrap; transition: left .08s linear, border-color .15s;
       }
@@ -105,16 +102,43 @@
         background: rgba(104, 184, 142, .28); border-color: var(--rest); color: #eaf8f0;
       }
 
-      .fv-peers {
-        flex: 1 1 56px; min-height: 48px; overflow-y: auto; display: flex;
+      /* Список пользователей онлайн */
+      .fv-users {
+        flex: 1 1 64px; min-height: 54px; overflow-y: auto; display: flex;
         flex-direction: column; gap: 4px; padding-right: 2px;
       }
-      .fv-peer {
-        display: flex; align-items: center; justify-content: space-between; gap: 6px;
-        padding: 5px 8px; border-radius: 9px; background: rgba(255, 255, 255, .035);
-        border: 1px solid rgba(255, 255, 255, .05); font-size: 11.5px;
+      .fv-user {
+        display: flex; align-items: center; justify-content: space-between; gap: 8px;
+        padding: 6px 9px; border-radius: 10px; background: rgba(255, 255, 255, .04);
+        border: 1px solid rgba(255, 255, 255, .06); font-size: 12px;
+        cursor: pointer; text-align: left; transition: background .15s, border-color .15s;
       }
-      .fv-peer.spk { border-color: rgba(104, 184, 142, .55); background: rgba(104, 184, 142, .12); }
+      .fv-user:hover {
+        background: rgba(91, 155, 213, .14);
+        border-color: rgba(91, 155, 213, .45);
+      }
+      .fv-user.in-my-call {
+        background: rgba(104, 184, 142, .14);
+        border-color: rgba(104, 184, 142, .45);
+        cursor: default;
+      }
+      .fv-user.spk {
+        border-color: var(--rest);
+        box-shadow: 0 0 10px rgba(104, 184, 142, .22);
+      }
+      .fv-u-main { display: flex; align-items: center; gap: 7px; min-width: 0; flex: 1; }
+      .fv-u-name { font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .fv-u-pill {
+        font-size: 10px; font-weight: 600; padding: 2px 7px; border-radius: 6px; flex-shrink: 0;
+        background: rgba(91, 155, 213, .18); color: #9ac6ee;
+      }
+      .fv-user.in-my-call .fv-u-pill {
+        background: rgba(104, 184, 142, .22); color: #8ce0b3;
+      }
+      .fv-user.busy .fv-u-pill {
+        background: rgba(229, 192, 91, .18); color: #f3d27a;
+      }
+
       .fv-dbg {
         padding: 6px 8px; border-radius: 9px; background: rgba(0, 0, 0, .45);
         border: 1px solid rgba(255, 255, 255, .08); font-size: 10px;
@@ -144,10 +168,10 @@
     if (stage) stage.classList.toggle('is-split', Boolean(t.overlapActive));
     if (badge) {
       badge.textContent = t.overlapActive
-        ? '🎧 Стерео-разведение (2 голоса)'
+        ? '🎧 Стерео (2 голоса)'
         : t.activeSpeakersCount >= 3
           ? 'Центр (≥3 голосов)'
-          : 'Центр (Моно-фокус)';
+          : 'Центр';
       badge.style.color = t.overlapActive ? '#8ce0b3' : 'var(--muted)';
     }
 
@@ -160,12 +184,13 @@
     }
 
     t.peers.forEach((p) => {
-      const row = bodyEl.querySelector(`[data-peer-row="${CSS.escape(p.peerId)}"]`);
+      const row = bodyEl.querySelector(`[data-user-id="${CSS.escape(p.peerId)}"]`);
       if (row) row.classList.toggle('spk', Boolean(p.speaking));
-      const panLbl = bodyEl.querySelector(`[data-peer-pan="${CSS.escape(p.peerId)}"]`);
+      const panLbl = bodyEl.querySelector(`[data-user-pan="${CSS.escape(p.peerId)}"]`);
       if (panLbl) {
-        panLbl.textContent = p.pan < -0.15 ? `L ${Math.round(Math.abs(p.pan) * 100)}%`
-          : p.pan > 0.15 ? `R ${Math.round(p.pan * 100)}%` : 'C';
+        const panStr = p.pan < -0.15 ? ` · L ${Math.round(Math.abs(p.pan) * 100)}%`
+          : p.pan > 0.15 ? ` · R ${Math.round(p.pan * 100)}%` : '';
+        panLbl.textContent = (p.speaking ? '🗣 Говорит' : 'В беседе') + panStr;
       }
     });
 
@@ -182,47 +207,39 @@
   function render() {
     if (!bodyEl) return;
     const net = window.FlowVoiceNet?.getState?.() || {
-      status: 'offline', errorText: '', mySlot: -1,
-      prefs: { userName: '', roomCode: 'team-flow', profile: 'standard', autoAcceptCalls: true, customHost: '', customPort: 443 },
-      incomingKnock: null, peers: []
+      status: 'offline', errorText: '', activeCallId: '', inCall: false,
+      prefs: { userName: '', profile: 'standard', customWsUrl: '' },
+      directory: [], activePeers: []
     };
     const isOnline = net.status === 'online';
     const isConn = net.status === 'connecting';
+    const inCall = Boolean(net.inCall);
 
     // 1. Мини-режим («Пульт»)
     const miniHtml = `
       <div class="fv-mini">
         <div style="display:flex;align-items:center;gap:6px;min-width:0">
-          <span class="fv-dot ${isOnline ? 'on' : net.status === 'error' ? 'err' : ''}"></span>
+          <span class="fv-dot ${inCall ? 'call' : isOnline ? 'on' : net.status === 'error' ? 'err' : ''}"></span>
           <span style="font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">
-            ${isOnline ? `${esc(net.prefs.roomCode)} (${net.peers.length + 1}/5)` : 'Голос · Не в сети'}
+            ${inCall ? `Разговор (${net.activePeers.length + 1}/20)` : isOnline ? `В сети: ${net.directory.length} коллег` : 'Голос · Не в сети'}
           </span>
         </div>
         <div style="display:flex;gap:5px;flex-shrink:0">
-          ${isOnline ? `
+          ${inCall ? `
             <button type="button" class="fw-btn-sec" style="height:26px;padding:0 8px;font-size:11px" data-act="mute">${micMuted ? '🔇' : '🎙'}</button>
-            <button type="button" class="fw-btn-pomo" style="height:26px;padding:0 8px;font-size:11px" data-act="leave">Выйти</button>
+            <button type="button" class="fw-btn-pomo" style="height:26px;padding:0 8px;font-size:11px" data-act="hangup">Завершить</button>
+          ` : isOnline ? `
+            <button type="button" class="fw-btn-sec" style="height:26px;padding:0 8px;font-size:11px" data-act="go-offline">Выйти</button>
           ` : `
-            <button type="button" class="fw-btn-rest" style="height:26px;padding:0 10px;font-size:11px" data-act="quick-join">Войти</button>
+            <button type="button" class="fw-btn-rest" style="height:26px;padding:0 10px;font-size:11px" data-act="go-online">В сеть</button>
           `}
         </div>
       </div>
     `;
 
-    // 2. Входящий вызов «Тук-тук»
-    const knockHtml = net.incomingKnock ? `
-      <div class="fv-knock-card">
-        <div style="font-size:12px;font-weight:600;color:#fdf6df">🔔 Тук-тук! Входит ${esc(net.incomingKnock.name)}</div>
-        <div class="fv-row">
-          <button type="button" class="fw-btn-rest" style="flex:1;height:28px;font-size:11.5px" data-act="accept-call">Принять</button>
-          <button type="button" class="fw-btn-sec" style="height:28px;padding:0 10px;font-size:11.5px" data-act="reject-call">Отклонить</button>
-        </div>
-      </div>
-    ` : '';
-
-    // 3. Основной интерфейс (Офлайн / Онлайн)
+    // 2. Профили качества аудио
     const profilesHtml = `
-      <div class="fv-prof-grp" title="Профиль аудио-движка и кодека Opus">
+      <div class="fv-prof-grp" title="Профиль шумоподавления и кодека Opus">
         <button type="button" class="fv-pbtn ${net.prefs.profile === 'eco' ? 'active' : ''}" data-prof="eco">Эконом</button>
         <button type="button" class="fv-pbtn ${net.prefs.profile === 'standard' ? 'active' : ''}" data-prof="standard">Стандарт</button>
         <button type="button" class="fv-pbtn ${net.prefs.profile === 'max' ? 'active' : ''}" data-prof="max">HD 256k</button>
@@ -231,11 +248,8 @@
 
     const serverBoxHtml = serverCfgOpen ? `
       <div class="fv-form" style="padding:6px 8px;border-radius:10px;background:rgba(10,14,22,.5);border:1px solid var(--brd)">
-        <div style="font-size:10.5px;color:var(--muted);text-align:left">Свой PeerServer (пусто = облако PeerJS):</div>
-        <div class="fv-row">
-          <input type="text" class="fv-inp" id="fv-host" placeholder="peer.company.ru" value="${esc(net.prefs.customHost)}">
-          <input type="number" class="fv-inp" id="fv-port" style="max-width:68px" placeholder="443" value="${net.prefs.customPort || 443}">
-        </div>
+        <div style="font-size:10.5px;color:var(--muted);text-align:left">Свой WSS-трекер сигнализации (необязательно):</div>
+        <input type="text" class="fv-inp" id="fv-ws-url" placeholder="wss://example.com" value="${esc(net.prefs.customWsUrl)}">
       </div>
     ` : '';
 
@@ -244,33 +258,18 @@
       mainBodyHtml = `
         <div class="fv-form">
           <div class="fv-row">
-            <input type="text" class="fv-inp" id="fv-name" placeholder="Ваше имя (без регистрации)" value="${esc(net.prefs.userName)}">
-          </div>
-          <div class="fv-row">
-            <input type="text" class="fv-inp" id="fv-room" placeholder="Код комнаты (до 5 чел.)" value="${esc(net.prefs.roomCode)}">
-            <button type="button" class="fw-w-icon-btn" style="height:30px;width:30px" data-act="toggle-srv" title="Настроить свой сигнальный сервер">⚙</button>
+            <input type="text" class="fv-inp" id="fv-name" placeholder="Введите ваше имя..." value="${esc(net.prefs.userName)}">
+            <button type="button" class="fw-w-icon-btn" style="height:30px;width:30px" data-act="toggle-srv" title="Настроить свой сигнальный WSS">⚙</button>
           </div>
           ${serverBoxHtml}
           ${profilesHtml}
         </div>
-        <div style="font-size:11px;color:var(--muted);line-height:1.35;text-align:left">
-          P2P Mesh без медиасервера · При наложении 2 голосов включается плавное стерео-разведение.
+        <div style="font-size:11px;color:var(--muted);line-height:1.4;text-align:left">
+          Войдите в общий список, чтобы видеть коллег онлайн и подключаться к любому человеку в 1 клик (до 20 участников).
         </div>
       `;
     } else {
-      const peersListHtml = net.peers.length
-        ? net.peers.map((p) => `
-          <div class="fv-peer" data-peer-row="${esc(p.peerId)}">
-            <span style="font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
-              ${p.muted ? '🔇' : '🗣'} ${esc(p.name)}
-            </span>
-            <span style="font-size:10px;color:var(--muted);font-variant-numeric:tabular-nums" data-peer-pan="${esc(p.peerId)}">C</span>
-          </div>
-        `).join('')
-        : '<div style="font-size:11px;color:var(--muted);text-align:center;padding:8px 0">Вы первый в комнате. Передайте код коллегам.</div>';
-
-      mainBodyHtml = `
-        ${profilesHtml}
+      const stageHtml = inCall ? `
         <div class="fv-stage" data-role="pan-stage">
           <div class="fv-stage-hdr">
             <span>Стерео-сцена (L / R)</span>
@@ -280,7 +279,34 @@
             <div class="fv-pan-center"></div>
           </div>
         </div>
-        <div class="fv-peers">${peersListHtml}</div>
+      ` : '';
+
+      const usersHtml = net.directory.length
+        ? net.directory.map((u) => {
+          const isInMyCall = inCall && u.callId && u.callId === net.activeCallId;
+          const isBusy = !isInMyCall && Boolean(u.callId);
+          const pillText = isInMyCall
+            ? 'В беседе'
+            : isBusy
+              ? '🎙 Присоединиться'
+              : '📞 Поговорить';
+
+          return `
+            <div class="fv-user ${isInMyCall ? 'in-my-call' : isBusy ? 'busy' : ''}" data-user-id="${esc(u.peerId)}" title="${isInMyCall ? 'Вы сейчас общаетесь' : 'Нажмите, чтобы начать разговор'}">
+              <div class="fv-u-main">
+                <span class="fv-dot ${isInMyCall ? 'call' : 'on'}"></span>
+                <span class="fv-u-name">${u.muted ? '🔇 ' : ''}${esc(u.name)}</span>
+              </div>
+              <span class="fv-u-pill" data-user-pan="${esc(u.peerId)}">${pillText}</span>
+            </div>
+          `;
+        }).join('')
+        : '<div style="font-size:11.5px;color:var(--muted);text-align:center;padding:12px 6px">Вы в сети как <strong>' + esc(net.prefs.userName) + '</strong>.<br>Как только коллеги откроют чат, они появятся здесь.</div>';
+
+      mainBodyHtml = `
+        ${profilesHtml}
+        ${stageHtml}
+        <div class="fv-users">${usersHtml}</div>
         <pre class="fv-dbg" data-role="dbg-box" style="display:${debugOpen ? 'block' : 'none'}"></pre>
       `;
     }
@@ -291,70 +317,79 @@
         <div class="fv-full-ui" style="display:flex;flex-direction:column;gap:7px;flex:1;min-height:0">
           <div class="fv-status-bar">
             <div style="display:flex;align-items:center;gap:6px;min-width:0">
-              <span class="fv-dot ${isOnline ? 'on' : net.status === 'error' ? 'err' : ''}"></span>
+              <span class="fv-dot ${inCall ? 'call' : isOnline ? 'on' : net.status === 'error' ? 'err' : ''}"></span>
               <span style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">
-                ${isConn ? 'Подключение...' : isOnline ? `Комната: ${esc(net.prefs.roomCode)} (${net.peers.length + 1}/5)` : 'Готов к эфиру'}
+                ${isConn ? 'Подключение...' : inCall ? `В разговоре (${net.activePeers.length + 1}/20)` : isOnline ? `Онлайн: ${net.directory.length + 1} чел.` : 'Не в сети'}
               </span>
             </div>
             <div style="display:flex;gap:4px">
-              ${isOnline ? `<button type="button" class="fw-w-icon-btn" data-act="knock" title="Подать сигнал Тук-Тук">🔔</button>` : ''}
+              ${inCall ? `<button type="button" class="fw-w-icon-btn" data-act="knock" title="Подать сигнал Тук-Тук">🔔</button>` : ''}
               <button type="button" class="fw-w-icon-btn" data-act="toggle-dbg" title="Отладка VAD / WebRTC">📊</button>
             </div>
           </div>
           ${net.errorText ? `<div class="fv-err">${esc(net.errorText)}</div>` : ''}
-          ${knockHtml}
           ${mainBodyHtml}
         </div>
       </div>
     `;
 
-    // 4. Нижний футер карточки (Зона 3)
+    // 3. Нижний футер карточки (Зона 3)
     if (footEl) {
       if (!isOnline) {
         footEl.innerHTML = `
-          <button type="button" class="fw-btn-rest" style="flex:1;height:var(--btn-h);font-size:12px" data-act="join" ${isConn ? 'disabled' : ''}>
-            ${isConn ? '⏳ Вход в комнату...' : '🎙 Войти в голосовой чат'}
+          <button type="button" class="fw-btn-rest" style="flex:1;height:var(--btn-h);font-size:12px" data-act="go-online" ${isConn ? 'disabled' : ''}>
+            ${isConn ? '⏳ Вход в сеть...' : '🟢 Стать доступным'}
           </button>
         `;
-      } else {
+      } else if (inCall) {
         footEl.innerHTML = `
           <button type="button" class="${micMuted ? 'fw-btn-warn' : 'fw-btn-prim'}" style="flex:1;height:var(--btn-h);font-size:11.5px" data-act="mute">
             ${micMuted ? '🔇 Вкл. микрофон' : '🎙 Микрофон вкл.'}
           </button>
-          <button type="button" class="fw-btn-pomo" style="height:var(--btn-h);padding:0 12px;font-size:11.5px" data-act="leave">
-            Выйти
+          <button type="button" class="fw-btn-pomo" style="height:var(--btn-h);padding:0 12px;font-size:11.5px" data-act="hangup">
+            Завершить
+          </button>
+        `;
+      } else {
+        footEl.innerHTML = `
+          <button type="button" class="fw-btn-sec" style="flex:1;height:var(--btn-h);font-size:11.5px" data-act="go-offline">
+            Выйти из сети (${esc(net.prefs.userName)})
           </button>
         `;
       }
     }
 
-    // Привязка обработчиков
-    const bindJoin = () => {
+    // Обработчики событий
+    const handleGoOnline = () => {
       const nEl = bodyEl.querySelector('#fv-name');
-      const rEl = bodyEl.querySelector('#fv-room');
-      const hEl = bodyEl.querySelector('#fv-host');
-      const pEl = bodyEl.querySelector('#fv-port');
-      if (hEl) {
-        window.FlowVoiceNet?.updatePrefs?.({
-          customHost: hEl.value.trim(),
-          customPort: Number(pEl?.value) || 443
-        });
-      }
-      window.FlowVoiceNet?.joinRoom?.(nEl?.value || net.prefs.userName, rEl?.value || net.prefs.roomCode);
+      const wsEl = bodyEl.querySelector('#fv-ws-url');
+      if (wsEl) window.FlowVoiceNet?.updatePrefs?.({ customWsUrl: wsEl.value.trim() });
+      window.FlowVoiceNet?.goOnline?.(nEl?.value || net.prefs.userName);
     };
 
-    bodyEl.querySelectorAll('[data-act="quick-join"]').forEach((b) => { b.onclick = bindJoin; });
-    footEl?.querySelectorAll('[data-act="join"]').forEach((b) => { b.onclick = bindJoin; });
-    bodyEl.querySelectorAll('[data-act="mute"], [data-act="leave"]').forEach((b) => {
-      b.onclick = () => (b.dataset.act === 'mute' ? toggleMute() : window.FlowVoiceNet?.leaveRoom?.());
-    });
-    footEl?.querySelectorAll('[data-act="mute"], [data-act="leave"]').forEach((b) => {
-      b.onclick = () => (b.dataset.act === 'mute' ? toggleMute() : window.FlowVoiceNet?.leaveRoom?.());
+    bodyEl.querySelectorAll('[data-act="go-online"]').forEach((b) => { b.onclick = handleGoOnline; });
+    footEl?.querySelectorAll('[data-act="go-online"]').forEach((b) => { b.onclick = handleGoOnline; });
+    bodyEl.querySelector('#fv-name')?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') handleGoOnline();
     });
 
-    bodyEl.querySelector('[data-act="accept-call"]')?.addEventListener('click', () => window.FlowVoiceNet?.acceptIncomingCall?.());
-    bodyEl.querySelector('[data-act="reject-call"]')?.addEventListener('click', () => window.FlowVoiceNet?.rejectIncomingCall?.());
-    bodyEl.querySelector('[data-act="knock"]')?.addEventListener('click', () => window.FlowVoiceNet?.sendKnockToRoom?.());
+    bodyEl.querySelectorAll('[data-act="go-offline"]').forEach((b) => { b.onclick = () => window.FlowVoiceNet?.goOffline?.(); });
+    footEl?.querySelectorAll('[data-act="go-offline"]').forEach((b) => { b.onclick = () => window.FlowVoiceNet?.goOffline?.(); });
+
+    bodyEl.querySelectorAll('[data-act="hangup"]').forEach((b) => { b.onclick = () => window.FlowVoiceNet?.hangupCall?.(); });
+    footEl?.querySelectorAll('[data-act="hangup"]').forEach((b) => { b.onclick = () => window.FlowVoiceNet?.hangupCall?.(); });
+
+    bodyEl.querySelectorAll('[data-act="mute"]').forEach((b) => { b.onclick = toggleMute; });
+    footEl?.querySelectorAll('[data-act="mute"]').forEach((b) => { b.onclick = toggleMute; });
+
+    bodyEl.querySelectorAll('[data-user-id]').forEach((row) => {
+      row.onclick = () => {
+        if (row.classList.contains('in-my-call')) return;
+        window.FlowVoiceNet?.connectToUser?.(row.dataset.userId);
+      };
+    });
+
+    bodyEl.querySelector('[data-act="knock"]')?.addEventListener('click', () => window.FlowVoiceNet?.sendKnockToCall?.());
     bodyEl.querySelector('[data-act="toggle-dbg"]')?.addEventListener('click', () => {
       debugOpen = !debugOpen;
       if (debugOpen) window.FlowWorkspace?.expandWidget?.('voice-chat');
@@ -381,7 +416,7 @@
 
   window.FlowWorkspace?.registerWidget({
     id: 'voice-chat',
-    title: 'Осознанный чат (P2P Голос)',
+    title: 'Осознанный чат (Голос)',
     defaultSpan: 1,
     defaultVisible: true,
     minHeight: 140,
@@ -392,7 +427,7 @@
       render();
     },
     onToggle(isVisible) {
-      if (!isVisible) window.FlowVoiceNet?.leaveRoom?.();
+      if (!isVisible) window.FlowVoiceNet?.goOffline?.();
     }
   });
 })();
