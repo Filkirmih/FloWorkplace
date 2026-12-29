@@ -1,7 +1,7 @@
 /**
  * Модуль заботы о зрении «Глаза 20-20-20 + CV-трекер моргания» (health-eyes.js) — Часть 1/3
- * Полностью автономный режим: локальные модель (models/) и движок MediaPipe (vendor/).
- * Поддерживает выбор любой подключённой веб-камеры, каскадный фолбэк параметров и личную норму.
+ * Полностью автономный режим с каскадной инициализацией WASM (обход ModuleFactory not set),
+ * поддержкой любой веб-камеры и отслеживанием личной нормы моргания.
  */
 (() => {
   'use strict';
@@ -10,6 +10,7 @@
   const MODEL_LOCAL_PATH = './models/face_landmarker.task';
   const MEDIAPIPE_ESM_URL = './vendor/mediapipe/vision_bundle.mjs';
   const MEDIAPIPE_WASM_URL = './vendor/mediapipe/wasm';
+  const MEDIAPIPE_CDN_WASM = 'https://jsdelivr.net';
 
   // Ключевые точки век MediaPipe Face Mesh (478 точек) для расчёта Eye Aspect Ratio (EAR)
   const LEFT_EYE = { top: 159, bottom: 145, left: 33, right: 133 };
@@ -470,6 +471,14 @@
     return `Ошибка камеры [${name || 'Error'}]${detail}. Проверьте подключение и разрешения.`;
   }
 
+  function mapEngineError(err) {
+    const msg = err?.message || String(err || 'Неизвестная ошибка');
+    if (msg.includes('ModuleFactory')) {
+      return 'Ошибка загрузки WASM-движка MediaPipe (ModuleFactory not set). Проверьте наличие интернета или обновите файлы в vendor/mediapipe/wasm/.';
+    }
+    return `Ошибка запуска нейросети зрения: ${msg}`;
+  }
+
   async function refreshVideoDevices(activeStream = null) {
     if (!navigator.mediaDevices?.enumerateDevices) return [];
     try {
@@ -509,7 +518,6 @@
       });
     }
 
-    // Универсальные профили без жёстких ограничений min frameRate и facingMode
     attempts.push({
       video: { width: { ideal: 640 }, height: { ideal: 480 } },
       audio: false
@@ -525,14 +533,12 @@
         return await navigator.mediaDevices.getUserMedia(constraints);
       } catch (err) {
         lastErr = err;
-        // Если пользователь явно запретил доступ или работает без HTTPS — дальше не перебираем
         if (err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError' || err?.name === 'SecurityError') {
           throw err;
         }
       }
     }
 
-    // Если камера по умолчанию не запустилась (например, виртуальная камера), перебираем все доступные камеры
     const devs = await refreshVideoDevices();
     for (const dev of devs) {
       if (!dev.deviceId || dev.deviceId === preferredDeviceId) continue;
@@ -575,26 +581,65 @@
 
   async function initFaceLandmarker() {
     if (faceLandmarker) return faceLandmarker;
-    const vision = await import(/* @vite-ignore */ MEDIAPIPE_ESM_URL);
-    const { FilesetResolver, FaceLandmarker } = vision;
-    const filesetResolver = await FilesetResolver.forVisionTasks(MEDIAPIPE_WASM_URL);
 
+    let vision = null;
     try {
-      faceLandmarker = await FaceLandmarker.createFromOptions(filesetResolver, {
-        baseOptions: { modelAssetPath: MODEL_LOCAL_PATH, delegate: 'GPU' },
-        runningMode: 'VIDEO',
-        numFaces: 1
-      });
-      currentDelegate = 'GPU';
-    } catch (gpuErr) {
-      faceLandmarker = await FaceLandmarker.createFromOptions(filesetResolver, {
-        baseOptions: { modelAssetPath: MODEL_LOCAL_PATH, delegate: 'CPU' },
-        runningMode: 'VIDEO',
-        numFaces: 1
-      });
-      currentDelegate = 'CPU';
+      vision = await import(/* @vite-ignore */ MEDIAPIPE_ESM_URL);
+    } catch (e) {
+      vision = await import(/* @vite-ignore */ 'https://jsdelivr.net');
     }
-    return faceLandmarker;
+
+    const { FilesetResolver, FaceLandmarker } = vision;
+    const baseDir = new URL(MEDIAPIPE_WASM_URL, window.location.href).href.replace(/\/$/, '');
+
+    // Каскад конфигураций WASM: обходит баг ModuleFactory not set. на Windows 7, мобильных CPU и старых сборках
+    const candidates = [
+      {
+        fileset: {
+          wasmLoaderPath: `${baseDir}/vision_wasm_internal.js`,
+          wasmBinaryPath: `${baseDir}/vision_wasm_internal.wasm`
+        },
+        delegates: ['GPU', 'CPU']
+      },
+      {
+        fileset: {
+          wasmLoaderPath: `${baseDir}/vision_wasm_nosimd_internal.js`,
+          wasmBinaryPath: `${baseDir}/vision_wasm_nosimd_internal.wasm`
+        },
+        delegates: ['CPU']
+      },
+      {
+        fileset: async () => FilesetResolver.forVisionTasks(MEDIAPIPE_CDN_WASM),
+        delegates: ['GPU', 'CPU']
+      }
+    ];
+
+    let lastErr = null;
+    for (const cand of candidates) {
+      let resolvedFileset = null;
+      try {
+        resolvedFileset = typeof cand.fileset === 'function' ? await cand.fileset() : cand.fileset;
+      } catch (fsErr) {
+        lastErr = fsErr;
+        continue;
+      }
+
+      for (const del of cand.delegates) {
+        try {
+          faceLandmarker = await FaceLandmarker.createFromOptions(resolvedFileset, {
+            baseOptions: { modelAssetPath: MODEL_LOCAL_PATH, delegate: del },
+            runningMode: 'VIDEO',
+            numFaces: 1
+          });
+          currentDelegate = del;
+          return faceLandmarker;
+        } catch (err) {
+          lastErr = err;
+        }
+      }
+    }
+
+    throw lastErr || new Error('ModuleFactory not set.');
   }
 
   function startAutoCalibration(silent = false) {
@@ -757,15 +802,12 @@
 
     const targetDevId = typeof overrideDeviceId === 'string' ? overrideDeviceId : state.selectedDeviceId;
     cvLoading = true;
-    setCvMessage('Поиск и запуск веб-камеры...', 'info');
+    setCvMessage('Подключение веб-камеры...', 'info');
     renderPane();
 
+    // Этап 1: сначала открываем камеру и запускаем видеопоток
     try {
-      const streamPromise = acquireUniversalCameraStream(targetDevId);
-      const modelPromise = initFaceLandmarker();
-      const [stream] = await Promise.all([streamPromise, modelPromise]);
-      mediaStream = stream;
-
+      mediaStream = await acquireUniversalCameraStream(targetDevId);
       await refreshVideoDevices(mediaStream);
 
       const video = paneEl?.querySelector('#fwe-video');
@@ -773,32 +815,48 @@
       video.srcObject = mediaStream;
       await video.play();
       await waitForVideoFrameReady(video, 4500);
-
-      cvActive = true;
-      cvLoading = false;
-      lastVideoTime = -1;
-      closedFrameStreak = 0;
-      isCurrentlyBlinking = false;
-      adaptiveOpenEar = 0;
-      baselineEyeWidthPx = 0;
-      prevEar = 0;
-      earHistory = [];
-      facePresentSecInMinute = 0;
-      if (!sessionStartTs) sessionStartTs = Date.now();
-
-      startAutoCalibration(true);
-      setCvMessage('', '');
-      renderPane();
-      runDetectionLoop();
-      timerWorker?.postMessage({ cmd: 'cv_start' });
-    } catch (err) {
+    } catch (camErr) {
       cvLoading = false;
       cvActive = false;
       stopCameraTracks();
       await refreshVideoDevices();
-      setCvMessage(mapCameraError(err), 'err');
+      setCvMessage(mapCameraError(camErr), 'err');
       renderPane();
+      return;
     }
+
+    // Этап 2: камера уже работает — инициализируем нейросеть MediaPipe FaceLandmarker
+    setCvMessage('Загрузка локальной модели зрения...', 'info');
+    renderPane();
+
+    try {
+      await initFaceLandmarker();
+    } catch (engineErr) {
+      cvLoading = false;
+      cvActive = false;
+      stopCameraTracks();
+      setCvMessage(mapEngineError(engineErr), 'err');
+      renderPane();
+      return;
+    }
+
+    cvActive = true;
+    cvLoading = false;
+    lastVideoTime = -1;
+    closedFrameStreak = 0;
+    isCurrentlyBlinking = false;
+    adaptiveOpenEar = 0;
+    baselineEyeWidthPx = 0;
+    prevEar = 0;
+    earHistory = [];
+    facePresentSecInMinute = 0;
+    if (!sessionStartTs) sessionStartTs = Date.now();
+
+    startAutoCalibration(true);
+    setCvMessage('', '');
+    renderPane();
+    runDetectionLoop();
+    timerWorker?.postMessage({ cmd: 'cv_start' });
   }
 
   function stopCameraTracks() {
@@ -894,7 +952,7 @@
 
     if (autoInfoEl) {
       autoInfoEl.textContent = cvActive
-        ? `EAR: ${state.earThreshold.toFixed(2)} · ${state.minBlinkFrames === 2 ? '🌙 Темно' : '☀️ Светло'}`
+        ? `EAR: ${state.earThreshold.toFixed(2)} · ${state.minBlinkFrames === 2 ? '🌙 Темно' : '☀️ Светло'} · ${currentDelegate}`
         : 'Автонастройка при запуске';
     }
 
@@ -1408,6 +1466,7 @@
     getMetrics() {
       return {
         cvActive,
+        delegate: currentDelegate,
         selectedDeviceId: state.selectedDeviceId,
         availableCameras: videoDevices.length,
         blinkAlertMode: state.blinkAlertMode,
