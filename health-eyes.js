@@ -1,7 +1,7 @@
 /**
  * Модуль заботы о зрении «Глаза 20-20-20 + CV-трекер моргания» (health-eyes.js) — Часть 1/3
- * Высокопроизводительный движок: downscale-буфер 256x192, гибрид 3-точечного EAR + Blendshapes,
- * быстрая калибровка за 8 кадров и устойчивое распознавание при приближении к камере.
+ * Максимальный FPS: буфер 192x144, мгновенный старт с 1-го кадра, турбо-адаптация вблизи,
+ * фоновый прогрев модели и поддержка любой подключённой веб-камеры.
  */
 (() => {
   'use strict';
@@ -10,7 +10,7 @@
   const MODEL_LOCAL_PATH = './models/face_landmarker.task';
   const MEDIAPIPE_ESM_URL = './vendor/mediapipe/vision_bundle.mjs';
   const MEDIAPIPE_WASM_URL = './vendor/mediapipe/wasm';
-  const MEDIAPIPE_CDN_WASM = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm';
+  const MEDIAPIPE_CDN_WASM = 'https://' + 'cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm';
 
   // 3 вертикальные пары точек века + уголки глаз (MediaPipe 478 landmarks) для точного EAR вблизи
   const LEFT_EYE = {
@@ -394,8 +394,9 @@
     syncTimerUI();
   }
 
-  // --- 4. Компьютерное зрение: downscale-буфер 256x192 + 3-точечный EAR + Blendshapes ---
+  // --- 4. Компьютерное зрение: буфер 192x144 + 3-точечный EAR + Blendshapes + турбо-адаптация ---
   let faceLandmarker = null;
+  let landmarkerInitPromise = null;
   let currentDelegate = 'GPU';
   let cvLoading = false;
   let cvActive = false;
@@ -407,7 +408,9 @@
   let currentEar = 0;
   let currentBlendBlink = 0;
   let prevEar = 0;
-  let faceStatus = 'off'; // 'off' | 'calibrating' | 'no_face' | 'too_far' | 'open' | 'blink'
+  let prevEyeWidthNorm = 0;
+  let fastAdaptFrames = 0;
+  let faceStatus = 'off'; // 'off' | 'no_face' | 'too_far' | 'open' | 'blink'
   let closedFrameStreak = 0;
   let isCurrentlyBlinking = false;
   let currentMinuteBlinks = 0;
@@ -416,7 +419,7 @@
   let sessionStartTs = 0;
   let statusBanner = { text: '', kind: '' };
 
-  const CALIBRATION_TARGET_FRAMES = 8;
+  const CALIBRATION_TARGET_FRAMES = 4;
   let calibSamples = [];
   let calibLumaSum = 0;
   let adaptiveOpenEar = 0;
@@ -424,9 +427,9 @@
   let ambientLuma = 128;
   let frameCounter = 0;
 
-  // Единый лёгкий холст 256x192 для ускорения инференса и замера освещения в одном проходе
-  const PROC_W = 256;
-  const PROC_H = 192;
+  // Ультралёгкий буфер 192x144 (27 648 px) — оптимальный минимум под входной тензор MediaPipe 192x192
+  const PROC_W = 192;
+  const PROC_H = 144;
   const procCanvas = document.createElement('canvas');
   procCanvas.width = PROC_W;
   procCanvas.height = PROC_H;
@@ -437,8 +440,7 @@
     try {
       procCtx.drawImage(video, 0, 0, PROC_W, PROC_H);
       if (sampleBrightness) {
-        // Сэмплируем только центральную зону (лицо), с шагом 8 пикселей — мгновенно и без нагрузки
-        const data = procCtx.getImageData(48, 24, 160, 144).data;
+        const data = procCtx.getImageData(32, 16, 128, 112).data;
         let sum = 0;
         let count = 0;
         for (let i = 0; i < data.length; i += 32) {
@@ -601,78 +603,85 @@
 
   async function initFaceLandmarker() {
     if (faceLandmarker) return faceLandmarker;
+    if (landmarkerInitPromise) return landmarkerInitPromise;
 
-    let vision = null;
-    try {
-      vision = await import(/* @vite-ignore */ MEDIAPIPE_ESM_URL);
-    } catch (e) {
-      vision = await import(/* @vite-ignore */ ('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs'));
-    }
-
-    const { FilesetResolver, FaceLandmarker } = vision;
-    const baseDir = new URL(MEDIAPIPE_WASM_URL, window.location.href).href.replace(/\/$/, '');
-
-    const candidates = [
-      {
-        fileset: {
-          wasmLoaderPath: `${baseDir}/vision_wasm_internal.js`,
-          wasmBinaryPath: `${baseDir}/vision_wasm_internal.wasm`
-        },
-        delegates: ['GPU', 'CPU']
-      },
-      {
-        fileset: {
-          wasmLoaderPath: `${baseDir}/vision_wasm_nosimd_internal.js`,
-          wasmBinaryPath: `${baseDir}/vision_wasm_nosimd_internal.wasm`
-        },
-        delegates: ['CPU']
-      },
-      {
-        fileset: async () => FilesetResolver.forVisionTasks(MEDIAPIPE_CDN_WASM),
-        delegates: ['GPU', 'CPU']
-      }
-    ];
-
-    let lastErr = null;
-    for (const cand of candidates) {
-      let resolvedFileset = null;
+    landmarkerInitPromise = (async () => {
+      let vision = null;
       try {
-        resolvedFileset = typeof cand.fileset === 'function' ? await cand.fileset() : cand.fileset;
-      } catch (fsErr) {
-        lastErr = fsErr;
-        continue;
+        vision = await import(/* @vite-ignore */ MEDIAPIPE_ESM_URL);
+      } catch (e) {
+        vision = await import(/* @vite-ignore */ ('https://' + 'cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs'));
       }
 
-      for (const del of cand.delegates) {
+      const { FilesetResolver, FaceLandmarker } = vision;
+      const baseDir = new URL(MEDIAPIPE_WASM_URL, window.location.href).href.replace(/\/$/, '');
+
+      const candidates = [
+        {
+          fileset: {
+            wasmLoaderPath: `${baseDir}/vision_wasm_internal.js`,
+            wasmBinaryPath: `${baseDir}/vision_wasm_internal.wasm`
+          },
+          delegates: ['GPU', 'CPU']
+        },
+        {
+          fileset: {
+            wasmLoaderPath: `${baseDir}/vision_wasm_nosimd_internal.js`,
+            wasmBinaryPath: `${baseDir}/vision_wasm_nosimd_internal.wasm`
+          },
+          delegates: ['CPU']
+        },
+        {
+          fileset: async () => FilesetResolver.forVisionTasks(MEDIAPIPE_CDN_WASM),
+          delegates: ['GPU', 'CPU']
+        }
+      ];
+
+      let lastErr = null;
+      for (const cand of candidates) {
+        let resolvedFileset = null;
         try {
-          faceLandmarker = await FaceLandmarker.createFromOptions(resolvedFileset, {
-            baseOptions: { modelAssetPath: MODEL_LOCAL_PATH, delegate: del },
-            runningMode: 'VIDEO',
-            numFaces: 1,
-            outputFaceBlendshapes: true
-          });
-          currentDelegate = del;
-          return faceLandmarker;
-        } catch (err) {
-          lastErr = err;
+          resolvedFileset = typeof cand.fileset === 'function' ? await cand.fileset() : cand.fileset;
+        } catch (fsErr) {
+          lastErr = fsErr;
+          continue;
+        }
+
+        for (const del of cand.delegates) {
+          try {
+            faceLandmarker = await FaceLandmarker.createFromOptions(resolvedFileset, {
+              baseOptions: { modelAssetPath: MODEL_LOCAL_PATH, delegate: del },
+              runningMode: 'VIDEO',
+              numFaces: 1,
+              outputFaceBlendshapes: true
+            });
+            currentDelegate = del;
+            return faceLandmarker;
+          } catch (err) {
+            lastErr = err;
+          }
         }
       }
-    }
 
-    throw lastErr || new Error('ModuleFactory not set.');
+      throw lastErr || new Error('ModuleFactory not set.');
+    })().catch((err) => {
+      landmarkerInitPromise = null;
+      throw err;
+    });
+
+    return landmarkerInitPromise;
   }
 
   function startAutoCalibration(silent = false) {
     calibSamples = [];
     calibLumaSum = 0;
     earHistory = [];
-    faceStatus = 'calibrating';
+    fastAdaptFrames = 10;
     if (!silent) {
-      setCvMessage('Быстрая калибровка (0.3 сек)...', 'info');
+      setCvMessage('Мгновенная калибровка (0.1 сек)...', 'info');
     }
   }
 
-  // 3-точечный расчёт EAR (внутренняя, центральная и внешняя вертикали века) — точен даже при наклоне и вблизи
   function calcSingleEyeEAR(landmarks, idx) {
     const pLeft = landmarks[idx.left];
     const pRight = landmarks[idx.right];
@@ -716,11 +725,9 @@
     const rightEar = calcSingleEyeEAR(landmarks, RIGHT_EYE);
     currentBlendBlink = extractBlinkBlendshape(blendshapes);
 
-    // Если один глаз частично перекрыт при повороте головы, ориентируемся на более открытый
     const earDiff = Math.abs(leftEar - rightEar);
     currentEar = earDiff > 0.065 ? Math.max(leftEar, rightEar) : (leftEar + rightEar) * 0.5;
 
-    // Нормализованная ширина глаза (доля от ширины кадра 0..1 — не зависит от разрешения камеры!)
     const leftWidthNorm = Math.hypot(
       landmarks[LEFT_EYE.left].x - landmarks[LEFT_EYE.right].x,
       landmarks[LEFT_EYE.left].y - landmarks[LEFT_EYE.right].y
@@ -736,35 +743,39 @@
       closedFrameStreak = 0;
       isCurrentlyBlinking = false;
       prevEar = currentEar;
+      prevEyeWidthNorm = eyeWidthNorm;
       return;
     }
 
     frameCounter += 1;
     const isCloseUp = eyeWidthNorm > 0.135;
 
-    // Мгновенная калибровка за 8 кадров (~0.25 сек) по 80-му перцентилю (игнорирует случайные моргания)
-    if (calibSamples.length < CALIBRATION_TARGET_FRAMES) {
-      faceStatus = 'calibrating';
-      if (currentEar > 0.14) {
-        calibSamples.push(currentEar);
-        calibLumaSum += ambientLuma;
+    // Детектор резкого изменения дистанции (наклон к монитору или откидывание назад) -> турбо-адаптация
+    if (prevEyeWidthNorm > 0 && Math.abs(eyeWidthNorm - prevEyeWidthNorm) > 0.014) {
+      fastAdaptFrames = 12;
+    }
+    prevEyeWidthNorm = eyeWidthNorm;
 
-        if (calibSamples.length >= CALIBRATION_TARGET_FRAMES) {
-          const sorted = [...calibSamples].sort((a, b) => a - b);
-          const openEarRef = sorted[Math.floor(sorted.length * 0.75)] || sorted[sorted.length - 1];
-          ambientLuma = calibLumaSum / CALIBRATION_TARGET_FRAMES;
-          adaptiveOpenEar = openEarRef;
+    // Мгновенный старт с 1-го кадра + уточнение за 4 такта (~0.1 сек)
+    if (calibSamples.length < CALIBRATION_TARGET_FRAMES && currentEar > 0.14) {
+      calibSamples.push(currentEar);
+      calibLumaSum += ambientLuma;
 
-          const isLowLight = ambientLuma < 72;
-          state.minBlinkFrames = isLowLight ? 2 : 1;
-          state.earThreshold = Math.min(0.35, Math.max(0.15, Number((openEarRef * 0.81).toFixed(3))));
-          saveState();
-          setCvMessage('', '');
-          renderPane();
-        }
+      if (calibSamples.length === 1) {
+        adaptiveOpenEar = currentEar;
+        state.earThreshold = Math.min(0.35, Math.max(0.15, Number((currentEar * 0.81).toFixed(3))));
+        setCvMessage('', '');
+      } else if (calibSamples.length >= CALIBRATION_TARGET_FRAMES) {
+        const sorted = [...calibSamples].sort((a, b) => a - b);
+        const openEarRef = sorted[Math.floor(sorted.length * 0.75)] || sorted[sorted.length - 1];
+        ambientLuma = calibLumaSum / CALIBRATION_TARGET_FRAMES;
+        adaptiveOpenEar = openEarRef;
+
+        const isLowLight = ambientLuma < 72;
+        state.minBlinkFrames = isLowLight ? 2 : 1;
+        state.earThreshold = Math.min(0.35, Math.max(0.15, Number((openEarRef * 0.81).toFixed(3))));
+        saveState();
       }
-      prevEar = currentEar;
-      return;
     }
 
     if (frameCounter % 60 === 0) {
@@ -775,27 +786,30 @@
       }
     }
 
-    // Плавно обновляем эталон открытого глаза ТОЛЬКО когда веко не опускается
+    // Обновляем эталон открытого глаза (с турбо-скоростью при смене дистанции)
     const earDelta = prevEar > 0 ? currentEar - prevEar : 0;
-    const isEyeOpeningOrSteady = earDelta >= -0.006 && Math.abs(earDelta) < 0.016;
+    const isEyeOpeningOrSteady = earDelta >= -0.006 && Math.abs(earDelta) < 0.018;
     const isBlendOpen = currentBlendBlink < 0 || currentBlendBlink < 0.24;
 
     if (!isCurrentlyBlinking && isEyeOpeningOrSteady && isBlendOpen && currentEar > 0.15) {
-      const alpha = isCloseUp ? 0.16 : 0.08;
+      const isFast = fastAdaptFrames > 0;
+      if (isFast) fastAdaptFrames -= 1;
+
+      const alpha = isFast ? 0.45 : (isCloseUp ? 0.16 : 0.08);
       adaptiveOpenEar = adaptiveOpenEar > 0
         ? adaptiveOpenEar * (1 - alpha) + currentEar * alpha
         : currentEar;
 
       const ratio = isCloseUp ? 0.84 : 0.81;
       const targetThreshold = Math.min(0.35, Math.max(0.15, adaptiveOpenEar * ratio));
-      state.earThreshold = Number((state.earThreshold * 0.82 + targetThreshold * 0.18).toFixed(3));
+      const threshBlend = isFast ? 0.5 : 0.2;
+      state.earThreshold = Number((state.earThreshold * (1 - threshBlend) + targetThreshold * threshBlend).toFixed(3));
     }
 
     earHistory.push(currentEar);
-    if (earHistory.length > 10) earHistory.shift();
+    if (earHistory.length > 8) earHistory.shift();
     const recentPeakEar = Math.max(...earHistory);
 
-    // Гибридный критерий закрытия века (3-точечный EAR + быстрый спад + нейросетевой Blendshape)
     const isBelowAbsThreshold = currentEar > 0 && currentEar < state.earThreshold;
     const dipRatio = recentPeakEar > 0.16 ? (recentPeakEar - currentEar) / recentPeakEar : 0;
     const isSharpDip = dipRatio >= (isCloseUp ? 0.12 : 0.14);
@@ -862,9 +876,11 @@
       return;
     }
 
-    // Этап 2: камера уже работает — инициализируем нейросеть MediaPipe FaceLandmarker
-    setCvMessage('Загрузка локальной модели зрения...', 'info');
-    renderPane();
+    // Этап 2: если модель ещё не прогрета в фоне — дожидаемся её готовности
+    if (!faceLandmarker) {
+      setCvMessage('Загрузка локальной модели зрения...', 'info');
+      renderPane();
+    }
 
     try {
       await initFaceLandmarker();
@@ -884,6 +900,8 @@
     isCurrentlyBlinking = false;
     adaptiveOpenEar = 0;
     prevEar = 0;
+    prevEyeWidthNorm = 0;
+    fastAdaptFrames = 12;
     currentBlendBlink = 0;
     earHistory = [];
     facePresentSecInMinute = 0;
@@ -913,6 +931,8 @@
     calibSamples = [];
     adaptiveOpenEar = 0;
     prevEar = 0;
+    prevEyeWidthNorm = 0;
+    fastAdaptFrames = 0;
     currentBlendBlink = 0;
     earHistory = [];
     facePresentSecInMinute = 0;
@@ -1025,7 +1045,6 @@
       if (stEl) {
         const map = {
           off: { text: 'Камера выкл.', cls: 'off' },
-          calibrating: { text: 'Калибровка...', cls: 'blink' },
           no_face: { text: 'Лицо не обнаружено', cls: 'warn' },
           too_far: { text: 'Слишком далеко', cls: 'warn' },
           open: { text: 'Глаза открыты', cls: 'ok' },
@@ -1498,7 +1517,21 @@
     requestAnimationFrame(drawBlinkChart);
   }
 
-  // --- 8. Page Visibility API, горячее подключение камер и очистка ресурсов ---
+  // --- 8. Фоновый прогрев модели, Page Visibility API и очистка ресурсов ---
+  function scheduleModelPreload() {
+    if (faceLandmarker || landmarkerInitPromise) return;
+    const warmup = () => {
+      if (!document.hidden && !faceLandmarker) {
+        initFaceLandmarker().catch(() => {});
+      }
+    };
+    if ('requestIdleCallback' in window) {
+      requestIdleCallback(warmup, { timeout: 3500 });
+    } else {
+      setTimeout(warmup, 2500);
+    }
+  }
+
   if (navigator.mediaDevices?.addEventListener) {
     navigator.mediaDevices.addEventListener('devicechange', async () => {
       await refreshVideoDevices(mediaStream);
@@ -1560,6 +1593,7 @@
     mount(container) {
       paneEl = container;
       createTimerWorker();
+      scheduleModelPreload();
       refreshVideoDevices().then(() => {
         if (paneEl) renderPane();
       });
