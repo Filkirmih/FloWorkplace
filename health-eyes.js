@@ -1,7 +1,7 @@
 /**
  * Модуль заботы о зрении «Глаза 20-20-20 + CV-трекер моргания» (health-eyes.js) — Часть 1/3
- * Объединяет быстрый CV-трекер моргания (192x144 CPU + ImageCapture) и красивый полноэкранный
- * canvas-тренажёр для глаз (Точка, Восьмёрка ∞, 3D-фокус Вдаль-вблизь, Палминг).
+ * Объединяет быстрый CV-трекер моргания (192x144 CPU + ImageCapture) и полноэкранный
+ * canvas-тренажёр для глаз (Плавное слежение, Восьмёрка ∞, 3D-фокус Вдаль-вблизь, Палминг).
  */
 (() => {
   'use strict';
@@ -30,11 +30,11 @@
 
   const EXERCISES = [
     {
-      id: 'dot',
-      label: 'Точка',
-      title: 'Прослеживание точки по периметру',
-      durationSec: 20,
-      desc: 'Не поворачивая голову, плавно следите взглядом за светящейся сферой по периметру экрана.'
+      id: 'pursuit',
+      label: 'Слежение',
+      title: 'Плавное слежение (Smooth Pursuit)',
+      durationSec: 25,
+      desc: 'Не поворачивая голову, плавно ведите взгляд за сферой по непредсказуемой траектории с переменной скоростью.'
     },
     {
       id: 'eight',
@@ -389,7 +389,7 @@
     timerPhase = 'breaking';
     breakRemainingSec = BREAK_DURATION_SEC;
     if (state.autoStartExercise) {
-      startExercise(activeExerciseId || 'dot', BREAK_DURATION_SEC, true);
+      startExercise(activeExerciseId || 'pursuit', BREAK_DURATION_SEC, true);
     }
     syncTimerUI();
   }
@@ -1189,12 +1189,13 @@
   }
 
   // --- 6. Полноэкранный canvas-тренажёр для глаз в фирменном стиле (4 режима) ---
-  let activeExerciseId = 'dot';
+  let activeExerciseId = 'pursuit';
   let exerciseRunning = false;
   let exerciseElapsedSec = 0;
-  let exerciseTotalSec = 20;
+  let exerciseTotalSec = 25;
   let exerciseRaf = 0;
   let exerciseLastFrameMs = 0;
+  let pursuitSeed = Math.random() * 50;
 
   let miniCanvas = null;
   let miniCtx = null;
@@ -1241,6 +1242,17 @@
     drawSceneInto(fsCanvas, fsCtx, performance.now(), true);
   }
 
+  // Непредсказуемая гармоническая траектория с переменной скоростью (Smooth Pursuit)
+  function getPursuitPoint(timeSec, cx, cy, rx, ry, seed) {
+    const u = timeSec * 1.05 + seed + 0.45 * Math.sin(timeSec * 0.62) + 0.24 * Math.cos(timeSec * 1.18);
+    const nx = 0.56 * Math.sin(u) + 0.30 * Math.sin(u * 2.37 + 0.9) + 0.14 * Math.cos(u * 3.71);
+    const ny = 0.54 * Math.sin(u * 1.73 + 0.4) + 0.31 * Math.cos(u * 2.89) + 0.15 * Math.sin(u * 4.13);
+    return {
+      x: cx + nx * rx,
+      y: cy + ny * ry
+    };
+  }
+
   function drawSceneInto(targetCanvas, targetCtx, nowMs, isFullscreen) {
     if (!targetCanvas || !targetCtx) return;
     const rect = targetCanvas.getBoundingClientRect();
@@ -1256,7 +1268,7 @@
     const cy = h * 0.5;
     const t = exerciseRunning ? exerciseElapsedSec : (nowMs * 0.001);
 
-    // Направляющие перекрестия как в прежнем дизайне
+    // Фирменные направляющие перекрестия
     targetCtx.strokeStyle = isFullscreen ? 'rgba(104, 184, 142, 0.12)' : 'rgba(104, 184, 142, 0.08)';
     targetCtx.lineWidth = 1;
     targetCtx.beginPath();
@@ -1285,33 +1297,24 @@
       }
     };
 
-    if (activeExerciseId === 'dot') {
-      const padX = isFullscreen ? w * 0.10 : w * 0.12;
-      const padY = isFullscreen ? h * 0.14 : h * 0.18;
-      const boxW = w - padX * 2;
-      const boxH = h - padY * 2;
+    if (activeExerciseId === 'pursuit') {
+      const rx = isFullscreen ? w * 0.43 : w * 0.39;
+      const ry = isFullscreen ? h * 0.38 : h * 0.36;
 
-      targetCtx.strokeStyle = isFullscreen ? 'rgba(104, 184, 142, 0.22)' : 'rgba(104, 184, 142, 0.16)';
-      targetCtx.lineWidth = isFullscreen ? 2 : 1.4;
-      targetCtx.strokeRect(padX, padY, boxW, boxH);
-
-      const phase = ((t * 0.15) % 1 + 1) % 1;
-      let ox = cx;
-      let oy = cy;
-      if (phase < 0.25) {
-        ox = padX + (phase / 0.25) * boxW;
-        oy = padY;
-      } else if (phase < 0.5) {
-        ox = padX + boxW;
-        oy = padY + ((phase - 0.25) / 0.25) * boxH;
-      } else if (phase < 0.75) {
-        ox = padX + boxW - ((phase - 0.5) / 0.25) * boxW;
-        oy = padY + boxH;
-      } else {
-        ox = padX;
-        oy = padY + boxH - ((phase - 0.75) / 0.25) * boxH;
+      // Светящийся шлейф траектории из 14 точек затухания
+      const trailSteps = 14;
+      for (let i = trailSteps; i >= 1; i--) {
+        const pastPt = getPursuitPoint(t - i * 0.045, cx, cy, rx, ry, pursuitSeed);
+        const k = 1 - i / (trailSteps + 1);
+        const trR = (isFullscreen ? 14 : 7) * k;
+        targetCtx.fillStyle = `rgba(56, 189, 248, ${(k * k * 0.28).toFixed(3)})`;
+        targetCtx.beginPath();
+        targetCtx.arc(pastPt.x, pastPt.y, Math.max(1.5, trR), 0, Math.PI * 2);
+        targetCtx.fill();
       }
-      drawOrb(ox, oy, isFullscreen ? 20 : 10, 'rgba(104, 184, 142, 0.98)', 'rgba(56, 189, 248, 0.42)');
+
+      const curPt = getPursuitPoint(t, cx, cy, rx, ry, pursuitSeed);
+      drawOrb(curPt.x, curPt.y, isFullscreen ? 20 : 10.5, 'rgba(104, 184, 142, 0.98)', 'rgba(56, 189, 248, 0.45)');
     } else if (activeExerciseId === 'eight') {
       const rx = isFullscreen ? w * 0.41 : w * 0.36;
       const ry = isFullscreen ? h * 0.34 : h * 0.32;
@@ -1360,7 +1363,6 @@
       const rad = minR + depthCurve * (maxR - minR);
       drawOrb(cx, cy, rad, 'rgba(104, 184, 142, 0.95)', 'rgba(56, 189, 248, 0.35)');
     } else {
-      // Палминг — глубокий отдых в темноте с мягким успокаивающим ореолом
       targetCtx.fillStyle = 'rgba(4, 7, 13, 0.84)';
       targetCtx.fillRect(0, 0, w, h);
       const baseR = isFullscreen ? 36 : 15;
@@ -1371,8 +1373,8 @@
   function getExerciseCueText() {
     const ex = EXERCISES.find((x) => x.id === activeExerciseId) || EXERCISES[0];
     if (!exerciseRunning) return ex.title;
-    if (activeExerciseId === 'dot') {
-      return 'Плавно ведите взглядом за светящейся сферой по периметру';
+    if (activeExerciseId === 'pursuit') {
+      return 'Плавно ведите взглядом за сферой, не поворачивая голову 👁';
     }
     if (activeExerciseId === 'eight') {
       return 'Плавно ведите взглядом за сферой по всему экрану ∞';
@@ -1439,6 +1441,7 @@
     activeExerciseId = ex.id;
     exerciseTotalSec = customDurationSec || ex.durationSec;
     exerciseElapsedSec = 0;
+    pursuitSeed = Math.random() * 50;
     exerciseRunning = true;
     exerciseLastFrameMs = performance.now();
 
@@ -1830,6 +1833,7 @@
       btn.onclick = () => {
         if (exerciseRunning) stopExercise(false);
         activeExerciseId = btn.dataset.exId;
+        pursuitSeed = Math.random() * 50;
         renderPane();
       };
     });
