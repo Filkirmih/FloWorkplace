@@ -1,6 +1,7 @@
 /**
- * Ядро таймеров «Поток» и «Помидоро» (timer.js)
- * Управляет вкладками режимов, звуковым синтезатором (белый шум и сигналы), автоприглушением, WakeLock и журналом сессий.
+ * Ядро таймеров «Поток» и «Помидоро» (timer.js) — Часть 1/2
+ * Звуковой движок (AudioWorklet водопад/дождь, живая волна громкости, гонг/чаша с лимитером)
+ * и динамический фавикон вкладки браузера.
  */
 (() => {
   'use strict';
@@ -15,295 +16,526 @@
   let footEl = null;
   let confirmModalEl = null;
 
-  // --- Состояние звука и синтезатора (с автоприглушением и LFO-модуляцией) ---
+  // --- 1. Динамическая цветная иконка на вкладке браузера (Favicon) ---
+  const iconCache = {};
+  const FAV_PALETTES = {
+    work: ['#6d5dfc', '#a29bfe', '#ffffff'],
+    rest: ['#2ecc71', '#68b88e', '#eafff3'],
+    warn: ['#e5c05b', '#f39c12', '#fff8e1'],
+    crit: ['#e06c75', '#ff7675', '#ffecee']
+  };
+
+  function makeFaviconData(palette) {
+    const c = document.createElement('canvas');
+    c.width = c.height = 64;
+    const x = c.getContext('2d');
+    if (!x) return '';
+    x.fillStyle = '#181a1f';
+    x.beginPath();
+    x.roundRect(0, 0, 64, 64, 16);
+    x.fill();
+    const g = x.createLinearGradient(8, 56, 56, 8);
+    g.addColorStop(0, palette[0]);
+    g.addColorStop(0.55, palette[1]);
+    g.addColorStop(1, palette[2]);
+    x.strokeStyle = g;
+    x.shadowColor = palette[0];
+    x.shadowBlur = 6;
+    [[23, 2.6, 0.85], [17, 3, 1], [11.5, 2.4, 0.8]].forEach(([r, w, a]) => {
+      x.globalAlpha = a;
+      x.lineWidth = w;
+      x.beginPath();
+      x.arc(32, 32, r, 0, Math.PI * 2);
+      x.stroke();
+    });
+    return c.toDataURL('image/png');
+  }
+
+  for (const k in FAV_PALETTES) {
+    iconCache[k] = makeFaviconData(FAV_PALETTES[k]);
+  }
+
+  let favLink = document.getElementById('initFav') || document.querySelector("link[rel*='icon']");
+  if (!favLink) {
+    favLink = document.createElement('link');
+    favLink.rel = 'icon';
+    document.head.appendChild(favLink);
+  }
+  let lastIconKey = '';
+
+  function setFavicon(mode) {
+    const k = iconCache[mode] ? mode : 'work';
+    if (k !== lastIconKey && iconCache[k]) {
+      lastIconKey = k;
+      favLink.type = 'image/png';
+      favLink.href = iconCache[k];
+    }
+  }
+  setFavicon('work');
+
+  // --- 2. Звуковой движок (AudioWorklet + живые волны + лимитер сигналов) ---
+  const BG_BASE_GAIN = { brown: 0.34, rain: 0.28, drone: 0.075 };
+
   let ac = null;
+  let bgBusNode = null;
+  let duckGainNode = null;
+  let signalBusNode = null;
+  let signalLimiterNode = null;
+  let workletLoaded = false;
+  let workletLoadPromise = null;
+
   let noiseType = 'none';
   let signalType = 'gong';
   let noiseVol = 0.5;
   let signalVol = 0.8;
-  let masterGain = null;
-  let duckGain = null;
-  let bgGain = null;
-  let bgSubGain = null;
-  let bgNodes = [];
+
+  let activeBg = null;
+  const closingSessions = new Set();
   let duckRestoreTimer = null;
   let previewTimer = null;
-  let schedTimers = [];
-  let manualTimers = [];
-  let lastMatchedDeadline = 0;
+  let audioSleepTimer = null;
+  let manualSignalNodes = [];
+  let scheduledSignalNodes = [];
+  let scheduledDeadlineMs = 0;
   let wakeLock = null;
   let sleepTimer = null;
 
-  const NOISE_SUB_LEVELS = {
-    brown: 0.42, // Водопад
-    rain:  0.55, // Дождь
-    drone: 0.34  // Эмбиент
-  };
-
-  function calcNoiseGain(vol) {
-    const v = Math.max(0, Math.min(1, vol));
-    return Math.pow(v, 2) * 0.55;
-  }
-
-  function calcSignalGain(vol) {
-    const v = Math.max(0, Math.min(1, vol));
-    return Math.pow(v, 1.6) * 0.52;
-  }
-
-  function ensureAudio() {
-    const Ctx = window.AudioContext || window.webkitAudioContext;
-    if (!Ctx) return null;
+  function wakeAudio() {
+    clearTimeout(audioSleepTimer);
     if (!ac) {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return null;
       ac = new Ctx();
-      masterGain = ac.createGain();
-      masterGain.gain.setValueAtTime(1.0, ac.currentTime);
-      masterGain.connect(ac.destination);
 
-      duckGain = ac.createGain();
-      duckGain.gain.setValueAtTime(1.0, ac.currentTime);
-      duckGain.connect(masterGain);
+      duckGainNode = ac.createGain();
+      duckGainNode.gain.setValueAtTime(1.0, ac.currentTime);
+      duckGainNode.connect(ac.destination);
+
+      bgBusNode = ac.createGain();
+      bgBusNode.gain.setValueAtTime(0.85, ac.currentTime);
+      bgBusNode.connect(duckGainNode);
+
+      // Компрессор-лимитер для глубокого, плотного звучания гонга и поющей чаши без перегруза
+      signalLimiterNode = ac.createDynamicsCompressor();
+      signalLimiterNode.threshold.setValueAtTime(-6, ac.currentTime);
+      signalLimiterNode.knee.setValueAtTime(3, ac.currentTime);
+      signalLimiterNode.ratio.setValueAtTime(20, ac.currentTime);
+      signalLimiterNode.attack.setValueAtTime(0.002, ac.currentTime);
+      signalLimiterNode.release.setValueAtTime(0.12, ac.currentTime);
+
+      signalBusNode = ac.createGain();
+      signalBusNode.gain.setValueAtTime(2.6, ac.currentTime);
+      signalBusNode.connect(signalLimiterNode);
+      signalLimiterNode.connect(ac.destination);
     }
     if (ac.state === 'suspended') ac.resume().catch(() => {});
     return ac;
   }
 
-  function wakeAudio() {
-    ensureAudio();
+  function scheduleAudioSleep(delayMs = 1500) {
+    clearTimeout(audioSleepTimer);
+    audioSleepTimer = setTimeout(() => {
+      if (!activeBg && !closingSessions.size && !manualSignalNodes.length &&
+          !scheduledSignalNodes.length && ac && ac.state === 'running') {
+        ac.suspend().catch(() => {});
+      }
+    }, delayMs);
   }
 
-  // Плавное приглушение фонового шума при сигналах, голосе и активном медиаплеере
   function duckBg(holdMs = 2000, targetLevel = 0.16) {
-    const ctx = ensureAudio();
-    if (!ctx || !duckGain) return;
+    const ctx = wakeAudio();
+    if (!ctx || !duckGainNode) return;
     clearTimeout(duckRestoreTimer);
     const now = ctx.currentTime;
-    duckGain.gain.cancelScheduledValues(now);
-    duckGain.gain.setTargetAtTime(Math.max(0.05, targetLevel), now, 0.08);
+    duckGainNode.gain.cancelScheduledValues(now);
+    duckGainNode.gain.setTargetAtTime(Math.max(0.05, targetLevel), now, 0.08);
     duckRestoreTimer = setTimeout(() => {
-      if (!ac || !duckGain) return;
+      if (!ac || !duckGainNode) return;
       const mediaActive = Boolean(window.FlowMedia?.isAnyPlaying?.());
-      const restoreTo = mediaActive ? 0.38 : 1.0;
-      duckGain.gain.setTargetAtTime(restoreTo, ac.currentTime, 0.28);
+      duckGainNode.gain.setTargetAtTime(mediaActive ? 0.38 : 1.0, ac.currentTime, 0.28);
     }, holdMs);
   }
 
   function syncBgWithMedia() {
-    if (!ac || !duckGain) return;
+    if (!ac || !duckGainNode) return;
     const mediaActive = Boolean(window.FlowMedia?.isAnyPlaying?.());
-    duckGain.gain.setTargetAtTime(mediaActive ? 0.38 : 1.0, ac.currentTime, 0.35);
+    duckGainNode.gain.setTargetAtTime(mediaActive ? 0.38 : 1.0, ac.currentTime, 0.35);
   }
 
-  function clearScheduledSignal() {
-    schedTimers.forEach((id) => clearTimeout(id));
-    schedTimers = [];
-  }
+  function ensureNoiseWorklet() {
+    if (workletLoaded) return Promise.resolve(true);
+    if (workletLoadPromise) return workletLoadPromise;
+    if (!ac || !ac.audioWorklet) return Promise.resolve(false);
 
-  function clearManualSignal() {
-    manualTimers.forEach((id) => clearTimeout(id));
-    manualTimers = [];
-  }
-
-  function triggerTone(volMult = 1) {
-    const ctx = ensureAudio();
-    if (!ctx || signalVol <= 0.01) return;
-    duckBg(1800, 0.14);
-    window.FlowWorkspace?.emit('media:duck', { hold: 2000 });
-    window.FlowMedia?.duck?.(2000);
-    window.FlowRadio?.duck?.(2000);
-
-    const v = Math.min(0.65, calcSignalGain(signalVol) * volMult);
-    const dest = masterGain || ctx.destination;
-    const now = ctx.currentTime + 0.02;
-
-    if (signalType === 'bowl') {
-      [293.66, 440, 587.33].forEach((f, idx) => {
-        const osc = ctx.createOscillator();
-        const g = ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(f, now);
-        g.gain.setValueAtTime(0.0001, now);
-        g.gain.linearRampToValueAtTime(v / (idx + 1), now + 0.08);
-        g.gain.exponentialRampToValueAtTime(0.0001, now + 1.4);
-        osc.connect(g);
-        g.connect(dest);
-        osc.start(now);
-        osc.stop(now + 1.45);
-      });
-    } else if (signalType === 'chime') {
-      [523.25, 659.25, 783.99, 1046.5].forEach((f, idx) => {
-        const osc = ctx.createOscillator();
-        const g = ctx.createGain();
-        osc.type = 'triangle';
-        osc.frequency.setValueAtTime(f, now + idx * 0.14);
-        g.gain.setValueAtTime(0.0001, now + idx * 0.14);
-        g.gain.linearRampToValueAtTime(v * 0.85, now + idx * 0.14 + 0.03);
-        g.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.14 + 0.55);
-        osc.connect(g);
-        g.connect(dest);
-        osc.start(now + idx * 0.14);
-        osc.stop(now + idx * 0.14 + 0.6);
-      });
-    } else if (signalType === 'pulse') {
-      for (let i = 0; i < 3; i++) {
-        const osc = ctx.createOscillator();
-        const g = ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(660, now + i * 0.22);
-        g.gain.setValueAtTime(0.0001, now + i * 0.22);
-        g.gain.linearRampToValueAtTime(v * 0.9, now + i * 0.22 + 0.02);
-        g.gain.exponentialRampToValueAtTime(0.0001, now + i * 0.22 + 0.15);
-        osc.connect(g);
-        g.connect(dest);
-        osc.start(now + i * 0.22);
-        osc.stop(now + i * 0.22 + 0.18);
+    const code = `
+      class FlowNoiseProcessor extends AudioWorkletProcessor {
+        constructor(o) {
+          super();
+          this.mode = (o.processorOptions && o.processorOptions.mode) || 'brown';
+          this.last = 0;
+          this.b0 = this.b1 = this.b2 = this.b3 = this.b4 = this.b5 = this.b6 = 0;
+          this.alive = true;
+          this.port.onmessage = e => { if (e.data === 'stop') this.alive = false; };
+        }
+        process(i, o) {
+          if (!this.alive) return false;
+          const out = o[0][0];
+          if (!out) return true;
+          if (this.mode === 'brown') {
+            for (let k = 0; k < out.length; k++) {
+              const w = Math.random() * 2 - 1;
+              this.last = (this.last + 0.035 * w) / 1.035;
+              out[k] = this.last * 2.4 + w * 0.025;
+            }
+          } else {
+            for (let k = 0; k < out.length; k++) {
+              const w = Math.random() * 2 - 1;
+              this.b0 = 0.99886 * this.b0 + w * 0.0555179;
+              this.b1 = 0.99332 * this.b1 + w * 0.0750759;
+              this.b2 = 0.96900 * this.b2 + w * 0.1538520;
+              this.b3 = 0.86650 * this.b3 + w * 0.3104856;
+              this.b4 = 0.55000 * this.b4 + w * 0.5329522;
+              this.b5 = -0.7616 * this.b5 - w * 0.0168980;
+              out[k] = (this.b0 + this.b1 + this.b2 + this.b3 + this.b4 + this.b5 + this.b6 + w * 0.5362) * 0.07;
+              this.b6 = w * 0.115926;
+            }
+          }
+          return true;
+        }
       }
+      registerProcessor('flow-noise-processor', FlowNoiseProcessor);
+    `;
+    const u = URL.createObjectURL(new Blob([code], { type: 'application/javascript' }));
+    workletLoadPromise = ac.audioWorklet.addModule(u).then(() => {
+      URL.revokeObjectURL(u);
+      workletLoaded = true;
+      return true;
+    }).catch(() => {
+      URL.revokeObjectURL(u);
+      workletLoadPromise = null;
+      return false;
+    });
+    return workletLoadPromise;
+  }
+
+  function createFallbackStreamNode(type) {
+    const p = ac.createScriptProcessor(4096, 0, 1);
+    if (type === 'brown') {
+      let l = 0;
+      p.onaudioprocess = (e) => {
+        const o = e.outputBuffer.getChannelData(0);
+        for (let i = 0; i < o.length; i++) {
+          const w = Math.random() * 2 - 1;
+          l = (l + 0.035 * w) / 1.035;
+          o[i] = l * 2.4 + w * 0.025;
+        }
+      };
     } else {
-      // gong
-      [196.0, 293.66, 392.0].forEach((f, idx) => {
-        const osc = ctx.createOscillator();
-        const g = ctx.createGain();
-        osc.type = idx === 0 ? 'triangle' : 'sine';
-        osc.frequency.setValueAtTime(f, now);
-        g.gain.setValueAtTime(0.0001, now);
-        g.gain.linearRampToValueAtTime(v / (idx * 0.6 + 1), now + 0.04);
-        g.gain.exponentialRampToValueAtTime(0.0001, now + 1.15);
-        osc.connect(g);
-        g.connect(dest);
-        osc.start(now);
-        osc.stop(now + 1.2);
-      });
+      let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+      p.onaudioprocess = (e) => {
+        const o = e.outputBuffer.getChannelData(0);
+        for (let i = 0; i < o.length; i++) {
+          const w = Math.random() * 2 - 1;
+          b0 = 0.99886 * b0 + w * 0.0555179;
+          b1 = 0.99332 * b1 + w * 0.0750759;
+          b2 = 0.96900 * b2 + w * 0.1538520;
+          b3 = 0.86650 * b3 + w * 0.3104856;
+          b4 = 0.55000 * b4 + w * 0.5329522;
+          b5 = -0.7616 * b5 - w * 0.0168980;
+          o[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362) * 0.07;
+          b6 = w * 0.115926;
+        }
+      };
     }
+    return p;
   }
 
-  function playSignal(delaySec = 0, isScheduled = false) {
-    if (!isScheduled || delaySec <= 0) {
-      triggerTone(1);
-      return;
+  function nextWaveLevel(cur, step = 0.35) {
+    let n = Math.random();
+    if (Math.abs(n - cur) < step) {
+      n = cur >= 0.5
+        ? Math.random() * Math.max(0, cur - step)
+        : Math.min(1, cur + step) + Math.random() * (1 - Math.min(1, cur + step));
     }
-    clearScheduledSignal();
-    const targetTs = Date.now() + delaySec * 1000;
-    const tid = setTimeout(() => {
-      lastMatchedDeadline = targetTs;
-      triggerTone(1);
-    }, Math.max(0, delaySec * 1000));
-    schedTimers.push(tid);
+    return n;
   }
 
-  function isDeadlineMatched(nowTs) {
-    return lastMatchedDeadline > 0 && Math.abs(nowTs - lastMatchedDeadline) < 2500;
+  function scheduleWaveEnvelope(s) {
+    if (!s || s.stopping || !ac || !s.waveGain) return;
+    const now = ac.currentTime;
+    if (s.waveEndTime && s.waveEndTime - now > 900) return;
+    const g = s.waveGain.gain;
+    let t, cur;
+    if (s.waveEndTime && s.waveEndTime > now) {
+      t = s.waveEndTime;
+      cur = s.waveLastLevel;
+    } else {
+      g.cancelScheduledValues(now);
+      t = now;
+      cur = s.waveLastLevel;
+    }
+    const horizon = now + 2700;
+    while (t < horizon) {
+      const dur = 15 + Math.random() * 75;
+      const nxt = nextWaveLevel(cur, 0.35);
+      const steps = Math.max(8, Math.ceil(dur * 2));
+      const curve = new Float32Array(steps + 1);
+      for (let i = 0; i <= steps; i++) {
+        const u = i / steps;
+        const ease = 0.5 - 0.5 * Math.cos(Math.PI * u);
+        const lv = cur + (nxt - cur) * ease;
+        curve[i] = Math.max(0.00001, lv * lv);
+      }
+      g.setValueCurveAtTime(curve, t, dur);
+      t += dur;
+      cur = nxt;
+    }
+    s.waveEndTime = t;
+    s.waveLastLevel = cur;
   }
 
+  function destroyBgSession(s) {
+    clearTimeout(s.stopTimer);
+    closingSessions.delete(s);
+    if (s.streamNode) {
+      try { s.streamNode.port.postMessage('stop'); } catch (e) {}
+      try { s.streamNode.onaudioprocess = null; } catch (e) {}
+      try { s.streamNode.disconnect(); } catch (e) {}
+    }
+    s.nodes.forEach((n) => {
+      try { n.stop(); } catch (e) {}
+      try { n.disconnect(); } catch (e) {}
+    });
+    [s.waveGain, s.userGain, s.fadeGain].forEach((g) => {
+      if (g) try { g.disconnect(); } catch (e) {}
+    });
+    scheduleAudioSleep(1500);
+  }
   function stopBg(fadeSec = 0.45) {
     clearTimeout(previewTimer);
-    if (!ac || !bgGain) {
-      bgNodes.forEach((n) => { try { n.stop?.(); n.disconnect?.(); } catch (e) {} });
-      bgNodes = [];
-      bgSubGain = null;
+    previewTimer = null;
+    closingSessions.forEach(destroyBgSession);
+    if (!activeBg) {
+      scheduleAudioSleep(1500);
       return;
     }
-    const g = bgGain;
-    const sub = bgSubGain;
-    const nodes = [...bgNodes];
-    bgGain = null;
-    bgSubGain = null;
-    bgNodes = [];
-    try {
-      const t = ac.currentTime;
-      g.gain.cancelScheduledValues(t);
-      g.gain.setValueAtTime(Math.max(0.0001, g.gain.value), t);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + fadeSec);
-      setTimeout(() => {
-        nodes.forEach((n) => { try { n.stop?.(); n.disconnect?.(); } catch (e) {} });
-        try { sub?.disconnect(); g.disconnect(); } catch (e) {}
-      }, fadeSec * 1000 + 60);
-    } catch (e) {}
+    const s = activeBg;
+    activeBg = null;
+    s.stopping = true;
+    closingSessions.add(s);
+
+    if (ac && s.fadeGain) {
+      const now = ac.currentTime;
+      const d = Math.max(0.12, fadeSec);
+      s.fadeGain.gain.cancelScheduledValues(now);
+      s.fadeGain.gain.setValueAtTime(s.fadeGain.gain.value, now);
+      s.fadeGain.gain.linearRampToValueAtTime(0.00001, now + d);
+      s.stopTimer = setTimeout(() => destroyBgSession(s), (d + 0.05) * 1000);
+    } else {
+      destroyBgSession(s);
+    }
   }
 
-  function startBg(fadeSec = 0.65) {
-    stopBg(0.18);
-    if (noiseType === 'none' || noiseVol <= 0.01) return;
-    const ctx = ensureAudio();
-    if (!ctx) return;
-
-    const envGain = ctx.createGain();
-    const subGain = ctx.createGain();
-    const targetGain = calcNoiseGain(noiseVol);
-    const subLevel = NOISE_SUB_LEVELS[noiseType] ?? 0.45;
-
-    envGain.gain.setValueAtTime(0.0001, ctx.currentTime);
-    envGain.gain.linearRampToValueAtTime(Math.max(0.0001, targetGain), ctx.currentTime + fadeSec);
-    subGain.gain.setValueAtTime(subLevel, ctx.currentTime);
-
-    subGain.connect(envGain);
-    envGain.connect(duckGain || masterGain || ctx.destination);
-    bgGain = envGain;
-    bgSubGain = subGain;
-    syncBgWithMedia();
-
-    if (noiseType === 'drone') {
-      [110, 164.81, 220].forEach((freq) => {
-        const osc = ctx.createOscillator();
-        const lp = ctx.createBiquadFilter();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(freq, ctx.currentTime);
-        lp.type = 'lowpass';
-        lp.frequency.setValueAtTime(320, ctx.currentTime);
-        osc.connect(lp);
-        lp.connect(subGain);
-        osc.start();
-        bgNodes.push(osc, lp);
-      });
+  async function startBg(fadeSec = 0.6) {
+    stopBg(0.25);
+    if (noiseType === 'none' || noiseVol <= 0.005) {
+      scheduleAudioSleep(1500);
       return;
     }
+    wakeAudio();
+    if (!ac) return;
 
-    const bufSize = ctx.sampleRate * 3;
-    const buffer = ctx.createBuffer(1, bufSize, ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    let lastOut = 0;
-    for (let i = 0; i < bufSize; i++) {
-      const white = Math.random() * 2 - 1;
-      if (noiseType === 'brown') {
-        data[i] = (lastOut + 0.02 * white) / 1.02;
-        lastOut = data[i];
-        data[i] *= 2.8;
-      } else {
-        data[i] = white * 0.48;
+    const now = ac.currentTime;
+    const base = BG_BASE_GAIN[noiseType] || 0;
+    const wg = ac.createGain();
+    const ug = ac.createGain();
+    const fg = ac.createGain();
+    const iw = 0.8 + Math.random() * 0.2;
+
+    wg.gain.setValueAtTime(iw * iw, now);
+    ug.gain.setValueAtTime(Math.max(0.00001, base * noiseVol), now);
+    fg.gain.setValueAtTime(0.00001, now);
+    fg.gain.linearRampToValueAtTime(1, now + Math.max(0.2, fadeSec));
+
+    wg.connect(ug);
+    ug.connect(fg);
+    fg.connect(bgBusNode);
+    syncBgWithMedia();
+
+    const s = {
+      type: noiseType,
+      waveGain: wg,
+      userGain: ug,
+      fadeGain: fg,
+      streamNode: null,
+      nodes: [],
+      stopping: false,
+      waveEndTime: 0,
+      waveLastLevel: iw,
+      stopTimer: null
+    };
+    activeBg = s;
+    scheduleWaveEnvelope(s);
+
+    if (noiseType === 'brown' || noiseType === 'rain') {
+      const ok = await ensureNoiseWorklet();
+      if (activeBg !== s || s.stopping) {
+        destroyBgSession(s);
+        return;
       }
+      const sn = ok
+        ? new AudioWorkletNode(ac, 'flow-noise-processor', {
+            numberOfInputs: 0,
+            numberOfOutputs: 1,
+            outputChannelCount: [1],
+            processorOptions: { mode: noiseType }
+          })
+        : createFallbackStreamNode(noiseType);
+
+      const hp = ac.createBiquadFilter();
+      const lp = ac.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.setValueAtTime(noiseType === 'rain' ? 260 : 140, ac.currentTime);
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(noiseType === 'rain' ? 2400 : 950, ac.currentTime);
+
+      sn.connect(hp);
+      hp.connect(lp);
+      lp.connect(wg);
+      s.streamNode = sn;
+      s.nodes.push(hp, lp);
+    } else if (noiseType === 'drone') {
+      [261.63, 392.0, 523.25].forEach((fr) => {
+        const o = ac.createOscillator();
+        o.type = 'sine';
+        o.frequency.setValueAtTime(fr, now);
+        o.connect(wg);
+        o.start(now);
+        s.nodes.push(o);
+      });
     }
-
-    const src = ctx.createBufferSource();
-    src.buffer = buffer;
-    src.loop = true;
-
-    const filter = ctx.createBiquadFilter();
-    filter.type = noiseType === 'rain' ? 'bandpass' : 'lowpass';
-    filter.frequency.setValueAtTime(noiseType === 'rain' ? 1050 : 360, ctx.currentTime);
-    if (noiseType === 'rain') filter.Q.setValueAtTime(0.85, ctx.currentTime);
-
-    // Мягкая живая волна громкости (LFO), чтобы шум дышал как настоящий водопад/дождь
-    const lfo = ctx.createOscillator();
-    const lfoDepth = ctx.createGain();
-    lfo.type = 'sine';
-    lfo.frequency.setValueAtTime(noiseType === 'rain' ? 0.14 : 0.09, ctx.currentTime);
-    lfoDepth.gain.setValueAtTime(subLevel * 0.16, ctx.currentTime);
-    lfo.connect(lfoDepth);
-    lfoDepth.connect(subGain.gain);
-    lfo.start();
-
-    src.connect(filter);
-    filter.connect(subGain);
-    src.start();
-    bgNodes.push(src, filter, lfo, lfoDepth);
   }
 
   function previewBg(keepCheckFn) {
-    startBg(0.35);
+    startBg(0.4);
     clearTimeout(previewTimer);
     previewTimer = setTimeout(() => {
-      if (!keepCheckFn || !keepCheckFn()) stopBg(0.5);
-    }, 2400);
+      if (!keepCheckFn || !keepCheckFn()) stopBg(0.45);
+    }, 2500);
   }
-  // --- Журнал сессий дня ---
+
+  function stopSignalNodeList(list) {
+    list.forEach(({ osc, gain }) => {
+      try { osc.onended = null; } catch (e) {}
+      try {
+        if (ac) {
+          const now = ac.currentTime;
+          gain.gain.cancelScheduledValues(now);
+          gain.gain.setValueAtTime(Math.max(0.00001, gain.gain.value), now);
+          gain.gain.linearRampToValueAtTime(0.000001, now + 0.03);
+          osc.stop(now + 0.04);
+        } else {
+          osc.stop();
+        }
+      } catch (e) {}
+      setTimeout(() => {
+        try { osc.disconnect(); } catch (e) {}
+        try { gain.disconnect(); } catch (e) {}
+      }, 60);
+    });
+  }
+
+  function clearManualSignal() {
+    if (manualSignalNodes.length) {
+      stopSignalNodeList(manualSignalNodes);
+      manualSignalNodes = [];
+    }
+  }
+
+  function clearScheduledSignal() {
+    if (scheduledSignalNodes.length) {
+      stopSignalNodeList(scheduledSignalNodes);
+      scheduledSignalNodes = [];
+    }
+    scheduledDeadlineMs = 0;
+  }
+
+  function playSignal(delaySec = 0, sched = false) {
+    if (!sched && previewTimer) stopBg(0.2);
+    sched ? clearScheduledSignal() : clearManualSignal();
+    if (signalVol <= 0) return;
+
+    if (delaySec <= 0.05) {
+      duckBg(1800, 0.14);
+      window.FlowWorkspace?.emit('media:duck', { hold: 2200 });
+      window.FlowMedia?.duck?.(2200);
+      window.FlowRadio?.duck?.(2200);
+    }
+
+    wakeAudio();
+    if (!ac) return;
+
+    const bt = ac.currentTime + Math.max(0, delaySec);
+    const sc = signalVol * signalVol;
+    const cr = [];
+
+    const trig = (fr, tp, off, amp, att, dur) => {
+      const o = ac.createOscillator();
+      const g = ac.createGain();
+      const t = bt + off;
+      const a = Math.max(0.05, att);
+      const re = t + dur;
+
+      o.type = tp;
+      o.frequency.setValueAtTime(fr, t);
+      g.gain.setValueAtTime(0.00001, t);
+      g.gain.linearRampToValueAtTime(Math.max(0.0001, amp * sc), t + a);
+      g.gain.exponentialRampToValueAtTime(0.0001, re);
+      g.gain.linearRampToValueAtTime(0.000001, re + 0.04);
+
+      o.connect(g);
+      g.connect(signalBusNode);
+      const en = { osc: o, gain: g };
+      cr.push(en);
+
+      o.onended = () => {
+        if (sched) scheduledSignalNodes = scheduledSignalNodes.filter((x) => x !== en);
+        else manualSignalNodes = manualSignalNodes.filter((x) => x !== en);
+        try { o.disconnect(); } catch (e) {}
+        try { g.disconnect(); } catch (e) {}
+        if (!manualSignalNodes.length && !scheduledSignalNodes.length && !activeBg) {
+          scheduleAudioSleep(1500);
+        }
+      };
+      o.start(t);
+      o.stop(re + 0.06);
+    };
+
+    if (signalType === 'gong') {
+      [220, 277.18, 329.63, 440].forEach((f, i) => trig(f, 'sine', i * 0.14, 0.24, 0.08, 2.8));
+    } else if (signalType === 'bowl') {
+      [[174, 0.42, 5], [175.4, 0.28, 4.8], [478.5, 0.18, 3.4], [922, 0.08, 2]].forEach(
+        ([f, a, d]) => trig(f, 'sine', 0, a, 0.18, d)
+      );
+    } else if (signalType === 'chime') {
+      [659.25, 783.99, 987.77, 1318.5].forEach((f, i) => trig(f, 'sine', i * 0.2, 0.28, 0.05, 1.6));
+    } else if (signalType === 'pulse') {
+      [0, 0.36, 0.72].forEach((o) => trig(440, 'sine', o, 0.38, 0.05, 0.32));
+    }
+
+    if (sched) {
+      scheduledSignalNodes = cr;
+      scheduledDeadlineMs = Date.now() + Math.max(0, delaySec) * 1000;
+    } else {
+      manualSignalNodes = cr;
+    }
+  }
+
+  function isDeadlineMatched(nowTs) {
+    return scheduledDeadlineMs > 0 && Math.abs(nowTs - scheduledDeadlineMs) < 1200;
+  }
+
+  // --- 3. Журнал сессий дня ---
   function getTodayTag() {
     const d = new Date();
     return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
@@ -369,7 +601,14 @@
     const now = new Date();
     const tm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
     const id = 'sess_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5);
-    sessionLogs.unshift({ id, mode, workSec: Math.max(0, workSec), restSec: Math.max(0, restSec), restPending: Boolean(restPending), tm });
+    sessionLogs.unshift({
+      id,
+      mode,
+      workSec: Math.max(0, workSec),
+      restSec: Math.max(0, restSec),
+      restPending: Boolean(restPending),
+      tm
+    });
     saveLogs();
     renderAllLogs();
     return id;
@@ -390,7 +629,7 @@
     renderAllLogs();
   }
 
-  // --- WakeLock, уведомления и палитра ---
+  // --- 4. WakeLock, уведомления, вкладки и экспорт FlowTimerCore ---
   async function setWakeLock(enable) {
     if (!('wakeLock' in navigator)) return;
     try {
@@ -410,14 +649,18 @@
 
   function sendNotif(lvl, title, body) {
     if (!('Notification' in window) || Notification.permission !== 'granted') return;
+    const icon = lvl === 1 ? iconCache.rest : lvl === 2 ? iconCache.warn : iconCache.crit;
     try {
-      const n = new Notification(title, { body, tag: 'flow-anchor-' + lvl, renotify: true });
+      const n = new Notification(title, { body, icon, tag: 'flow-anchor-' + lvl, renotify: true });
       n.onclick = () => { window.focus(); n.close(); };
     } catch (e) {}
   }
 
-  function setFavicon() {}
-  function keepWave() { document.body.classList.remove('paused-anim', 'bg-sleep'); }
+  function keepWave() {
+    document.body.classList.remove('paused-anim', 'bg-sleep');
+    if (activeBg) scheduleWaveEnvelope(activeBg);
+  }
+
   function scheduleSleep(delayMs = 2000) {
     clearTimeout(sleepTimer);
     sleepTimer = setTimeout(() => {
@@ -427,7 +670,10 @@
 
   function paintSlider(el, pct, color) {
     if (!el) return;
-    el.style.setProperty('--track-bg', `linear-gradient(to right,${color} 0%,${color} ${pct}%,rgba(255,255,255,.35) ${pct}%,rgba(255,255,255,.35) 100%)`);
+    el.style.setProperty(
+      '--track-bg',
+      `linear-gradient(to right,${color} 0%,${color} ${pct}%,rgba(255,255,255,.35) ${pct}%,rgba(255,255,255,.35) 100%)`
+    );
   }
 
   function formatTime(ms) {
@@ -437,7 +683,6 @@
     return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
   }
 
-  // --- Управление вкладками «Поток» и «Помидоро» ---
   function showSwitchConfirm(info, onConfirm) {
     if (!confirmModalEl) {
       confirmModalEl = document.createElement('div');
@@ -591,9 +836,12 @@
     getNoiseVol: () => noiseVol,
     setNoiseVol: (v) => {
       noiseVol = Math.max(0, Math.min(1, v));
-      if (bgGain && ac) {
-        const g = Math.max(0.0001, calcNoiseGain(noiseVol));
-        bgGain.gain.setTargetAtTime(g, ac.currentTime, 0.04);
+      if (activeBg && activeBg.userGain && ac) {
+        activeBg.userGain.gain.setTargetAtTime(
+          Math.max(0.00001, (BG_BASE_GAIN[activeBg.type] || 0) * noiseVol),
+          ac.currentTime,
+          0.04
+        );
       }
     },
     getSignalVol: () => signalVol,
