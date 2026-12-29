@@ -9,13 +9,19 @@
   const STORAGE_KEY = 'flow_voice_net_v1';
   const MAX_SLOTS = 5;
   const PEERJS_URLS = [
+    './vendor/peerjs/peerjs.min.js',
     'https://unpkg.com',
-    'https://jsdelivr.net'
+    'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js'
   ];
 
   // Бесплатные STUN Google + публичный TURN turn.evan-brass.net для обхода сложных NAT
   const DEFAULT_ICE_SERVERS = [
-    { urls: ['stun:google.com', 'stun:google.com'] },
+    {
+      urls: [
+        'stun:google.com',
+        'stun:google.com'
+      ]
+    },
     {
       urls: [
         'turn:turn.evan-brass.net',
