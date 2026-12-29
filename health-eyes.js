@@ -10,7 +10,7 @@
   const MODEL_LOCAL_PATH = './models/face_landmarker.task';
   const MEDIAPIPE_ESM_URL = './vendor/mediapipe/vision_bundle.mjs';
   const MEDIAPIPE_WASM_URL = './vendor/mediapipe/wasm';
-  const MEDIAPIPE_CDN_WASM = 'https://' + 'cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm';
+  const MEDIAPIPE_CDN_WASM = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm';
 
   // 3 вертикальные пары точек века + уголки глаз (MediaPipe 478 landmarks) для точного EAR вблизи
   const LEFT_EYE = {
@@ -631,7 +631,7 @@
       try {
         vision = await import(/* @vite-ignore */ MEDIAPIPE_ESM_URL);
       } catch (e) {
-        vision = await import(/* @vite-ignore */ ('https://' + 'cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs'));
+        vision = await import(/* @vite-ignore */ ('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs'));
       }
 
       const { FilesetResolver, FaceLandmarker } = vision;
@@ -1038,7 +1038,7 @@
 
   function runDetectionLoop() {
     if (!cvActive) return;
-    if (!document.hidden) {
+    if (!document.hidden && !fsModal) {
       detectSingleFrame();
     }
     rafId = requestAnimationFrame(runDetectionLoop);
@@ -1195,13 +1195,97 @@
   let exerciseTotalSec = 25;
   let exerciseRaf = 0;
   let exerciseLastFrameMs = 0;
-  let pursuitSeed = Math.random() * 50;
 
   let miniCanvas = null;
   let miniCtx = null;
   let fsModal = null;
   let fsCanvas = null;
   let fsCtx = null;
+
+  // Гладкий генератор траектории на кубических сплайнах Catmull-Rom с инерцией и шлейфом
+  const pursuitState = {
+    waypoints: [],
+    segIdx: 0,
+    segProgress: 0,
+    trail: []
+  };
+
+  function makeNextWaypoint(prevPt) {
+    let nx = 0.15 + Math.random() * 0.70;
+    let ny = 0.16 + Math.random() * 0.68;
+    if (prevPt) {
+      let tries = 0;
+      while (Math.hypot(nx - prevPt.x, ny - prevPt.y) < 0.36 && tries < 8) {
+        nx = 0.14 + Math.random() * 0.72;
+        ny = 0.15 + Math.random() * 0.70;
+        tries += 1;
+      }
+    }
+    return {
+      x: nx,
+      y: ny,
+      dur: 1.7 + Math.random() * 0.8
+    };
+  }
+
+  function resetPursuitTrack() {
+    pursuitState.waypoints = [];
+    let last = { x: 0.5, y: 0.5, dur: 1.8 };
+    pursuitState.waypoints.push(last);
+    for (let i = 0; i < 6; i++) {
+      last = makeNextWaypoint(last);
+      pursuitState.waypoints.push(last);
+    }
+    pursuitState.segIdx = 0;
+    pursuitState.segProgress = 0;
+    pursuitState.trail = [];
+  }
+
+  function evalCatmullRom(p0, p1, p2, p3, t) {
+    const t2 = t * t;
+    const t3 = t2 * t;
+    return 0.5 * (
+      (2 * p1) +
+      (-p0 + p2) * t +
+      (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 +
+      (-p0 + 3 * p1 - 3 * p2 + p3) * t3
+    );
+  }
+
+  function stepPursuitSpline(dt) {
+    if (pursuitState.waypoints.length < 5) {
+      resetPursuitTrack();
+    }
+    const wp = pursuitState.waypoints;
+    const curSeg = wp[pursuitState.segIdx + 1] || wp[1];
+    const speedWave = 0.88 + 0.24 * Math.sin(pursuitState.segProgress * Math.PI);
+    const step = (dt / Math.max(1.2, curSeg.dur)) * speedWave;
+    pursuitState.segProgress += step;
+
+    while (pursuitState.segProgress >= 1) {
+      pursuitState.segProgress -= 1;
+      pursuitState.segIdx += 1;
+      if (pursuitState.segIdx + 3 >= wp.length) {
+        wp.push(makeNextWaypoint(wp[wp.length - 1]));
+      }
+      if (pursuitState.segIdx > 8) {
+        wp.splice(0, 4);
+        pursuitState.segIdx -= 4;
+      }
+    }
+
+    const i = pursuitState.segIdx;
+    const p0 = wp[i];
+    const p1 = wp[i + 1];
+    const p2 = wp[i + 2];
+    const p3 = wp[i + 3];
+    const u = pursuitState.segProgress;
+
+    return {
+      nx: Math.max(0.08, Math.min(0.92, evalCatmullRom(p0.x, p1.x, p2.x, p3.x, u))),
+      ny: Math.max(0.10, Math.min(0.90, evalCatmullRom(p0.y, p1.y, p2.y, p3.y, u)))
+    };
+  }
 
   function closeFullscreenOverlay() {
     if (fsModal) {
@@ -1239,21 +1323,10 @@
     fsCanvas = fsModal.querySelector('#he-fs-cv');
     fsCtx = fsCanvas ? fsCanvas.getContext('2d') : null;
     updateExerciseOverlayText();
-    drawSceneInto(fsCanvas, fsCtx, performance.now(), true);
+    drawSceneInto(fsCanvas, fsCtx, performance.now(), true, null);
   }
 
-  // Непредсказуемая гармоническая траектория с переменной скоростью (Smooth Pursuit)
-  function getPursuitPoint(timeSec, cx, cy, rx, ry, seed) {
-    const u = timeSec * 1.05 + seed + 0.45 * Math.sin(timeSec * 0.62) + 0.24 * Math.cos(timeSec * 1.18);
-    const nx = 0.56 * Math.sin(u) + 0.30 * Math.sin(u * 2.37 + 0.9) + 0.14 * Math.cos(u * 3.71);
-    const ny = 0.54 * Math.sin(u * 1.73 + 0.4) + 0.31 * Math.cos(u * 2.89) + 0.15 * Math.sin(u * 4.13);
-    return {
-      x: cx + nx * rx,
-      y: cy + ny * ry
-    };
-  }
-
-  function drawSceneInto(targetCanvas, targetCtx, nowMs, isFullscreen) {
+  function drawSceneInto(targetCanvas, targetCtx, nowMs, isFullscreen, normPt = null) {
     if (!targetCanvas || !targetCtx) return;
     const rect = targetCanvas.getBoundingClientRect();
     const w = Math.max(220, Math.floor(rect.width || (isFullscreen ? window.innerWidth : 280)));
@@ -1268,7 +1341,6 @@
     const cy = h * 0.5;
     const t = exerciseRunning ? exerciseElapsedSec : (nowMs * 0.001);
 
-    // Фирменные направляющие перекрестия
     targetCtx.strokeStyle = isFullscreen ? 'rgba(104, 184, 142, 0.12)' : 'rgba(104, 184, 142, 0.08)';
     targetCtx.lineWidth = 1;
     targetCtx.beginPath();
@@ -1298,23 +1370,26 @@
     };
 
     if (activeExerciseId === 'pursuit') {
-      const rx = isFullscreen ? w * 0.43 : w * 0.39;
-      const ry = isFullscreen ? h * 0.38 : h * 0.36;
+      const pt = normPt || { nx: 0.5 + 0.28 * Math.sin(t * 0.9), ny: 0.5 + 0.24 * Math.sin(t * 1.4) };
+      const ox = pt.nx * w;
+      const oy = pt.ny * h;
 
-      // Светящийся шлейф траектории из 14 точек затухания
-      const trailSteps = 14;
-      for (let i = trailSteps; i >= 1; i--) {
-        const pastPt = getPursuitPoint(t - i * 0.045, cx, cy, rx, ry, pursuitSeed);
-        const k = 1 - i / (trailSteps + 1);
-        const trR = (isFullscreen ? 14 : 7) * k;
-        targetCtx.fillStyle = `rgba(56, 189, 248, ${(k * k * 0.28).toFixed(3)})`;
-        targetCtx.beginPath();
-        targetCtx.arc(pastPt.x, pastPt.y, Math.max(1.5, trR), 0, Math.PI * 2);
-        targetCtx.fill();
+      const tr = pursuitState.trail;
+      if (exerciseRunning && tr.length > 1) {
+        targetCtx.lineCap = 'round';
+        targetCtx.lineJoin = 'round';
+        for (let i = 1; i < tr.length; i++) {
+          const k = i / tr.length;
+          targetCtx.strokeStyle = `rgba(56, 189, 248, ${(k * k * 0.34).toFixed(3)})`;
+          targetCtx.lineWidth = (isFullscreen ? 14 : 6) * k;
+          targetCtx.beginPath();
+          targetCtx.moveTo(tr[i - 1].nx * w, tr[i - 1].ny * h);
+          targetCtx.lineTo(tr[i].nx * w, tr[i].ny * h);
+          targetCtx.stroke();
+        }
       }
 
-      const curPt = getPursuitPoint(t, cx, cy, rx, ry, pursuitSeed);
-      drawOrb(curPt.x, curPt.y, isFullscreen ? 20 : 10.5, 'rgba(104, 184, 142, 0.98)', 'rgba(56, 189, 248, 0.45)');
+      drawOrb(ox, oy, isFullscreen ? 20 : 10.5, 'rgba(104, 184, 142, 0.98)', 'rgba(56, 189, 248, 0.45)');
     } else if (activeExerciseId === 'eight') {
       const rx = isFullscreen ? w * 0.41 : w * 0.36;
       const ry = isFullscreen ? h * 0.34 : h * 0.32;
@@ -1417,7 +1492,7 @@
       return;
     }
     exerciseRaf = requestAnimationFrame(exerciseAnimLoop);
-    const dt = Math.min(0.1, (nowMs - (exerciseLastFrameMs || nowMs)) / 1000);
+    const dt = Math.min(0.05, Math.max(0.001, (nowMs - (exerciseLastFrameMs || nowMs)) / 1000));
     exerciseLastFrameMs = nowMs;
 
     exerciseElapsedSec += dt;
@@ -1427,11 +1502,19 @@
       stopExercise(true);
       return;
     }
+
+    let pursuitPt = null;
+    if (activeExerciseId === 'pursuit') {
+      pursuitPt = stepPursuitSpline(dt);
+      pursuitState.trail.push(pursuitPt);
+      if (pursuitState.trail.length > 26) pursuitState.trail.shift();
+    }
+
     if (fsCanvas && fsCtx) {
-      drawSceneInto(fsCanvas, fsCtx, nowMs, true);
+      drawSceneInto(fsCanvas, fsCtx, nowMs, true, pursuitPt);
     }
     if (paneEl && paneEl.offsetParent !== null && miniCanvas && miniCtx) {
-      drawSceneInto(miniCanvas, miniCtx, nowMs, false);
+      drawSceneInto(miniCanvas, miniCtx, nowMs, false, pursuitPt);
     }
   }
 
@@ -1441,7 +1524,7 @@
     activeExerciseId = ex.id;
     exerciseTotalSec = customDurationSec || ex.durationSec;
     exerciseElapsedSec = 0;
-    pursuitSeed = Math.random() * 50;
+    resetPursuitTrack();
     exerciseRunning = true;
     exerciseLastFrameMs = performance.now();
 
@@ -1458,6 +1541,7 @@
     const wasBreaking = timerPhase === 'breaking';
     exerciseRunning = false;
     exerciseElapsedSec = 0;
+    pursuitState.trail = [];
     cancelAnimationFrame(exerciseRaf);
     exerciseRaf = 0;
     closeFullscreenOverlay();
@@ -1476,7 +1560,7 @@
 
   function redrawMiniCanvas() {
     if (!paneEl || paneEl.offsetParent === null || !miniCanvas || !miniCtx) return;
-    drawSceneInto(miniCanvas, miniCtx, performance.now(), false);
+    drawSceneInto(miniCanvas, miniCtx, performance.now(), false, null);
   }
 
   // --- 7. Стили и рендер интерфейса вкладки «Глаза» ---
@@ -1833,7 +1917,7 @@
       btn.onclick = () => {
         if (exerciseRunning) stopExercise(false);
         activeExerciseId = btn.dataset.exId;
-        pursuitSeed = Math.random() * 50;
+        resetPursuitTrack();
         renderPane();
       };
     });
