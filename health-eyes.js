@@ -1191,6 +1191,7 @@
   // --- 6. Полноэкранный canvas-тренажёр для глаз в фирменном стиле (4 режима) ---
   let activeExerciseId = 'pursuit';
   let exerciseRunning = false;
+  let exerciseStartMs = 0;
   let exerciseElapsedSec = 0;
   let exerciseTotalSec = 25;
   let exerciseRaf = 0;
@@ -1224,13 +1225,13 @@
     return {
       x: nx,
       y: ny,
-      dur: 1.7 + Math.random() * 0.8
+      dur: 2.0 + Math.random() * 0.8
     };
   }
 
   function resetPursuitTrack() {
     pursuitState.waypoints = [];
-    let last = { x: 0.5, y: 0.5, dur: 1.8 };
+    let last = { x: 0.5, y: 0.5, dur: 2.0 };
     pursuitState.waypoints.push(last);
     for (let i = 0; i < 6; i++) {
       last = makeNextWaypoint(last);
@@ -1258,8 +1259,8 @@
     }
     const wp = pursuitState.waypoints;
     const curSeg = wp[pursuitState.segIdx + 1] || wp[1];
-    const speedWave = 0.88 + 0.24 * Math.sin(pursuitState.segProgress * Math.PI);
-    const step = (dt / Math.max(1.2, curSeg.dur)) * speedWave;
+    const speedWave = 0.88 + 0.22 * Math.sin(pursuitState.segProgress * Math.PI);
+    const step = (dt / Math.max(1.4, curSeg.dur)) * speedWave;
     pursuitState.segProgress += step;
 
     while (pursuitState.segProgress >= 1) {
@@ -1321,7 +1322,8 @@
     document.body.appendChild(fsModal);
 
     fsCanvas = fsModal.querySelector('#he-fs-cv');
-    fsCtx = fsCanvas ? fsCanvas.getContext('2d') : null;
+    // alpha: false отключает смешивание прозрачности с размытыми карточками под окном -> чистые 60-120 FPS
+    fsCtx = fsCanvas ? fsCanvas.getContext('2d', { alpha: false }) : null;
     updateExerciseOverlayText();
     drawSceneInto(fsCanvas, fsCtx, performance.now(), true, null);
   }
@@ -1336,9 +1338,19 @@
       targetCanvas.height = h;
     }
 
-    targetCtx.clearRect(0, 0, w, h);
     const cx = w * 0.5;
     const cy = h * 0.5;
+
+    if (isFullscreen) {
+      const bgGrad = targetCtx.createRadialGradient(cx, cy, 20, cx, cy, Math.max(w, h) * 0.65);
+      bgGrad.addColorStop(0, '#0e1924');
+      bgGrad.addColorStop(1, '#06090f');
+      targetCtx.fillStyle = bgGrad;
+      targetCtx.fillRect(0, 0, w, h);
+    } else {
+      targetCtx.clearRect(0, 0, w, h);
+    }
+
     const t = exerciseRunning ? exerciseElapsedSec : (nowMs * 0.001);
 
     targetCtx.strokeStyle = isFullscreen ? 'rgba(104, 184, 142, 0.12)' : 'rgba(104, 184, 142, 0.08)';
@@ -1369,8 +1381,8 @@
       }
     };
 
-      if (activeExerciseId === 'pursuit') {
-      const pt = normPt || { nx: 0.5 + 0.28 * Math.sin(t * 0.9), ny: 0.5 + 0.24 * Math.sin(t * 1.4) };
+    if (activeExerciseId === 'pursuit') {
+      const pt = normPt || { nx: 0.5 + 0.28 * Math.sin(t * 0.8), ny: 0.5 + 0.24 * Math.sin(t * 1.25) };
       const ox = pt.nx * w;
       const oy = pt.ny * h;
 
@@ -1392,26 +1404,28 @@
       drawOrb(ox, oy, isFullscreen ? 20 : 10.5, 'rgba(104, 184, 142, 0.98)', 'rgba(56, 189, 248, 0.45)');
     } else if (activeExerciseId === 'eight') {
       pursuitState.trail = [];
-      const rx = isFullscreen ? w * 0.41 : w * 0.36;
-      const ry = isFullscreen ? h * 0.34 : h * 0.32;
+      const rx = isFullscreen ? w * 0.40 : w * 0.36;
+      const ry = isFullscreen ? h * 0.33 : h * 0.32;
 
       targetCtx.strokeStyle = isFullscreen ? 'rgba(104, 184, 142, 0.22)' : 'rgba(104, 184, 142, 0.16)';
       targetCtx.lineWidth = isFullscreen ? 2.2 : 1.5;
       targetCtx.beginPath();
-      for (let i = 0; i <= 80; i++) {
-        const a = (i / 80) * Math.PI * 2;
+      for (let i = 0; i <= 100; i++) {
+        const a = (i / 100) * Math.PI * 2;
         const px = cx + Math.sin(a) * rx;
         const py = cy + Math.sin(a * 2) * ry * 0.68;
         i === 0 ? targetCtx.moveTo(px, py) : targetCtx.lineTo(px, py);
       }
       targetCtx.stroke();
 
-      const ang = t * (isFullscreen ? 1.15 : 1.45);
+      // Спокойный, плавный темп без скачков в центре (1 полный оборот за ~8 секунд)
+      const ang = t * (isFullscreen ? 0.78 : 1.05);
       const ox = cx + Math.sin(ang) * rx;
       const oy = cy + Math.sin(ang * 2) * ry * 0.68;
       drawOrb(ox, oy, isFullscreen ? 20 : 11, 'rgba(56, 189, 248, 0.98)', 'rgba(104, 184, 142, 0.45)');
     } else if (activeExerciseId === 'focus') {
-      const wave = (Math.sin(t * 0.85) + 1) * 0.5;
+      pursuitState.trail = [];
+      const wave = (Math.sin(t * 0.72) + 1) * 0.5;
       const depthCurve = Math.pow(wave, 1.85);
 
       if (isFullscreen) {
@@ -1439,10 +1453,11 @@
       const rad = minR + depthCurve * (maxR - minR);
       drawOrb(cx, cy, rad, 'rgba(104, 184, 142, 0.95)', 'rgba(56, 189, 248, 0.35)');
     } else {
+      pursuitState.trail = [];
       targetCtx.fillStyle = 'rgba(4, 7, 13, 0.84)';
       targetCtx.fillRect(0, 0, w, h);
       const baseR = isFullscreen ? 36 : 15;
-      drawOrb(cx, cy, baseR + Math.sin(t * 1.8) * 4, 'rgba(167, 139, 250, 0.48)', 'rgba(91, 155, 213, 0.16)', 0.5);
+      drawOrb(cx, cy, baseR + Math.sin(t * 1.6) * 4, 'rgba(167, 139, 250, 0.48)', 'rgba(91, 155, 213, 0.16)', 0.5);
     }
   }
 
@@ -1456,7 +1471,7 @@
       return 'Плавно ведите взглядом за сферой по всему экрану ∞';
     }
     if (activeExerciseId === 'focus') {
-      const wave = (Math.sin(exerciseElapsedSec * 0.85) + 1) * 0.5;
+      const wave = (Math.sin(exerciseElapsedSec * 0.72) + 1) * 0.5;
       if (wave > 0.65) return 'Фокус БЛИЗКО — сфокусируйтесь на крупной сфере';
       if (wave < 0.35) return 'Фокус ВДАЛЬ — всматривайтесь в далёкую точку в глубине';
       return 'Плавный переход фокусировки...';
@@ -1468,7 +1483,7 @@
     const left = Math.max(0, Math.ceil(exerciseTotalSec - exerciseElapsedSec));
     const cueStr = getExerciseCueText();
 
-    if (paneEl) {
+    if (paneEl && !fsModal) {
       const cueEl = paneEl.querySelector('#he-cue');
       const tmrEl = paneEl.querySelector('#he-tmr');
       if (cueEl) cueEl.textContent = cueStr;
@@ -1496,7 +1511,8 @@
     const dt = Math.min(0.05, Math.max(0.001, (nowMs - (exerciseLastFrameMs || nowMs)) / 1000));
     exerciseLastFrameMs = nowMs;
 
-    exerciseElapsedSec += dt;
+    // Точное время от старта упражнения без накопления погрешностей кадра
+    exerciseElapsedSec = Math.max(0, (nowMs - exerciseStartMs) / 1000);
     updateExerciseOverlayText();
 
     if (exerciseElapsedSec >= exerciseTotalSec) {
@@ -1513,8 +1529,7 @@
 
     if (fsCanvas && fsCtx) {
       drawSceneInto(fsCanvas, fsCtx, nowMs, true, pursuitPt);
-    }
-    if (paneEl && paneEl.offsetParent !== null && miniCanvas && miniCtx) {
+    } else if (paneEl && paneEl.offsetParent !== null && miniCanvas && miniCtx) {
       drawSceneInto(miniCanvas, miniCtx, nowMs, false, pursuitPt);
     }
   }
@@ -1527,7 +1542,8 @@
     exerciseElapsedSec = 0;
     resetPursuitTrack();
     exerciseRunning = true;
-    exerciseLastFrameMs = performance.now();
+    exerciseStartMs = performance.now();
+    exerciseLastFrameMs = exerciseStartMs;
 
     if (openFs) {
       openFullscreenOverlay();
