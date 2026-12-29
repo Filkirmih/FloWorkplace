@@ -1,7 +1,7 @@
 /**
  * Модуль заботы о зрении «Глаза 20-20-20 + CV-трекер моргания» (health-eyes.js) — Часть 1/3
- * Максимальный FPS: буфер 192x144, мгновенный старт с 1-го кадра, турбо-адаптация вблизи,
- * фоновый прогрев модели и поддержка любой подключённой веб-камеры.
+ * Стабильный CPU-инференс 192x144 (без сбоев GPU), фоновый захват кадров через ImageCapture.grabFrame(),
+ * эскалация уведомлений в Web Worker и мгновенная адаптация при приближении к камере.
  */
 (() => {
   'use strict';
@@ -120,7 +120,7 @@
     return state.targetBlinkBpm;
   }
 
-  // --- 2. Web Worker для точных таймеров 20-20-20 и фонового CV-тикера ---
+  // --- 2. Web Worker для точных таймеров 20-20-20, эскалации и фонового CV-тикера ---
   const WORK_INTERVAL_SEC = 20 * 60;
   const BREAK_DURATION_SEC = 20;
 
@@ -129,7 +129,8 @@
   let workRemainingSec = WORK_INTERVAL_SEC;
   let breakRemainingSec = BREAK_DURATION_SEC;
   let timerPhase = 'work'; // 'work' | 'break_due' | 'breaking'
-  let escalationTimer = null;
+  let escalationElapsedSec = 0;
+  let escalationStage = 0;
   let wasHiddenAtBreak = false;
   let lastLowBlinkAlertTs = 0;
 
@@ -149,7 +150,7 @@
           if (cvId) clearInterval(cvId);
           cvId = setInterval(() => {
             self.postMessage({ type: 'cv_tick' });
-          }, 33);
+          }, 55);
         } else if (cmd === 'cv_stop') {
           if (cvId) { clearInterval(cvId); cvId = null; }
         } else if (cmd === 'stop') {
@@ -166,7 +167,7 @@
     timerWorker.onmessage = (e) => {
       if (e.data?.type === 'cv_tick') {
         if (document.hidden && cvActive) {
-          detectSingleFrame();
+          detectBackgroundFrame();
         }
         return;
       }
@@ -225,7 +226,8 @@
   function handleWorkerSecond(deltaSec) {
     if (cvActive) {
       cvActiveSeconds += deltaSec;
-      if (faceStatus === 'open' || faceStatus === 'blink') {
+      const hasFreshSignal = !document.hidden || (Date.now() - lastBgSuccessTs < 2500);
+      if (hasFreshSignal && (faceStatus === 'open' || faceStatus === 'blink')) {
         facePresentSecInMinute += deltaSec;
       }
 
@@ -274,6 +276,26 @@
       if (workRemainingSec === 0) {
         triggerBreakDue();
       }
+    } else if (timerPhase === 'break_due') {
+      // Эскалация 20-20-20 внутри Web Worker — работает без замедления на других вкладках
+      escalationElapsedSec += deltaSec;
+      if (escalationStage === 1 && escalationElapsedSec >= 12) {
+        escalationStage = 2;
+        showBreakToast(2);
+        window.FlowHealthCore?.playSoftCue?.();
+      }
+      if (escalationStage === 2 && escalationElapsedSec >= 27) {
+        escalationStage = 3;
+        showBreakToast(3);
+        window.FlowHealthCore?.notify?.({
+          tabId: 'eyes',
+          title: '👁 Перерыв для глаз (20-20-20)',
+          body: 'Посмотрите на объект в 6 метрах от вас в течение 20 секунд и поморгайте.',
+          accent: '#68b88e',
+          bg: '#10261d',
+          tagLabel: 'ЗАБОТА О ЗРЕНИИ · 20-20-20'
+        });
+      }
     } else if (timerPhase === 'breaking') {
       if (document.hidden) {
         wasHiddenAtBreak = true;
@@ -292,28 +314,23 @@
 
   function triggerBreakDue() {
     timerPhase = 'break_due';
-    clearTimeout(escalationTimer);
+    escalationElapsedSec = 0;
+    escalationStage = 1;
     window.FlowHealthCore?.setTabAlert?.('eyes', true);
     showBreakToast(1);
 
-    escalationTimer = setTimeout(() => {
-      if (timerPhase !== 'break_due') return;
-      showBreakToast(2);
-      window.FlowHealthCore?.playSoftCue?.();
-
-      escalationTimer = setTimeout(() => {
-        if (timerPhase !== 'break_due') return;
-        showBreakToast(3);
-        window.FlowHealthCore?.notify?.({
-          tabId: 'eyes',
-          title: '👁 Перерыв для глаз (20-20-20)',
-          body: 'Посмотрите на объект в 6 метрах от вас в течение 20 секунд и поморгайте.',
-          accent: '#68b88e',
-          bg: '#10261d',
-          tagLabel: 'ЗАБОТА О ЗРЕНИИ · 20-20-20'
-        });
-      }, 15000);
-    }, 12000);
+    // Если вкладка сейчас скрыта — отправляем системное уведомление сразу без ожидания 27 сек
+    if (document.hidden) {
+      escalationStage = 3;
+      window.FlowHealthCore?.notify?.({
+        tabId: 'eyes',
+        title: '👁 Перерыв для глаз (20-20-20)',
+        body: 'Посмотрите на объект в 6 метрах от вас в течение 20 секунд и поморгайте.',
+        accent: '#68b88e',
+        bg: '#10261d',
+        tagLabel: 'ЗАБОТА О ЗРЕНИИ · 20-20-20'
+      });
+    }
 
     syncTimerUI();
   }
@@ -359,7 +376,8 @@
   }
 
   function hideBreakToast() {
-    clearTimeout(escalationTimer);
+    escalationStage = 0;
+    escalationElapsedSec = 0;
     if (toastEl) toastEl.classList.remove('show');
   }
 
@@ -394,19 +412,21 @@
     syncTimerUI();
   }
 
-  // --- 4. Компьютерное зрение: буфер 192x144 + 3-точечный EAR + Blendshapes + турбо-адаптация ---
+  // --- 4. Компьютерное зрение: стабильный CPU-инференс 192x144 + ImageCapture для фона ---
   let faceLandmarker = null;
   let landmarkerInitPromise = null;
-  let currentDelegate = 'GPU';
+  let currentDelegate = 'CPU';
   let cvLoading = false;
   let cvActive = false;
   let mediaStream = null;
+  let imageCapturer = null;
+  let bgGrabBusy = false;
+  let lastBgSuccessTs = 0;
   let videoDevices = [];
   let rafId = 0;
   let lastVideoTime = -1;
 
   let currentEar = 0;
-  let currentBlendBlink = 0;
   let prevEar = 0;
   let prevEyeWidthNorm = 0;
   let fastAdaptFrames = 0;
@@ -427,18 +447,18 @@
   let ambientLuma = 128;
   let frameCounter = 0;
 
-  // Ультралёгкий буфер 192x144 (27 648 px) — оптимальный минимум под входной тензор MediaPipe 192x192
+  // Безопасный 2D-буфер 192x144 без desynchronized: true (исключает падение GPU-процесса и чёрный экран)
   const PROC_W = 192;
   const PROC_H = 144;
   const procCanvas = document.createElement('canvas');
   procCanvas.width = PROC_W;
   procCanvas.height = PROC_H;
-  const procCtx = procCanvas.getContext('2d', { alpha: false, desynchronized: true, willReadFrequently: true });
+  const procCtx = procCanvas.getContext('2d', { alpha: false, willReadFrequently: true });
 
-  function prepareInputFrame(video, sampleBrightness = false) {
-    if (!procCtx || !video || video.readyState < 2) return video;
+  function prepareInputSource(source, sampleBrightness = false) {
+    if (!procCtx || !source) return null;
     try {
-      procCtx.drawImage(video, 0, 0, PROC_W, PROC_H);
+      procCtx.drawImage(source, 0, 0, PROC_W, PROC_H);
       if (sampleBrightness) {
         const data = procCtx.getImageData(32, 16, 128, 112).data;
         let sum = 0;
@@ -451,7 +471,7 @@
       }
       return procCanvas;
     } catch (e) {
-      return video;
+      return null;
     }
   }
 
@@ -616,13 +636,14 @@
       const { FilesetResolver, FaceLandmarker } = vision;
       const baseDir = new URL(MEDIAPIPE_WASM_URL, window.location.href).href.replace(/\/$/, '');
 
+      // Стабильный CPU-делегат для 192x144: исключает сбои WebGL/GPU и работает в фоновых вкладках
       const candidates = [
         {
           fileset: {
             wasmLoaderPath: `${baseDir}/vision_wasm_internal.js`,
             wasmBinaryPath: `${baseDir}/vision_wasm_internal.wasm`
           },
-          delegates: ['GPU', 'CPU']
+          delegates: ['CPU']
         },
         {
           fileset: {
@@ -633,7 +654,7 @@
         },
         {
           fileset: async () => FilesetResolver.forVisionTasks(MEDIAPIPE_CDN_WASM),
-          delegates: ['GPU', 'CPU']
+          delegates: ['CPU']
         }
       ];
 
@@ -653,7 +674,7 @@
               baseOptions: { modelAssetPath: MODEL_LOCAL_PATH, delegate: del },
               runningMode: 'VIDEO',
               numFaces: 1,
-              outputFaceBlendshapes: true
+              outputFaceBlendshapes: false
             });
             currentDelegate = del;
             return faceLandmarker;
@@ -699,31 +720,9 @@
     return (v1 + v2 + v3) / (3 * horiz);
   }
 
-  function extractBlinkBlendshape(blendshapes) {
-    const cats = blendshapes?.[0]?.categories;
-    if (!Array.isArray(cats) || !cats.length) return -1;
-    let blinkL = 0;
-    let blinkR = 0;
-    let found = 0;
-    for (let i = 0; i < cats.length; i++) {
-      const name = cats[i].categoryName;
-      if (name === 'eyeBlinkLeft') {
-        blinkL = cats[i].score;
-        found += 1;
-      } else if (name === 'eyeBlinkRight') {
-        blinkR = cats[i].score;
-        found += 1;
-      }
-      if (found === 2) break;
-    }
-    if (!found) return -1;
-    return Math.abs(blinkL - blinkR) > 0.25 ? Math.min(blinkL, blinkR) : (blinkL + blinkR) * 0.5;
-  }
-
-  function processDetectionResult(landmarks, blendshapes) {
+  function processDetectionResult(landmarks) {
     const leftEar = calcSingleEyeEAR(landmarks, LEFT_EYE);
     const rightEar = calcSingleEyeEAR(landmarks, RIGHT_EYE);
-    currentBlendBlink = extractBlinkBlendshape(blendshapes);
 
     const earDiff = Math.abs(leftEar - rightEar);
     currentEar = earDiff > 0.065 ? Math.max(leftEar, rightEar) : (leftEar + rightEar) * 0.5;
@@ -750,13 +749,13 @@
     frameCounter += 1;
     const isCloseUp = eyeWidthNorm > 0.135;
 
-    // Детектор резкого изменения дистанции (наклон к монитору или откидывание назад) -> турбо-адаптация
+    // Турбо-адаптация при смене дистанции до монитора
     if (prevEyeWidthNorm > 0 && Math.abs(eyeWidthNorm - prevEyeWidthNorm) > 0.014) {
       fastAdaptFrames = 12;
     }
     prevEyeWidthNorm = eyeWidthNorm;
 
-    // Мгновенный старт с 1-го кадра + уточнение за 4 такта (~0.1 сек)
+    // Мгновенный старт с 1-го кадра + уточнение за 4 такта
     if (calibSamples.length < CALIBRATION_TARGET_FRAMES && currentEar > 0.14) {
       calibSamples.push(currentEar);
       calibLumaSum += ambientLuma;
@@ -786,12 +785,10 @@
       }
     }
 
-    // Обновляем эталон открытого глаза (с турбо-скоростью при смене дистанции)
     const earDelta = prevEar > 0 ? currentEar - prevEar : 0;
     const isEyeOpeningOrSteady = earDelta >= -0.006 && Math.abs(earDelta) < 0.018;
-    const isBlendOpen = currentBlendBlink < 0 || currentBlendBlink < 0.24;
 
-    if (!isCurrentlyBlinking && isEyeOpeningOrSteady && isBlendOpen && currentEar > 0.15) {
+    if (!isCurrentlyBlinking && isEyeOpeningOrSteady && currentEar > 0.15) {
       const isFast = fastAdaptFrames > 0;
       if (isFast) fastAdaptFrames -= 1;
 
@@ -813,9 +810,8 @@
     const isBelowAbsThreshold = currentEar > 0 && currentEar < state.earThreshold;
     const dipRatio = recentPeakEar > 0.16 ? (recentPeakEar - currentEar) / recentPeakEar : 0;
     const isSharpDip = dipRatio >= (isCloseUp ? 0.12 : 0.14);
-    const isBlendBlink = currentBlendBlink >= (isCloseUp ? 0.34 : 0.40);
 
-    const isEyeClosed = isBelowAbsThreshold || isSharpDip || isBlendBlink;
+    const isEyeClosed = isBelowAbsThreshold || isSharpDip;
     const reqFrames = (!isCloseUp && state.minBlinkFrames === 2) ? 2 : 1;
 
     if (isEyeClosed) {
@@ -861,6 +857,24 @@
       mediaStream = await acquireUniversalCameraStream(targetDevId);
       await refreshVideoDevices(mediaStream);
 
+      const videoTrack = mediaStream.getVideoTracks()[0];
+      if (videoTrack) {
+        videoTrack.onended = () => {
+          if (cvActive) {
+            stopCameraTracking();
+            setCvMessage('Соединение с веб-камерой было прервано системой.', 'warn');
+            renderPane();
+          }
+        };
+        if (typeof window.ImageCapture === 'function') {
+          try {
+            imageCapturer = new window.ImageCapture(videoTrack);
+          } catch (icErr) {
+            imageCapturer = null;
+          }
+        }
+      }
+
       const video = paneEl?.querySelector('#fwe-video');
       if (!video) throw new Error('Video element not mounted');
       video.srcObject = mediaStream;
@@ -902,9 +916,9 @@
     prevEar = 0;
     prevEyeWidthNorm = 0;
     fastAdaptFrames = 12;
-    currentBlendBlink = 0;
     earHistory = [];
     facePresentSecInMinute = 0;
+    lastBgSuccessTs = Date.now();
     resetUiCache();
     if (!sessionStartTs) sessionStartTs = Date.now();
 
@@ -917,8 +931,13 @@
 
   function stopCameraTracks() {
     cancelAnimationFrame(rafId);
+    imageCapturer = null;
+    bgGrabBusy = false;
     if (mediaStream) {
-      mediaStream.getTracks().forEach((t) => t.stop());
+      mediaStream.getTracks().forEach((t) => {
+        t.onended = null;
+        t.stop();
+      });
       mediaStream = null;
     }
     const video = paneEl?.querySelector('#fwe-video');
@@ -933,7 +952,6 @@
     prevEar = 0;
     prevEyeWidthNorm = 0;
     fastAdaptFrames = 0;
-    currentBlendBlink = 0;
     earHistory = [];
     facePresentSecInMinute = 0;
     faceStatus = 'off';
@@ -945,6 +963,66 @@
     renderPane();
   }
 
+  function runInferenceOnCanvas(canvasEl) {
+    if (!canvasEl || !faceLandmarker) return;
+    const res = faceLandmarker.detectForVideo(canvasEl, performance.now());
+    if (res?.faceLandmarks?.length > 0) {
+      processDetectionResult(res.faceLandmarks[0]);
+    } else {
+      faceStatus = 'no_face';
+      currentEar = 0;
+      closedFrameStreak = 0;
+      isCurrentlyBlinking = false;
+    }
+  }
+
+  // Фоновый захват кадров через ImageCapture.grabFrame(), когда вкладка свёрнута или перекрыта
+  async function detectBackgroundFrame() {
+    if (!cvActive || !faceLandmarker || bgGrabBusy) return;
+    const shouldSampleLuma = calibSamples.length < CALIBRATION_TARGET_FRAMES || (frameCounter % 60 === 0);
+
+    if (imageCapturer) {
+      bgGrabBusy = true;
+      try {
+        const bitmap = await imageCapturer.grabFrame();
+        if (!cvActive) {
+          bitmap.close();
+          return;
+        }
+        const prepared = prepareInputSource(bitmap, shouldSampleLuma);
+        bitmap.close();
+        if (prepared) {
+          runInferenceOnCanvas(prepared);
+          lastBgSuccessTs = Date.now();
+        }
+      } catch (e) {
+        // Если ImageCapture временно недоступен — пробуем прочитать из <video>
+        const video = paneEl?.querySelector('#fwe-video');
+        if (video && video.readyState >= 2 && video.currentTime !== lastVideoTime) {
+          lastVideoTime = video.currentTime;
+          const prepared = prepareInputSource(video, shouldSampleLuma);
+          if (prepared) {
+            runInferenceOnCanvas(prepared);
+            lastBgSuccessTs = Date.now();
+          }
+        }
+      } finally {
+        bgGrabBusy = false;
+      }
+      return;
+    }
+
+    const video = paneEl?.querySelector('#fwe-video');
+    if (video && video.readyState >= 2 && video.currentTime !== lastVideoTime) {
+      lastVideoTime = video.currentTime;
+      const prepared = prepareInputSource(video, shouldSampleLuma);
+      if (prepared) {
+        runInferenceOnCanvas(prepared);
+        lastBgSuccessTs = Date.now();
+      }
+    }
+  }
+
   function detectSingleFrame() {
     if (!cvActive) return;
     const video = paneEl?.querySelector('#fwe-video');
@@ -952,16 +1030,10 @@
       lastVideoTime = video.currentTime;
       try {
         const shouldSampleLuma = calibSamples.length < CALIBRATION_TARGET_FRAMES || (frameCounter % 60 === 0);
-        const inputFrame = prepareInputFrame(video, shouldSampleLuma);
-        const res = faceLandmarker.detectForVideo(inputFrame, performance.now());
-        if (res?.faceLandmarks?.length > 0) {
-          processDetectionResult(res.faceLandmarks[0], res.faceBlendshapes);
-        } else {
-          faceStatus = 'no_face';
-          currentEar = 0;
-          currentBlendBlink = 0;
-          closedFrameStreak = 0;
-          isCurrentlyBlinking = false;
+        const prepared = prepareInputSource(video, shouldSampleLuma);
+        if (prepared) {
+          runInferenceOnCanvas(prepared);
+          lastBgSuccessTs = Date.now();
         }
       } catch (e) {}
       if (!document.hidden) {
@@ -1568,6 +1640,7 @@
       return {
         cvActive,
         delegate: currentDelegate,
+        hasImageCapture: Boolean(imageCapturer),
         selectedDeviceId: state.selectedDeviceId,
         availableCameras: videoDevices.length,
         blinkAlertMode: state.blinkAlertMode,
@@ -1576,7 +1649,6 @@
         personalSamplesCount: state.personalSamplesCount,
         activeBlinkThreshold: getActiveBlinkThreshold(),
         currentEar: Number(currentEar.toFixed(3)),
-        currentBlendBlink: Number(currentBlendBlink.toFixed(3)),
         earThreshold: Number(state.earThreshold.toFixed(3)),
         totalBlinks: state.totalBlinks,
         currentMinuteBlinks
