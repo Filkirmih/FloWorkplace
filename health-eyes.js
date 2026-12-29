@@ -1,7 +1,7 @@
 /**
  * Модуль заботы о зрении «Глаза 20-20-20 + CV-трекер моргания» (health-eyes.js) — Часть 1/3
- * Оптимизировано: requestVideoFrameCallback (hardware sync), 60 FPS захват, 30 FPS фоновый Worker,
- * детектор скорости смыкания век (Velocity Impulse), Watchdog драйвера камеры и Zero-GC буферы.
+ * Оптимизировано: requestVideoFrameCallback, ночной датчик по краям кадра и FPS,
+ * защита от залипания EAR (потолок 0.28), детектор скорости смыкания век и Watchdog камеры.
  */
 (() => {
   'use strict';
@@ -56,7 +56,7 @@
     const def = {
       date: getTodayKey(),
       selectedDeviceId: '',
-      earThreshold: 0.24,
+      earThreshold: 0.23,
       minBlinkFrames: 1,
       blinkAlertMode: 'auto',
       targetBlinkBpm: 12,
@@ -75,7 +75,7 @@
       return {
         ...def,
         selectedDeviceId: typeof raw.selectedDeviceId === 'string' ? raw.selectedDeviceId : '',
-        earThreshold: Number.isFinite(raw.earThreshold) ? Math.min(0.35, Math.max(0.14, raw.earThreshold)) : 0.24,
+        earThreshold: Number.isFinite(raw.earThreshold) ? Math.min(0.28, Math.max(0.14, raw.earThreshold)) : 0.23,
         minBlinkFrames: raw.minBlinkFrames === 2 ? 2 : 1,
         blinkAlertMode: raw.blinkAlertMode === 'fixed' ? 'fixed' : 'auto',
         targetBlinkBpm: Number.isFinite(raw.targetBlinkBpm) ? Math.min(25, Math.max(6, Math.round(raw.targetBlinkBpm))) : 12,
@@ -216,8 +216,7 @@
         facePresentSecInMinute += deltaSec;
       }
 
-      // Watchdog: если камера активна, но 4 секунды нет новых кадров -> автоперезапуск драйвера
-      if (lastFrameArrivalTs > 0 && Date.now() - lastFrameArrivalTs > 4000 && !cvLoading && !watchdogRestarting) {
+      if (lastFrameArrivalTs > 0 && Date.now() - lastFrameArrivalTs > 4500 && !cvLoading && !watchdogRestarting) {
         triggerDriverWatchdogRecovery('Поток кадров с камеры завис — перезапуск...');
       }
 
@@ -431,7 +430,6 @@
   let calibLumaSum = 0;
   let adaptiveOpenEar = 0;
 
-  // Zero-GC кольцевой буфер последних 8 значений EAR (без создания массивов 60 раз в секунду)
   const EAR_RING_LEN = 8;
   const earRing = new Float32Array(EAR_RING_LEN);
   let earRingIdx = 0;
@@ -471,21 +469,24 @@
     try {
       procCtx.drawImage(source, 0, 0, PROC_W, PROC_H);
       if (sampleBrightness) {
-        const data = procCtx.getImageData(32, 16, 128, 112).data;
+        // Измеряем освещённость по боковым зонам кадра (фон комнаты), чтобы свет монитора на лице не обманывал датчик
+        const leftData = procCtx.getImageData(4, 12, 36, 120).data;
+        const rightData = procCtx.getImageData(152, 12, 36, 120).data;
         let sum = 0;
         let count = 0;
-        for (let i = 0; i < data.length; i += 32) {
-          sum += data[i] * 0.299 + data[i + 1] * 0.587 + data[i + 2] * 0.114;
-          count += 1;
+        for (let i = 0; i < leftData.length; i += 16) {
+          sum += leftData[i] * 0.299 + leftData[i + 1] * 0.587 + leftData[i + 2] * 0.114;
+          sum += rightData[i] * 0.299 + rightData[i + 1] * 0.587 + rightData[i + 2] * 0.114;
+          count += 2;
         }
         if (count > 0) {
           const curLuma = sum / count;
           ambientLuma = ambientLuma * 0.65 + curLuma * 0.35;
-          if (curLuma < 7) {
+          if (curLuma < 6) {
             darkFrameStreak += 1;
             if (darkFrameStreak === 4) {
               setCvMessage('Камера передаёт чёрный кадр (проверьте шторку, освещение или переподключите камеру).', 'warn');
-            } else if (darkFrameStreak === 8 && !watchdogRestarting) {
+            } else if (darkFrameStreak === 9 && !watchdogRestarting) {
               triggerDriverWatchdogRecovery('Сбой автоэкспозиции камеры — мягкий перезапуск...');
             }
           } else {
@@ -571,20 +572,13 @@
     }
   }
 
-  // Прогрессивный захват: от суперпростого (гарантированный запуск на любом телефоне/вебке) к максимальному FPS
   async function acquireProgressiveCameraStream(preferredDeviceId = '') {
     const attempts = [];
-
-    // 1. Если выбрана конкретная камера — пробуем её без жёстких ограничений, чтобы не словить OverconstrainedError
     if (preferredDeviceId) {
       attempts.push({ video: { deviceId: { exact: preferredDeviceId } }, audio: false });
       attempts.push({ video: { deviceId: { ideal: preferredDeviceId } }, audio: false });
     }
-
-    // 2. Фронтальная камера для смартфонов/планшетов без жёстких рамок
     attempts.push({ video: { facingMode: { ideal: 'user' } }, audio: false });
-
-    // 3. Самый базовый запрос — работает на 100% старых USB-камер и мобильных браузеров
     attempts.push({ video: true, audio: false });
 
     let stream = null;
@@ -601,7 +595,6 @@
       }
     }
 
-    // 4. Перебор всех доступных камер, если дефолтная занята
     if (!stream) {
       const devs = await refreshVideoDevices();
       for (const dev of devs) {
@@ -617,7 +610,6 @@
 
     if (!stream) throw lastErr || new Error('No working video stream');
 
-    // 5. Мягкий апгрейд уже работающего трека до максимального FPS и оптимального разрешения (если драйвер умеет)
     const track = stream.getVideoTracks()[0];
     if (track?.applyConstraints) {
       const caps = typeof track.getCapabilities === 'function' ? track.getCapabilities() : {};
@@ -631,9 +623,7 @@
         try {
           await track.applyConstraints(step);
           break;
-        } catch (e) {
-          // Если слабая вебка или телефон отклонили — тихо остаёмся на рабочем потоке
-        }
+        } catch (e) {}
       }
     }
 
@@ -791,22 +781,23 @@
       calibSamples.push(currentEar);
       calibLumaSum += ambientLuma;
       if (calibSamples.length === 1) {
-        adaptiveOpenEar = currentEar;
-        state.earThreshold = Math.min(0.35, Math.max(0.15, Number((currentEar * 0.81).toFixed(3))));
+        adaptiveOpenEar = Math.min(0.34, currentEar);
+        state.earThreshold = Math.min(0.28, Math.max(0.15, Number((adaptiveOpenEar * 0.80).toFixed(3))));
         setCvMessage('', '');
       } else if (calibSamples.length >= CALIBRATION_TARGET_FRAMES) {
         const sorted = [...calibSamples].sort((a, b) => a - b);
-        const openEarRef = sorted[Math.floor(sorted.length * 0.75)] || sorted[sorted.length - 1];
+        const openEarRef = Math.min(0.34, sorted[Math.floor(sorted.length * 0.75)] || sorted[sorted.length - 1]);
         ambientLuma = calibLumaSum / CALIBRATION_TARGET_FRAMES;
         adaptiveOpenEar = openEarRef;
-        state.minBlinkFrames = ambientLuma < 72 ? 2 : 1;
-        state.earThreshold = Math.min(0.35, Math.max(0.15, Number((openEarRef * 0.81).toFixed(3))));
+        state.minBlinkFrames = (ambientLuma < 85 || (measuredFps > 0 && measuredFps <= 12)) ? 2 : 1;
+        state.earThreshold = Math.min(0.28, Math.max(0.15, Number((openEarRef * 0.80).toFixed(3))));
         saveState();
       }
     }
 
-    if (frameCounter % 60 === 0) {
-      const nextFrames = ambientLuma < 70 ? 2 : 1;
+    const isLowLight = ambientLuma < 85 || (measuredFps > 0 && measuredFps <= 12);
+    if (frameCounter % 30 === 0) {
+      const nextFrames = isLowLight ? 2 : 1;
       if (nextFrames !== state.minBlinkFrames) {
         state.minBlinkFrames = nextFrames;
         saveState();
@@ -819,8 +810,8 @@
     if (isLookingDown && isSteady && currentEar > 0.13) {
       if (!downLookStartTs) downLookStartTs = now;
       if (now - downLookStartTs > 650) {
-        adaptiveOpenEar = adaptiveOpenEar * 0.85 + currentEar * 0.15;
-        state.earThreshold = Math.min(0.35, Math.max(0.14, Number((adaptiveOpenEar * 0.81).toFixed(3))));
+        adaptiveOpenEar = Math.min(0.34, adaptiveOpenEar * 0.85 + currentEar * 0.15);
+        state.earThreshold = Math.min(0.28, Math.max(0.14, Number((adaptiveOpenEar * 0.80).toFixed(3))));
       }
     } else {
       downLookStartTs = 0;
@@ -828,9 +819,10 @@
         const isFast = fastAdaptFrames > 0;
         if (isFast) fastAdaptFrames -= 1;
         const alpha = isFast ? 0.45 : (isCloseUp ? 0.16 : 0.08);
-        adaptiveOpenEar = adaptiveOpenEar > 0 ? adaptiveOpenEar * (1 - alpha) + currentEar * alpha : currentEar;
-        const ratio = isCloseUp ? 0.84 : 0.81;
-        const targetThreshold = Math.min(0.35, Math.max(0.15, adaptiveOpenEar * ratio));
+        const clampedEar = Math.min(0.34, currentEar);
+        adaptiveOpenEar = adaptiveOpenEar > 0 ? adaptiveOpenEar * (1 - alpha) + clampedEar * alpha : clampedEar;
+        const ratio = isCloseUp ? 0.83 : 0.80;
+        const targetThreshold = Math.min(0.28, Math.max(0.15, adaptiveOpenEar * ratio));
         const threshBlend = isFast ? 0.5 : 0.2;
         state.earThreshold = Number((state.earThreshold * (1 - threshBlend) + targetThreshold * threshBlend).toFixed(3));
       }
@@ -841,11 +833,10 @@
 
     const isBelowAbsThreshold = currentEar > 0 && currentEar < state.earThreshold;
     const dipRatio = recentPeakEar > 0.16 ? (recentPeakEar - currentEar) / recentPeakEar : 0;
-    const isSharpDip = dipRatio >= (isCloseUp ? 0.12 : 0.14);
+    const isSharpDip = dipRatio >= (isCloseUp ? 0.13 : 0.15);
 
-    // Детектор сверхбыстрого импульса смыкания век (ловит 1-кадровые моргания даже в полумраке)
     const dropVelocity = prevEar > 0 ? (prevEar - currentEar) : 0;
-    const isFastImpulse = dropVelocity >= 0.042 && adaptiveOpenEar > 0 && currentEar < adaptiveOpenEar * 0.87;
+    const isFastImpulse = dropVelocity >= 0.045 && adaptiveOpenEar > 0 && currentEar < adaptiveOpenEar * 0.86;
 
     const isEyeClosed = isBelowAbsThreshold || isSharpDip || isFastImpulse;
     const reqFrames = (isFastImpulse || isCloseUp || state.minBlinkFrames !== 2) ? 1 : 2;
@@ -1094,7 +1085,7 @@
 
   async function detectBackgroundFrame() {
     if (!cvActive || !faceLandmarker || bgGrabBusy) return;
-    const shouldSampleLuma = calibSamples.length < CALIBRATION_TARGET_FRAMES || (frameCounter % 60 === 0);
+    const shouldSampleLuma = calibSamples.length < CALIBRATION_TARGET_FRAMES || (frameCounter % 30 === 0);
 
     if (imageCapturer) {
       bgGrabBusy = true;
@@ -1134,16 +1125,20 @@
     }
   }
 
-  // Аппаратная синхронизация кадров (requestVideoFrameCallback) с fallback на requestAnimationFrame
   function scheduleHardwareFrameLoop() {
     if (!cvActive) return;
     const video = paneEl?.querySelector('#fwe-video');
+    let lastInferMs = 0;
+
     if (video && typeof video.requestVideoFrameCallback === 'function') {
       const onVideoFrame = (nowMs) => {
         if (!cvActive) return;
-        if (!document.hidden && !fsModal && video.readyState >= 2) {
+        const inVoiceCall = Boolean(window.FlowVoiceNet?.getState?.().inCall);
+        const minGap = inVoiceCall ? 42 : 0;
+        if (!document.hidden && !fsModal && video.readyState >= 2 && (nowMs - lastInferMs >= minGap)) {
+          lastInferMs = nowMs;
           try {
-            const shouldSampleLuma = calibSamples.length < CALIBRATION_TARGET_FRAMES || (frameCounter % 60 === 0);
+            const shouldSampleLuma = calibSamples.length < CALIBRATION_TARGET_FRAMES || (frameCounter % 30 === 0);
             const prepared = prepareInputSource(video, shouldSampleLuma);
             if (prepared) {
               runInferenceOnCanvas(prepared, nowMs);
@@ -1160,10 +1155,13 @@
 
     const onAnimFrame = (nowMs) => {
       if (!cvActive) return;
-      if (!document.hidden && !fsModal && video && video.readyState >= 2 && video.currentTime !== lastVideoTime) {
+      const inVoiceCall = Boolean(window.FlowVoiceNet?.getState?.().inCall);
+      const minGap = inVoiceCall ? 42 : 0;
+      if (!document.hidden && !fsModal && video && video.readyState >= 2 && video.currentTime !== lastVideoTime && (nowMs - lastInferMs >= minGap)) {
         lastVideoTime = video.currentTime;
+        lastInferMs = nowMs;
         try {
-          const shouldSampleLuma = calibSamples.length < CALIBRATION_TARGET_FRAMES || (frameCounter % 60 === 0);
+          const shouldSampleLuma = calibSamples.length < CALIBRATION_TARGET_FRAMES || (frameCounter % 30 === 0);
           const prepared = prepareInputSource(video, shouldSampleLuma);
           if (prepared) {
             runInferenceOnCanvas(prepared, nowMs);
@@ -1223,8 +1221,9 @@
     }
 
     const fpsTag = measuredFps > 0 ? ` · ${measuredFps} FPS` : '';
+    const isDarkNow = ambientLuma < 85 || (measuredFps > 0 && measuredFps <= 12);
     const autoStr = cvActive
-      ? `EAR: ${state.earThreshold.toFixed(2)} · ${state.minBlinkFrames === 2 ? '🌙 Темно' : '☀️ Светло'}${fpsTag}`
+      ? `EAR: ${state.earThreshold.toFixed(2)} · ${isDarkNow ? '🌙 Темно' : '☀️ Светло'}${fpsTag}`
       : 'Автонастройка при запуске';
     if (autoStr !== uiCache.auto) {
       uiCache.auto = autoStr;
