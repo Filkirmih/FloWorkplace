@@ -1,7 +1,7 @@
 /**
  * Модуль заботы о зрении «Глаза 20-20-20 + CV-трекер моргания» (health-eyes.js) — Часть 1/3
  * Полностью автономный режим: локальные модель (models/) и движок MediaPipe (vendor/).
- * Поддерживает личную норму моргания (отклонение от привычного темпа) и ручную настройку порога.
+ * Поддерживает выбор любой подключённой веб-камеры, каскадный фолбэк параметров и личную норму.
  */
 (() => {
   'use strict';
@@ -51,6 +51,7 @@
   function loadState() {
     const def = {
       date: getTodayKey(),
+      selectedDeviceId: '',      // ID выбранной пользователем веб-камеры
       earThreshold: 0.24,        // Автоматически вычисляемый порог EAR
       minBlinkFrames: 1,         // Автоматически определяемый фильтр по освещению (1 или 2 кадра)
       blinkAlertMode: 'auto',    // 'auto' = отклонение от личной привычной нормы | 'fixed' = фиксированный порог
@@ -69,6 +70,7 @@
       const isToday = raw.date === getTodayKey();
       return {
         ...def,
+        selectedDeviceId: typeof raw.selectedDeviceId === 'string' ? raw.selectedDeviceId : '',
         earThreshold: Number.isFinite(raw.earThreshold) ? Math.min(0.34, Math.max(0.14, raw.earThreshold)) : 0.24,
         minBlinkFrames: raw.minBlinkFrames === 2 ? 2 : 1,
         blinkAlertMode: raw.blinkAlertMode === 'fixed' ? 'fixed' : 'auto',
@@ -206,6 +208,7 @@
       tagLabel: 'КОНТРОЛЬ МОРГАНИЯ'
     });
   }
+
   function handleWorkerSecond(deltaSec) {
     if (cvActive) {
       cvActiveSeconds += deltaSec;
@@ -301,7 +304,6 @@
 
     syncTimerUI();
   }
-
   function requestNotificationPermissionByClick() {
     if (!('Notification' in window)) {
       setCvMessage('Браузер не поддерживает системные уведомления. Используются встроенные тосты.', 'warn');
@@ -379,12 +381,13 @@
     syncTimerUI();
   }
 
-  // --- 4. Компьютерное зрение (Детектор резкого спада + адаптация вплотную и вдали) ---
+  // --- 4. Компьютерное зрение и универсальный захват любой веб-камеры ---
   let faceLandmarker = null;
   let currentDelegate = 'GPU';
   let cvLoading = false;
   let cvActive = false;
   let mediaStream = null;
+  let videoDevices = [];
   let rafId = 0;
   let lastVideoTime = -1;
 
@@ -445,22 +448,129 @@
 
   function mapCameraError(err) {
     const name = err?.name || '';
+    const detail = err?.message ? ` (${err.message})` : '';
     if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
-      return 'Доступ к камере запрещён. Нажмите на иконку замка/камеры в адресной строке браузера, разрешите доступ и повторите попытку.';
+      return 'Доступ к камере запрещён в браузере или в настройках конфиденциальности Windows/macOS. Разрешите доступ к камере и повторите.';
     }
     if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
-      return 'Веб-камера не найдена. Подключите камеру к устройству и проверьте её в настройках системы.';
+      return 'Веб-камера не найдена. Проверьте USB-подключение и наличие камеры в диспетчере устройств.';
     }
     if (name === 'NotReadableError' || name === 'TrackStartError') {
-      return 'Камера занята другим приложением (Zoom, Teams, Telegram или другая вкладка). Закройте его и попробуйте снова.';
+      return `Камера занята другой программой (Zoom, Telegram, OBS, другая вкладка) или драйвер не отвечает${detail}.`;
     }
     if (name === 'OverconstrainedError') {
-      return 'Камера не поддерживает запрошенные параметры. Попробуйте переподключить устройство.';
+      return `Камера отклонила параметры видеопотока${detail}. Попробуйте выбрать другое устройство из списка.`;
+    }
+    if (name === 'AbortError') {
+      return `Таймаут запуска камеры${detail}. Переподключите USB-камеру или выберите другую в списке.`;
     }
     if (name === 'SecurityError' || !window.isSecureContext) {
-      return 'Доступ к камере возможен только в защищённом контексте (HTTPS или localhost).';
+      return 'Доступ к камере возможен только по HTTPS или на localhost.';
     }
-    return `Не удалось запустить камеру (${name || 'ошибка устройства'}). Проверьте разрешения браузера.`;
+    return `Ошибка камеры [${name || 'Error'}]${detail}. Проверьте подключение и разрешения.`;
+  }
+
+  async function refreshVideoDevices(activeStream = null) {
+    if (!navigator.mediaDevices?.enumerateDevices) return [];
+    try {
+      const all = await navigator.mediaDevices.enumerateDevices();
+      videoDevices = all
+        .filter((d) => d.kind === 'videoinput')
+        .map((d, idx) => ({
+          deviceId: d.deviceId,
+          label: d.label || `Веб-камера #${idx + 1}`
+        }));
+
+      const trackDeviceId = activeStream?.getVideoTracks?.()[0]?.getSettings?.()?.deviceId;
+      if (trackDeviceId && videoDevices.some((d) => d.deviceId === trackDeviceId)) {
+        state.selectedDeviceId = trackDeviceId;
+        saveState();
+      } else if (state.selectedDeviceId && !videoDevices.some((d) => d.deviceId === state.selectedDeviceId)) {
+        state.selectedDeviceId = '';
+        saveState();
+      }
+      return videoDevices;
+    } catch (e) {
+      return [];
+    }
+  }
+
+  async function acquireUniversalCameraStream(preferredDeviceId = '') {
+    const attempts = [];
+
+    if (preferredDeviceId) {
+      attempts.push({
+        video: { deviceId: { exact: preferredDeviceId }, width: { ideal: 640 }, height: { ideal: 480 } },
+        audio: false
+      });
+      attempts.push({
+        video: { deviceId: { exact: preferredDeviceId } },
+        audio: false
+      });
+    }
+
+    // Универсальные профили без жёстких ограничений min frameRate и facingMode
+    attempts.push({
+      video: { width: { ideal: 640 }, height: { ideal: 480 } },
+      audio: false
+    });
+    attempts.push({
+      video: true,
+      audio: false
+    });
+
+    let lastErr = null;
+    for (const constraints of attempts) {
+      try {
+        return await navigator.mediaDevices.getUserMedia(constraints);
+      } catch (err) {
+        lastErr = err;
+        // Если пользователь явно запретил доступ или работает без HTTPS — дальше не перебираем
+        if (err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError' || err?.name === 'SecurityError') {
+          throw err;
+        }
+      }
+    }
+
+    // Если камера по умолчанию не запустилась (например, виртуальная камера), перебираем все доступные камеры
+    const devs = await refreshVideoDevices();
+    for (const dev of devs) {
+      if (!dev.deviceId || dev.deviceId === preferredDeviceId) continue;
+      try {
+        return await navigator.mediaDevices.getUserMedia({
+          video: { deviceId: { exact: dev.deviceId } },
+          audio: false
+        });
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+
+    throw lastErr || new Error('No working video stream');
+  }
+
+  function waitForVideoFrameReady(video, timeoutMs = 4500) {
+    return new Promise((resolve, reject) => {
+      if (video.readyState >= 2 && video.videoWidth > 0) {
+        resolve();
+        return;
+      }
+      let settled = false;
+      const done = (fn, arg) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(t);
+        video.removeEventListener('loadeddata', onReady);
+        video.removeEventListener('canplay', onReady);
+        fn(arg);
+      };
+      const onReady = () => {
+        if (video.videoWidth > 0) done(resolve);
+      };
+      const t = setTimeout(() => done(reject, new Error('Видеопоток не передаёт кадры')), timeoutMs);
+      video.addEventListener('loadeddata', onReady);
+      video.addEventListener('canplay', onReady);
+    });
   }
 
   async function initFaceLandmarker() {
@@ -498,6 +608,7 @@
       setCvMessage('Калибровка под разрез глаз, дистанцию и освещение...', 'info');
     }
   }
+
   function calcSingleEyeEAR(landmarks, idx) {
     const pTop = landmarks[idx.top];
     const pBot = landmarks[idx.bottom];
@@ -630,9 +741,11 @@
 
     prevEar = currentEar;
   }
-
-  async function startCameraTracking() {
-    if (cvActive || cvLoading) return;
+  async function startCameraTracking(overrideDeviceId = null) {
+    if (cvLoading) return;
+    if (cvActive) {
+      stopCameraTracking();
+    }
     if (!window.isSecureContext) {
       setCvMessage('Требуется HTTPS или localhost для доступа к веб-камере.', 'err');
       return;
@@ -642,26 +755,24 @@
       return;
     }
 
+    const targetDevId = typeof overrideDeviceId === 'string' ? overrideDeviceId : state.selectedDeviceId;
     cvLoading = true;
-    setCvMessage('Запуск камеры и калибровка...', 'info');
+    setCvMessage('Поиск и запуск веб-камеры...', 'info');
     renderPane();
 
     try {
-      await initFaceLandmarker();
-      mediaStream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          facingMode: 'user',
-          width: { ideal: 320 },
-          height: { ideal: 240 },
-          frameRate: { ideal: 30, min: 20 }
-        },
-        audio: false
-      });
+      const streamPromise = acquireUniversalCameraStream(targetDevId);
+      const modelPromise = initFaceLandmarker();
+      const [stream] = await Promise.all([streamPromise, modelPromise]);
+      mediaStream = stream;
+
+      await refreshVideoDevices(mediaStream);
 
       const video = paneEl?.querySelector('#fwe-video');
       if (!video) throw new Error('Video element not mounted');
       video.srcObject = mediaStream;
       await video.play();
+      await waitForVideoFrameReady(video, 4500);
 
       cvActive = true;
       cvLoading = false;
@@ -684,6 +795,7 @@
       cvLoading = false;
       cvActive = false;
       stopCameraTracks();
+      await refreshVideoDevices();
       setCvMessage(mapCameraError(err), 'err');
       renderPane();
     }
@@ -977,6 +1089,11 @@
       }
       .fwe-cam-ctrl { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; text-align: left; }
       .fwe-cam-btns { display: flex; gap: 5px; flex-wrap: wrap; }
+      .fwe-cam-sel {
+        width: 100%; height: 24px; padding: 0 6px; border-radius: 7px;
+        background: rgba(0, 0, 0, .42); border: 1px solid var(--brd);
+        color: var(--text); font-size: 10.5px; outline: none; color-scheme: dark;
+      }
       .fwe-st-badge {
         display: inline-block; align-self: flex-start; padding: 2px 7px; border-radius: 6px;
         font-size: 10.5px; font-weight: 600;
@@ -1045,6 +1162,10 @@
     }
   }
 
+  function escHtml(str) {
+    return String(str || '').replace(/[&<>"']/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+  }
+
   function renderPane() {
     if (!paneEl) return;
     injectStyles();
@@ -1054,6 +1175,12 @@
     const activeThresh = getActiveBlinkThreshold();
     const hasPersonal = isAutoNorm && state.personalSamplesCount >= 2 && state.personalBaselineBpm >= 8;
 
+    const camSelectHtml = videoDevices.length > 1 ? `
+      <select class="fwe-cam-sel" id="fwe-cam-select" title="Выберите веб-камеру">
+        ${videoDevices.map((d) => `<option value="${escHtml(d.deviceId)}" ${d.deviceId === state.selectedDeviceId ? 'selected' : ''}>📷 ${escHtml(d.label)}</option>`).join('')}
+      </select>
+    ` : '';
+
     paneEl.innerHTML = `
       <div class="fwe-privacy">
         <span>🔒</span>
@@ -1061,7 +1188,7 @@
       </div>
 
       <div class="fwe-alert ${statusBanner.kind}" data-role="cv-alert" style="display:${statusBanner.text ? 'block' : 'none'}">
-        ${statusBanner.text}
+        ${escHtml(statusBanner.text)}
       </div>
 
       <div class="fwe-cam-box">
@@ -1076,6 +1203,7 @@
             <span class="fwe-st-badge off" data-role="face-status">Камера выкл.</span>
             <span class="fw-h-muted" data-role="auto-info" style="font-size:10px">Автонастройка при запуске</span>
           </div>
+          ${camSelectHtml}
           <div class="fwe-cam-btns">
             <button type="button" class="fw-h-pill-btn ${cvActive ? 'on' : ''}" id="fwe-cam-toggle">
               ${cvLoading ? '⏳ Запуск...' : cvActive ? '⏹ Остановить' : '▶ Включить трекер'}
@@ -1176,6 +1304,15 @@
       }
     }
 
+    const camSel = paneEl.querySelector('#fwe-cam-select');
+    if (camSel) {
+      camSel.onchange = (e) => {
+        state.selectedDeviceId = e.target.value;
+        saveState();
+        startCameraTracking(state.selectedDeviceId);
+      };
+    }
+
     paneEl.querySelector('#fwe-cam-toggle').onclick = () => {
       if (cvLoading) return;
       cvActive ? stopCameraTracking() : startCameraTracking();
@@ -1235,7 +1372,14 @@
     requestAnimationFrame(drawBlinkChart);
   }
 
-  // --- 8. Page Visibility API, диагностика и очистка ресурсов ---
+  // --- 8. Page Visibility API, горячее подключение камер и очистка ресурсов ---
+  if (navigator.mediaDevices?.addEventListener) {
+    navigator.mediaDevices.addEventListener('devicechange', async () => {
+      await refreshVideoDevices(mediaStream);
+      if (paneEl && !document.hidden) renderPane();
+    });
+  }
+
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) {
       if (wasHiddenAtBreak && timerPhase === 'breaking') {
@@ -1264,6 +1408,8 @@
     getMetrics() {
       return {
         cvActive,
+        selectedDeviceId: state.selectedDeviceId,
+        availableCameras: videoDevices.length,
         blinkAlertMode: state.blinkAlertMode,
         targetBlinkBpm: state.targetBlinkBpm,
         personalBaselineBpm: state.personalBaselineBpm,
@@ -1286,6 +1432,9 @@
     mount(container) {
       paneEl = container;
       createTimerWorker();
+      refreshVideoDevices().then(() => {
+        if (paneEl) renderPane();
+      });
       renderPane();
     },
     onActivate() {
