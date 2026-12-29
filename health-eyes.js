@@ -1,7 +1,6 @@
 /**
  * Модуль заботы о зрении «Глаза 20-20-20 + CV-трекер моргания» (health-eyes.js)
- * Исправлено: безопасный запуск камеры без applyConstraints/ImageCapture и пересоздания <video>,
- * стабильный ~12 FPS инференс и защита Watchdog.
+ * Максимальная чувствительность к морганиям (порог 0.87, dip 9%, 1 кадр, 20 FPS) + стабильный запуск камеры.
  */
 (() => {
   'use strict';
@@ -46,7 +45,7 @@
     }
   ];
 
-  // --- 1. Состояние и персистентность (localStorage) ---
+  // --- 1. Состояние и персистентность ---
   function getTodayKey() {
     const d = new Date();
     return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
@@ -56,7 +55,7 @@
     const def = {
       date: getTodayKey(),
       selectedDeviceId: '',
-      earThreshold: 0.23,
+      earThreshold: 0.25,
       minBlinkFrames: 1,
       blinkAlertMode: 'auto',
       targetBlinkBpm: 12,
@@ -75,8 +74,8 @@
       return {
         ...def,
         selectedDeviceId: typeof raw.selectedDeviceId === 'string' ? raw.selectedDeviceId : '',
-        earThreshold: Number.isFinite(raw.earThreshold) ? Math.min(0.28, Math.max(0.14, raw.earThreshold)) : 0.23,
-        minBlinkFrames: raw.minBlinkFrames === 2 ? 2 : 1,
+        earThreshold: Number.isFinite(raw.earThreshold) ? Math.min(0.31, Math.max(0.15, raw.earThreshold)) : 0.25,
+        minBlinkFrames: 1,
         blinkAlertMode: raw.blinkAlertMode === 'fixed' ? 'fixed' : 'auto',
         targetBlinkBpm: Number.isFinite(raw.targetBlinkBpm) ? Math.min(25, Math.max(6, Math.round(raw.targetBlinkBpm))) : 12,
         personalBaselineBpm: Number.isFinite(raw.personalBaselineBpm) ? Math.max(0, raw.personalBaselineBpm) : 0,
@@ -111,7 +110,7 @@
     return state.targetBlinkBpm;
   }
 
-  // --- 2. Web Worker: таймер 20-20-20 + экономный фоновый CV-тикер (~9 FPS) ---
+  // --- 2. Web Worker: таймер 20-20-20 + фоновый CV-тикер (~16 FPS) ---
   const WORK_INTERVAL_SEC = 20 * 60;
   const BREAK_DURATION_SEC = 20;
 
@@ -137,7 +136,7 @@
           secId = setInterval(() => { self.postMessage({ type: 'tick', now: Date.now() }); }, 1000);
         } else if (cmd === 'cv_start') {
           if (cvId) clearInterval(cvId);
-          cvId = setInterval(() => { self.postMessage({ type: 'cv_tick' }); }, 110);
+          cvId = setInterval(() => { self.postMessage({ type: 'cv_tick' }); }, 60);
         } else if (cmd === 'cv_stop') {
           if (cvId) { clearInterval(cvId); cvId = null; }
         } else if (cmd === 'stop') {
@@ -293,6 +292,7 @@
     }
     syncTimerUI();
   }
+
   // --- 3. Эскалация напоминаний 20-20-20 ---
   let toastEl = null;
 
@@ -392,8 +392,7 @@
     window.FlowHealthCore?.playSoftCue?.();
     syncTimerUI();
   }
-
-  // --- 4. Компьютерное зрение: Безопасный захват камеры + Zero-GC ---
+  // --- 4. Компьютерное зрение: высокая чувствительность + безопасный захват ---
   let faceLandmarker = null;
   let landmarkerInitPromise = null;
   let modelUnloadTimer = 0;
@@ -441,8 +440,8 @@
   let ambientLuma = 128;
   let frameCounter = 0;
 
-  const PROC_W = 192;
-  const PROC_H = 144;
+  const PROC_W = 224;
+  const PROC_H = 168;
   const procCanvas = document.createElement('canvas');
   procCanvas.width = PROC_W;
   procCanvas.height = PROC_H;
@@ -472,8 +471,8 @@
     try {
       procCtx.drawImage(source, 0, 0, PROC_W, PROC_H);
       if (sampleBrightness) {
-        const leftData = procCtx.getImageData(4, 12, 36, 120).data;
-        const rightData = procCtx.getImageData(152, 12, 36, 120).data;
+        const leftData = procCtx.getImageData(4, 12, 40, 140).data;
+        const rightData = procCtx.getImageData(180, 12, 40, 140).data;
         let sum = 0;
         let count = 0;
         for (let i = 0; i < leftData.length; i += 16) {
@@ -519,19 +518,13 @@
     const name = err?.name || '';
     const detail = err?.message ? ` (${err.message})` : '';
     if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
-      return 'Доступ к камере запрещён в браузере или в настройках устройства. Разрешите камеру и повторите.';
+      return 'Доступ к камере запрещён. Разрешите камеру в настройках браузера и повторите.';
     }
     if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
-      return 'Камера не найдена. Проверьте подключение или выберите другую камеру из списка.';
+      return 'Камера не найдена. Проверьте подключение или выберите другую камеру.';
     }
     if (name === 'NotReadableError' || name === 'TrackStartError') {
-      return `Камера занята другим приложением (Zoom, Telegram, OBS, другая вкладка) или драйвер не отвечает${detail}.`;
-    }
-    if (name === 'OverconstrainedError') {
-      return `Камера отклонила параметры потока${detail}. Попробуйте выбрать другую камеру.`;
-    }
-    if (name === 'AbortError') {
-      return `Таймаут запуска камеры${detail}. Переподключите камеру или повторите попытку.`;
+      return `Камера занята другим приложением или драйвер не отвечает${detail}.`;
     }
     if (name === 'SecurityError' || !window.isSecureContext) {
       return 'Доступ к камере возможен только по HTTPS или на localhost.';
@@ -541,10 +534,9 @@
 
   function mapEngineError(err) {
     const msg = err?.message || String(err || 'Неизвестная ошибка');
-    if (msg.includes('ModuleFactory')) {
-      return 'Ошибка загрузки WASM-движка MediaPipe. Проверьте наличие интернета или файлы в vendor/mediapipe/wasm/.';
-    }
-    return `Ошибка запуска нейросети зрения: ${msg}`;
+    return msg.includes('ModuleFactory')
+      ? 'Ошибка загрузки WASM-движка MediaPipe (vendor/mediapipe/wasm/).'
+      : `Ошибка нейросети: ${msg}`;
   }
 
   async function refreshVideoDevices(activeStream = null) {
@@ -553,10 +545,7 @@
       const all = await navigator.mediaDevices.enumerateDevices();
       videoDevices = all
         .filter((d) => d.kind === 'videoinput')
-        .map((d, idx) => ({
-          deviceId: d.deviceId,
-          label: d.label || `Камера #${idx + 1}`
-        }));
+        .map((d, idx) => ({ deviceId: d.deviceId, label: d.label || `Камера #${idx + 1}` }));
 
       const trackDeviceId = activeStream?.getVideoTracks?.()[0]?.getSettings?.()?.deviceId;
       if (trackDeviceId && videoDevices.some((d) => d.deviceId === trackDeviceId)) {
@@ -573,11 +562,7 @@
   }
 
   async function acquireProgressiveCameraStream(preferredDeviceId = '') {
-    const baseVideo = {
-      width: { ideal: 320 },
-      height: { ideal: 240 },
-      frameRate: { ideal: 15 }
-    };
+    const baseVideo = { width: { ideal: 480 }, height: { ideal: 360 }, frameRate: { ideal: 24 } };
     const attempts = [];
     if (preferredDeviceId) {
       attempts.push({ video: { ...baseVideo, deviceId: { exact: preferredDeviceId } }, audio: false });
@@ -597,7 +582,6 @@
         }
       }
     }
-
     const devs = await refreshVideoDevices();
     for (const dev of devs) {
       if (!dev.deviceId || dev.deviceId === preferredDeviceId) continue;
@@ -607,7 +591,6 @@
         lastErr = err;
       }
     }
-
     throw lastErr || new Error('Не удалось открыть видеопоток камеры');
   }
 
@@ -629,6 +612,7 @@
       video.addEventListener('canplay', onReady);
     });
   }
+
   async function initFaceLandmarker() {
     clearTimeout(modelUnloadTimer);
     if (faceLandmarker) return faceLandmarker;
@@ -644,7 +628,6 @@
 
       const { FilesetResolver, FaceLandmarker } = vision;
       const baseDir = new URL(MEDIAPIPE_WASM_URL, window.location.href).href.replace(/\/$/, '');
-
       const candidates = [
         { fileset: { wasmLoaderPath: `${baseDir}/vision_wasm_internal.js`, wasmBinaryPath: `${baseDir}/vision_wasm_internal.wasm` }, delegates: ['CPU'] },
         { fileset: { wasmLoaderPath: `${baseDir}/vision_wasm_nosimd_internal.js`, wasmBinaryPath: `${baseDir}/vision_wasm_nosimd_internal.wasm` }, delegates: ['CPU'] },
@@ -706,16 +689,13 @@
   }
 
   function calcSingleEyeEAR(landmarks, idx) {
-    const pLeft = landmarks[idx.left];
-    const pRight = landmarks[idx.right];
+    const pLeft = landmarks[idx.left], pRight = landmarks[idx.right];
     const p1a = landmarks[idx.v1[0]], p1b = landmarks[idx.v1[1]];
     const p2a = landmarks[idx.v2[0]], p2b = landmarks[idx.v2[1]];
     const p3a = landmarks[idx.v3[0]], p3b = landmarks[idx.v3[1]];
     if (!pLeft || !pRight || !p1a || !p1b || !p2a || !p2b || !p3a || !p3b) return 0;
-
     const horiz = Math.hypot(pLeft.x - pRight.x, pLeft.y - pRight.y);
     if (horiz <= 1e-5) return 0;
-
     const v1 = Math.hypot(p1a.x - p1b.x, p1a.y - p1b.y);
     const v2 = Math.hypot(p2a.x - p2b.x, p2a.y - p2b.y);
     const v3 = Math.hypot(p3a.x - p3b.x, p3a.y - p3b.y);
@@ -734,7 +714,7 @@
     const rightWidthNorm = Math.hypot(landmarks[RIGHT_EYE.left].x - landmarks[RIGHT_EYE.right].x, landmarks[RIGHT_EYE.left].y - landmarks[RIGHT_EYE.right].y);
     const eyeWidthNorm = Math.max(leftWidthNorm, rightWidthNorm);
 
-    if (eyeWidthNorm < 0.036) {
+    if (eyeWidthNorm < 0.032) {
       faceStatus = 'too_far';
       closedFrameStreak = 0;
       blinkStartTs = 0;
@@ -746,10 +726,7 @@
 
     frameCounter += 1;
     const isCloseUp = eyeWidthNorm > 0.135;
-
-    if (prevEyeWidthNorm > 0 && Math.abs(eyeWidthNorm - prevEyeWidthNorm) > 0.014) {
-      fastAdaptFrames = 12;
-    }
+    if (prevEyeWidthNorm > 0 && Math.abs(eyeWidthNorm - prevEyeWidthNorm) > 0.014) fastAdaptFrames = 12;
     prevEyeWidthNorm = eyeWidthNorm;
 
     const pBridge = landmarks[168], pNose = landmarks[1], pChin = landmarks[152];
@@ -757,29 +734,21 @@
     const pitchRatio = (pBridge && pNose) ? (pNose.y - pBridge.y) / noseSpan : 0.45;
     const isLookingDown = pitchRatio > 0.55;
 
+    // Максимальная чувствительность: порог 0.87 от открытого глаза, фиксация за 1 кадр
     if (calibSamples.length < CALIBRATION_TARGET_FRAMES && currentEar > 0.14) {
       calibSamples.push(currentEar);
       calibLumaSum += ambientLuma;
       if (calibSamples.length === 1) {
-        adaptiveOpenEar = Math.min(0.34, currentEar);
-        state.earThreshold = Math.min(0.28, Math.max(0.15, Number((adaptiveOpenEar * 0.80).toFixed(3))));
+        adaptiveOpenEar = Math.min(0.35, currentEar);
+        state.earThreshold = Math.min(0.30, Math.max(0.16, Number((adaptiveOpenEar * 0.87).toFixed(3))));
         setCvMessage('', '');
       } else if (calibSamples.length >= CALIBRATION_TARGET_FRAMES) {
         const sorted = [...calibSamples].sort((a, b) => a - b);
-        const openEarRef = Math.min(0.34, sorted[Math.floor(sorted.length * 0.75)] || sorted[sorted.length - 1]);
+        const openEarRef = Math.min(0.35, sorted[Math.floor(sorted.length * 0.75)] || sorted[sorted.length - 1]);
         ambientLuma = calibLumaSum / CALIBRATION_TARGET_FRAMES;
         adaptiveOpenEar = openEarRef;
-        state.minBlinkFrames = (ambientLuma < 85 || (measuredFps > 0 && measuredFps <= 12)) ? 2 : 1;
-        state.earThreshold = Math.min(0.28, Math.max(0.15, Number((openEarRef * 0.80).toFixed(3))));
-        saveState();
-      }
-    }
-
-    const isLowLight = ambientLuma < 85 || (measuredFps > 0 && measuredFps <= 12);
-    if (frameCounter % 30 === 0) {
-      const nextFrames = isLowLight ? 2 : 1;
-      if (nextFrames !== state.minBlinkFrames) {
-        state.minBlinkFrames = nextFrames;
+        state.minBlinkFrames = 1;
+        state.earThreshold = Math.min(0.30, Math.max(0.16, Number((openEarRef * 0.87).toFixed(3))));
         saveState();
       }
     }
@@ -790,19 +759,19 @@
     if (isLookingDown && isSteady && currentEar > 0.13) {
       if (!downLookStartTs) downLookStartTs = now;
       if (now - downLookStartTs > 650) {
-        adaptiveOpenEar = Math.min(0.34, adaptiveOpenEar * 0.85 + currentEar * 0.15);
-        state.earThreshold = Math.min(0.28, Math.max(0.14, Number((adaptiveOpenEar * 0.80).toFixed(3))));
+        adaptiveOpenEar = Math.min(0.35, adaptiveOpenEar * 0.85 + currentEar * 0.15);
+        state.earThreshold = Math.min(0.30, Math.max(0.15, Number((adaptiveOpenEar * 0.87).toFixed(3))));
       }
     } else {
       downLookStartTs = 0;
-      if (!isCurrentlyBlinking && earDelta >= -0.006 && Math.abs(earDelta) < 0.018 && currentEar > 0.15) {
+      if (!isCurrentlyBlinking && earDelta >= -0.005 && Math.abs(earDelta) < 0.018 && currentEar > 0.15) {
         const isFast = fastAdaptFrames > 0;
         if (isFast) fastAdaptFrames -= 1;
         const alpha = isFast ? 0.45 : (isCloseUp ? 0.16 : 0.08);
-        const clampedEar = Math.min(0.34, currentEar);
+        const clampedEar = Math.min(0.35, currentEar);
         adaptiveOpenEar = adaptiveOpenEar > 0 ? adaptiveOpenEar * (1 - alpha) + clampedEar * alpha : clampedEar;
-        const ratio = isCloseUp ? 0.83 : 0.80;
-        const targetThreshold = Math.min(0.28, Math.max(0.15, adaptiveOpenEar * ratio));
+        const ratio = isCloseUp ? 0.89 : 0.87;
+        const targetThreshold = Math.min(0.30, Math.max(0.16, adaptiveOpenEar * ratio));
         const threshBlend = isFast ? 0.5 : 0.2;
         state.earThreshold = Number((state.earThreshold * (1 - threshBlend) + targetThreshold * threshBlend).toFixed(3));
       }
@@ -812,29 +781,28 @@
     const recentPeakEar = getPeakEarRing();
 
     const isBelowAbsThreshold = currentEar > 0 && currentEar < state.earThreshold;
-    const dipRatio = recentPeakEar > 0.16 ? (recentPeakEar - currentEar) / recentPeakEar : 0;
-    const isSharpDip = dipRatio >= (isCloseUp ? 0.13 : 0.15);
+    const dipRatio = recentPeakEar > 0.15 ? (recentPeakEar - currentEar) / recentPeakEar : 0;
+    const isSharpDip = dipRatio >= (isCloseUp ? 0.08 : 0.09);
 
     const dropVelocity = prevEar > 0 ? (prevEar - currentEar) : 0;
-    const isFastImpulse = dropVelocity >= 0.045 && adaptiveOpenEar > 0 && currentEar < adaptiveOpenEar * 0.86;
+    const isFastImpulse = dropVelocity >= 0.025 && adaptiveOpenEar > 0 && currentEar < adaptiveOpenEar * 0.92;
 
     const isEyeClosed = isBelowAbsThreshold || isSharpDip || isFastImpulse;
-    const reqFrames = (isFastImpulse || isCloseUp || state.minBlinkFrames !== 2) ? 1 : 2;
 
     if (isEyeClosed) {
       if (closedFrameStreak === 0) blinkStartTs = now;
       closedFrameStreak += 1;
       const closedMs = now - blinkStartTs;
-      if (closedMs > 480) {
+      if (closedMs > 520) {
         isCurrentlyBlinking = false;
         faceStatus = 'open';
-      } else if (closedFrameStreak >= reqFrames && !isCurrentlyBlinking) {
+      } else if (!isCurrentlyBlinking) {
         isCurrentlyBlinking = true;
         faceStatus = 'blink';
       }
     } else {
       const blinkDurMs = blinkStartTs > 0 ? now - blinkStartTs : 0;
-      if (isCurrentlyBlinking && closedFrameStreak >= reqFrames && blinkDurMs >= 25 && blinkDurMs <= 480) {
+      if (isCurrentlyBlinking && blinkDurMs >= 20 && blinkDurMs <= 520) {
         state.totalBlinks += 1;
         currentMinuteBlinks += 1;
         saveState();
@@ -868,7 +836,6 @@
     cvActiveSeconds = 0;
     facePresentSecInMinute = 0;
   }
-
   async function triggerDriverWatchdogRecovery(reasonMsg) {
     if (watchdogRestarting || !cvActive) return;
     watchdogRestarting = true;
@@ -878,7 +845,6 @@
       stopCameraTracks();
       await new Promise((r) => setTimeout(r, 1200));
       if (!cvActive) return;
-
       try {
         mediaStream = await acquireProgressiveCameraStream(savedDevId);
       } catch (firstErr) {
@@ -895,7 +861,6 @@
           }
         };
       }
-
       const video = paneEl?.querySelector('#fwe-video');
       if (video) {
         video.muted = true;
@@ -925,7 +890,7 @@
       return;
     }
     if (!navigator.mediaDevices?.getUserMedia) {
-      setCvMessage('Ваш браузер не поддерживает API захвата камеры (getUserMedia).', 'err');
+      setCvMessage('Браузер не поддерживает getUserMedia.', 'err');
       return;
     }
 
@@ -1073,7 +1038,6 @@
     const track = mediaStream?.getVideoTracks?.()[0];
     if (!track || track.readyState !== 'live') return;
     const shouldSampleLuma = calibSamples.length < CALIBRATION_TARGET_FRAMES || (frameCounter % 30 === 0);
-
     const video = paneEl?.querySelector('#fwe-video');
     if (video && video.readyState >= 2 && video.currentTime !== lastVideoTime) {
       lastVideoTime = video.currentTime;
@@ -1094,7 +1058,7 @@
       const onVideoFrame = (nowMs) => {
         if (!cvActive) return;
         const inVoiceCall = Boolean(window.FlowVoiceNet?.getState?.().inCall);
-        const minGap = inVoiceCall ? 130 : 85;
+        const minGap = inVoiceCall ? 90 : 50;
         if (!document.hidden && !fsModal && video.readyState >= 2 && (nowMs - lastInferMs >= minGap)) {
           lastInferMs = nowMs;
           try {
@@ -1116,7 +1080,7 @@
     const onAnimFrame = (nowMs) => {
       if (!cvActive) return;
       const inVoiceCall = Boolean(window.FlowVoiceNet?.getState?.().inCall);
-      const minGap = inVoiceCall ? 130 : 85;
+      const minGap = inVoiceCall ? 90 : 50;
       if (!document.hidden && !fsModal && video && video.readyState >= 2 && video.currentTime !== lastVideoTime && (nowMs - lastInferMs >= minGap)) {
         lastVideoTime = video.currentTime;
         lastInferMs = nowMs;
@@ -1134,18 +1098,17 @@
     };
     rafId = requestAnimationFrame(onAnimFrame);
   }
+
   // --- 5. Визуализация метрик и график частоты моргания ---
   let uiCache = { ear: '', blinks: '', bpm: '', bpmColor: '', status: '', auto: '' };
   function resetUiCache() { uiCache = { ear: '', blinks: '', bpm: '', bpmColor: '', status: '', auto: '' }; }
 
   function getAverageBpm() {
     if (state.minuteHistory.length > 0) {
-      const sum = state.minuteHistory.reduce((acc, p) => acc + p.bpm, 0);
-      return Math.round(sum / state.minuteHistory.length);
+      return Math.round(state.minuteHistory.reduce((acc, p) => acc + p.bpm, 0) / state.minuteHistory.length);
     }
     if (cvActive && sessionStartTs) {
-      const elapsedMin = Math.max(1 / 6, (Date.now() - sessionStartTs) / 60000);
-      return Math.round(currentMinuteBlinks / elapsedMin);
+      return Math.round(currentMinuteBlinks / Math.max(1 / 6, (Date.now() - sessionStartTs) / 60000));
     }
     return 0;
   }
@@ -1157,15 +1120,15 @@
     const earStr = cvActive && currentEar > 0 ? currentEar.toFixed(2) : '—';
     if (earStr !== uiCache.ear) {
       uiCache.ear = earStr;
-      const earEl = paneEl.querySelector('[data-role="ear-val"]');
-      if (earEl) earEl.textContent = earStr;
+      const el = paneEl.querySelector('[data-role="ear-val"]');
+      if (el) el.textContent = earStr;
     }
 
     const blinksStr = String(state.totalBlinks);
     if (blinksStr !== uiCache.blinks) {
       uiCache.blinks = blinksStr;
-      const blinksEl = paneEl.querySelector('[data-role="blinks-val"]');
-      if (blinksEl) blinksEl.textContent = blinksStr;
+      const el = paneEl.querySelector('[data-role="blinks-val"]');
+      if (el) el.textContent = blinksStr;
     }
 
     const avgBpm = getAverageBpm();
@@ -1175,19 +1138,18 @@
     if (bpmStr !== uiCache.bpm || bpmColor !== uiCache.bpmColor) {
       uiCache.bpm = bpmStr;
       uiCache.bpmColor = bpmColor;
-      const bpmEl = paneEl.querySelector('[data-role="bpm-val"]');
-      if (bpmEl) { bpmEl.textContent = bpmStr; bpmEl.style.color = bpmColor; }
+      const el = paneEl.querySelector('[data-role="bpm-val"]');
+      if (el) { el.textContent = bpmStr; el.style.color = bpmColor; }
     }
 
     const fpsTag = measuredFps > 0 ? ` · ${measuredFps} FPS` : '';
-    const isDarkNow = ambientLuma < 85 || (measuredFps > 0 && measuredFps <= 12);
     const autoStr = cvActive
-      ? `EAR: ${state.earThreshold.toFixed(2)} · ${isDarkNow ? '🌙 Темно' : '☀️ Светло'}${fpsTag}`
+      ? `EAR: ${state.earThreshold.toFixed(2)} · ${ambientLuma < 85 ? '🌙 Темно' : '☀️ Светло'}${fpsTag}`
       : 'Автонастройка при запуске';
     if (autoStr !== uiCache.auto) {
       uiCache.auto = autoStr;
-      const autoInfoEl = paneEl.querySelector('[data-role="auto-info"]');
-      if (autoInfoEl) autoInfoEl.textContent = autoStr;
+      const el = paneEl.querySelector('[data-role="auto-info"]');
+      if (el) el.textContent = autoStr;
     }
 
     if (faceStatus !== uiCache.status) {
@@ -1217,7 +1179,6 @@
     const dpr = window.devicePixelRatio || 1;
     canvas.width = w * dpr;
     canvas.height = h * dpr;
-
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     ctx.scale(dpr, dpr);
@@ -1233,12 +1194,14 @@
 
     const pts = [...state.minuteHistory];
     if (cvActive) pts.push({ label: 'сейчас', bpm: currentMinuteBlinks });
-
     if (pts.length < 2) {
       ctx.fillStyle = 'rgba(154, 161, 176, 0.78)';
       ctx.font = '11px sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText(pts.length === 1 ? `Текущая минута: ${pts[0].bpm} морг./мин` : 'Включите камеру для графика частоты моргания', w / 2, h / 2 + 4);
+      ctx.fillText(
+        pts.length === 1 ? `Текущая минута: ${pts[0].bpm} морг./мин` : 'Включите камеру для графика частоты моргания',
+        w / 2, h / 2 + 4
+      );
       return;
     }
 
@@ -1262,15 +1225,9 @@
     });
   }
 
-  // --- 6. Полноэкранный canvas-тренажёр для глаз (4 режима) ---
-  let activeExerciseId = 'pursuit';
-  let exerciseRunning = false;
-  let exerciseStartMs = 0;
-  let exerciseElapsedSec = 0;
-  let exerciseTotalSec = 25;
-  let exerciseRaf = 0;
-  let exerciseLastFrameMs = 0;
-
+  // --- 6. Полноэкранный canvas-тренажёр для глаз ---
+  let activeExerciseId = 'pursuit', exerciseRunning = false, exerciseStartMs = 0;
+  let exerciseElapsedSec = 0, exerciseTotalSec = 25, exerciseRaf = 0, exerciseLastFrameMs = 0;
   let miniCanvas = null, miniCtx = null, fsModal = null, fsCanvas = null, fsCtx = null;
   const pursuitState = { waypoints: [], segIdx: 0, segProgress: 0, trail: [] };
 
@@ -1279,7 +1236,9 @@
     if (prevPt) {
       let tries = 0;
       while (Math.hypot(nx - prevPt.x, ny - prevPt.y) < 0.36 && tries < 8) {
-        nx = 0.14 + Math.random() * 0.72; ny = 0.15 + Math.random() * 0.70; tries += 1;
+        nx = 0.14 + Math.random() * 0.72;
+        ny = 0.15 + Math.random() * 0.70;
+        tries += 1;
       }
     }
     return { x: nx, y: ny, dur: 2.0 + Math.random() * 0.8 };
@@ -1290,7 +1249,9 @@
     let last = { x: 0.5, y: 0.5, dur: 2.0 };
     pursuitState.waypoints.push(last);
     for (let i = 0; i < 6; i++) { last = makeNextWaypoint(last); pursuitState.waypoints.push(last); }
-    pursuitState.segIdx = 0; pursuitState.segProgress = 0; pursuitState.trail = [];
+    pursuitState.segIdx = 0;
+    pursuitState.segProgress = 0;
+    pursuitState.trail = [];
   }
 
   function evalCatmullRom(p0, p1, p2, p3, t) {
@@ -1347,7 +1308,6 @@
     const w = Math.max(220, Math.floor(rect.width || (isFullscreen ? window.innerWidth : 280)));
     const h = Math.max(60, Math.floor(rect.height || (isFullscreen ? window.innerHeight : 112)));
     if (targetCanvas.width !== w || targetCanvas.height !== h) { targetCanvas.width = w; targetCanvas.height = h; }
-
     const cx = w * 0.5, cy = h * 0.5;
     if (isFullscreen) {
       const bgGrad = targetCtx.createRadialGradient(cx, cy, 20, cx, cy, Math.max(w, h) * 0.65);
@@ -1406,14 +1366,16 @@
         const maxRing = Math.min(w, h) * 0.44;
         [1, 0.65, 0.40, 0.22, 0.11, 0.045].forEach((scale, idx) => {
           targetCtx.strokeStyle = `rgba(91, 155, 213, ${0.08 + idx * 0.035})`;
-          targetCtx.lineWidth = 1.2; targetCtx.beginPath(); targetCtx.arc(cx, cy, maxRing * scale, 0, Math.PI * 2); targetCtx.stroke();
+          targetCtx.lineWidth = 1.2;
+          targetCtx.beginPath(); targetCtx.arc(cx, cy, maxRing * scale, 0, Math.PI * 2); targetCtx.stroke();
         });
       }
       const minR = isFullscreen ? 2.4 : 3.2, maxR = isFullscreen ? 68 : 19;
       drawOrb(cx, cy, minR + depthCurve * (maxR - minR), 'rgba(104, 184, 142, 0.95)', 'rgba(56, 189, 248, 0.35)');
     } else {
       pursuitState.trail = [];
-      targetCtx.fillStyle = 'rgba(4, 7, 13, 0.84)'; targetCtx.fillRect(0, 0, w, h);
+      targetCtx.fillStyle = 'rgba(4, 7, 13, 0.84)';
+      targetCtx.fillRect(0, 0, w, h);
       drawOrb(cx, cy, (isFullscreen ? 36 : 15) + Math.sin(t * 1.6) * 4, 'rgba(167, 139, 250, 0.48)', 'rgba(91, 155, 213, 0.16)', 0.5);
     }
   }
@@ -1469,8 +1431,13 @@
   function startExercise(id, customDurationSec = null, openFs = true) {
     stopExercise(false);
     const ex = EXERCISES.find((x) => x.id === id) || EXERCISES[0];
-    activeExerciseId = ex.id; exerciseTotalSec = customDurationSec || ex.durationSec; exerciseElapsedSec = 0;
-    resetPursuitTrack(); exerciseRunning = true; exerciseStartMs = performance.now(); exerciseLastFrameMs = exerciseStartMs;
+    activeExerciseId = ex.id;
+    exerciseTotalSec = customDurationSec || ex.durationSec;
+    exerciseElapsedSec = 0;
+    resetPursuitTrack();
+    exerciseRunning = true;
+    exerciseStartMs = performance.now();
+    exerciseLastFrameMs = exerciseStartMs;
     if (openFs) openFullscreenOverlay();
     renderPane();
     if (!exerciseRaf) exerciseRaf = requestAnimationFrame(exerciseAnimLoop);
@@ -1478,11 +1445,17 @@
 
   function stopExercise(completed = false) {
     const wasBreaking = timerPhase === 'breaking';
-    exerciseRunning = false; exerciseElapsedSec = 0; pursuitState.trail = [];
-    cancelAnimationFrame(exerciseRaf); exerciseRaf = 0; closeFullscreenOverlay();
+    exerciseRunning = false;
+    exerciseElapsedSec = 0;
+    pursuitState.trail = [];
+    cancelAnimationFrame(exerciseRaf);
+    exerciseRaf = 0;
+    closeFullscreenOverlay();
     if (completed) {
       if (wasBreaking) { completeBreak(); return; }
-      state.breaksCompleted += 1; saveState(); window.FlowHealthCore?.playSoftCue?.();
+      state.breaksCompleted += 1;
+      saveState();
+      window.FlowHealthCore?.playSoftCue?.();
     }
     renderPane();
   }
@@ -1614,8 +1587,10 @@
       </div>
     `;
 
-    miniCanvas = paneEl.querySelector('#he-canvas'); miniCtx = miniCanvas ? miniCanvas.getContext('2d') : null;
-    updateExerciseOverlayText(); requestAnimationFrame(redrawMiniCanvas);
+    miniCanvas = paneEl.querySelector('#he-canvas');
+    miniCtx = miniCanvas ? miniCanvas.getContext('2d') : null;
+    updateExerciseOverlayText();
+    requestAnimationFrame(redrawMiniCanvas);
     if (cvActive && mediaStream) {
       const vid = paneEl.querySelector('#fwe-video');
       if (vid && vid.srcObject !== mediaStream) { vid.srcObject = mediaStream; vid.play().catch(() => {}); }
@@ -1635,7 +1610,9 @@
     paneEl.querySelector('#fwe-ex-run').onclick = () => { exerciseRunning ? stopExercise(false) : startExercise(activeExerciseId, null, true); };
     paneEl.querySelector('#fwe-2020-rst').onclick = () => { hideBreakToast(); window.FlowHealthCore?.setTabAlert?.('eyes', false); timerPhase = 'work'; workRemainingSec = WORK_INTERVAL_SEC; syncTimerUI(); };
 
-    updateLiveCvMetrics(true); syncTimerUI(); requestAnimationFrame(drawBlinkChart);
+    updateLiveCvMetrics(true);
+    syncTimerUI();
+    requestAnimationFrame(drawBlinkChart);
   }
 
   function scheduleModelPreload() {
@@ -1676,12 +1653,21 @@
   window.FlowHealthCore?.registerTab({
     id: 'eyes', label: 'Глаза', icon: '👁', defaultSub: '20:00',
     mount(container) {
-      paneEl = container; createTimerWorker(); scheduleModelPreload();
+      paneEl = container;
+      createTimerWorker();
+      scheduleModelPreload();
       refreshVideoDevices().then(() => { if (paneEl) renderPane(); });
       renderPane();
-      if (!resizeObs && 'ResizeObserver' in window) { resizeObs = new ResizeObserver(() => requestAnimationFrame(redrawMiniCanvas)); resizeObs.observe(container); }
+      if (!resizeObs && 'ResizeObserver' in window) {
+        resizeObs = new ResizeObserver(() => requestAnimationFrame(redrawMiniCanvas));
+        resizeObs.observe(container);
+      }
       window.addEventListener('resize', redrawMiniCanvas);
     },
-    onActivate() { syncTimerUI(); requestAnimationFrame(drawBlinkChart); requestAnimationFrame(redrawMiniCanvas); }
+    onActivate() {
+      syncTimerUI();
+      requestAnimationFrame(drawBlinkChart);
+      requestAnimationFrame(redrawMiniCanvas);
+    }
   });
 })();
