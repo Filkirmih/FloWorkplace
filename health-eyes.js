@@ -1,6 +1,7 @@
 /**
  * Модуль заботы о зрении «Глаза 20-20-20 + CV-трекер моргания» (health-eyes.js)
- * Максимальная чувствительность к морганиям + защита от поворотов головы (Yaw/скорость/симметрия).
+ * Гибридный детектор: 16 точек контура на каждый глаз (7 вертикальных пар) + MediaPipe Blendshapes (eyeBlinkLeft/Right)
+ * + защита от поворотов головы (Yaw/скорость/симметрия).
  */
 (() => {
   'use strict';
@@ -11,8 +12,34 @@
   const MEDIAPIPE_WASM_URL = './vendor/mediapipe/wasm';
   const MEDIAPIPE_CDN_WASM = 'https://' + 'cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm';
 
-  const LEFT_EYE = { v1: [160, 144], v2: [159, 145], v3: [158, 153], left: 33, right: 133 };
-  const RIGHT_EYE = { v1: [385, 380], v2: [386, 374], v3: [387, 373], left: 362, right: 263 };
+  // Все 16 точек контура каждого глаза: 2 уголка + 7 вертикальных пар (верхнее веко — нижнее веко)
+  const LEFT_EYE = {
+    left: 33,
+    right: 133,
+    pairs: [
+      [246, 7],
+      [161, 163],
+      [160, 144],
+      [159, 145],
+      [158, 153],
+      [157, 154],
+      [173, 155]
+    ]
+  };
+
+  const RIGHT_EYE = {
+    left: 362,
+    right: 263,
+    pairs: [
+      [398, 382],
+      [384, 381],
+      [385, 380],
+      [386, 374],
+      [387, 373],
+      [388, 390],
+      [466, 249]
+    ]
+  };
 
   const EXERCISES = [
     {
@@ -392,7 +419,7 @@
     window.FlowHealthCore?.playSoftCue?.();
     syncTimerUI();
   }
-  // --- 4. Компьютерное зрение: высокая чувствительность + защита от поворотов головы ---
+  // --- 4. Компьютерное зрение: 16 точек на глаз + Blendshapes + защита от поворотов головы ---
   let faceLandmarker = null;
   let landmarkerInitPromise = null;
   let modelUnloadTimer = 0;
@@ -412,6 +439,7 @@
   let fpsLastCheckTs = 0;
 
   let currentEar = 0;
+  let currentBlendBlink = 0;
   let prevEar = 0;
   let prevEyeWidthNorm = 0;
   let prevHeadNoseX = 0;
@@ -652,7 +680,7 @@
               baseOptions: { modelAssetPath: MODEL_LOCAL_PATH, delegate: del },
               runningMode: 'VIDEO',
               numFaces: 1,
-              outputFaceBlendshapes: false
+              outputFaceBlendshapes: true
             });
             currentDelegate = del;
             return faceLandmarker;
@@ -691,24 +719,49 @@
     if (!silent) setCvMessage('Мгновенная калибровка (0.1 сек)...', 'info');
   }
 
-  function calcSingleEyeEAR(landmarks, idx) {
-    const pLeft = landmarks[idx.left], pRight = landmarks[idx.right];
-    const p1a = landmarks[idx.v1[0]], p1b = landmarks[idx.v1[1]];
-    const p2a = landmarks[idx.v2[0]], p2b = landmarks[idx.v2[1]];
-    const p3a = landmarks[idx.v3[0]], p3b = landmarks[idx.v3[1]];
-    if (!pLeft || !pRight || !p1a || !p1b || !p2a || !p2b || !p3a || !p3b) return 0;
+  // Расчёт EAR по всем 16 точкам контура глаза (2 уголка + 7 вертикальных пар)
+  function calcSingleEyeEAR16(landmarks, eyeDef) {
+    const pLeft = landmarks[eyeDef.left];
+    const pRight = landmarks[eyeDef.right];
+    if (!pLeft || !pRight) return 0;
+
     const horiz = Math.hypot(pLeft.x - pRight.x, pLeft.y - pRight.y);
     if (horiz <= 1e-5) return 0;
-    const v1 = Math.hypot(p1a.x - p1b.x, p1a.y - p1b.y);
-    const v2 = Math.hypot(p2a.x - p2b.x, p2a.y - p2b.y);
-    const v3 = Math.hypot(p3a.x - p3b.x, p3a.y - p3b.y);
-    return (v1 + v2 + v3) / (3 * horiz);
+
+    let vertSum = 0;
+    let validPairs = 0;
+    const pairs = eyeDef.pairs;
+    for (let i = 0; i < pairs.length; i++) {
+      const pTop = landmarks[pairs[i][0]];
+      const pBot = landmarks[pairs[i][1]];
+      if (pTop && pBot) {
+        // Центральные пары века (индексы 2, 3, 4) имеют чуть больший вес, чем крайние уголки
+        const weight = (i >= 2 && i <= 4) ? 1.35 : 0.85;
+        vertSum += Math.hypot(pTop.x - pBot.x, pTop.y - pBot.y) * weight;
+        validPairs += weight;
+      }
+    }
+    if (validPairs <= 0) return 0;
+    return vertSum / (validPairs * horiz);
   }
 
-  function processDetectionResult(landmarks) {
+  function extractBlendshapeBlinkScores(blendshapeCategories) {
+    let blinkL = 0;
+    let blinkR = 0;
+    if (!Array.isArray(blendshapeCategories)) return { blinkL, blinkR, hasBs: false };
+    for (let i = 0; i < blendshapeCategories.length; i++) {
+      const cat = blendshapeCategories[i];
+      if (cat.categoryName === 'eyeBlinkLeft') blinkL = cat.score || 0;
+      else if (cat.categoryName === 'eyeBlinkRight') blinkR = cat.score || 0;
+    }
+    return { blinkL, blinkR, hasBs: true };
+  }
+
+  function processDetectionResult(landmarks, blendshapeCategories = null) {
     const now = performance.now();
-    const leftEar = calcSingleEyeEAR(landmarks, LEFT_EYE);
-    const rightEar = calcSingleEyeEAR(landmarks, RIGHT_EYE);
+    const leftEar = calcSingleEyeEAR16(landmarks, LEFT_EYE);
+    const rightEar = calcSingleEyeEAR16(landmarks, RIGHT_EYE);
+    const { blinkL, blinkR, hasBs } = extractBlendshapeBlinkScores(blendshapeCategories);
 
     // 1. Расчёт поворота головы влево/вправо (Yaw) по носу и скулам
     const pNose = landmarks[1];
@@ -735,7 +788,6 @@
       headTurnCooldownUntil = now + 220;
     }
 
-    // Блокируем подсчёт при сильном повороте головы вбок или резком движении
     const isHeadTurned = yawRatio < 0.28 || yawRatio > 0.72;
     if (isHeadTurned || now < headTurnCooldownUntil) {
       closedFrameStreak = 0;
@@ -743,12 +795,14 @@
       isCurrentlyBlinking = false;
       faceStatus = 'open';
       prevEar = Math.max(leftEar, rightEar);
+      currentBlendBlink = 0;
       return;
     }
 
     const earDiff = Math.abs(leftEar - rightEar);
     const isSlightTurn = yawRatio < 0.38 || yawRatio > 0.62;
     currentEar = (isSlightTurn || earDiff > 0.055) ? Math.max(leftEar, rightEar) : (leftEar + rightEar) * 0.5;
+    currentBlendBlink = hasBs ? (isSlightTurn ? Math.min(blinkL, blinkR) : (blinkL + blinkR) * 0.5) : 0;
 
     const leftWidthNorm = Math.hypot(landmarks[LEFT_EYE.left].x - landmarks[LEFT_EYE.right].x, landmarks[LEFT_EYE.left].y - landmarks[LEFT_EYE.right].y);
     const rightWidthNorm = Math.hypot(landmarks[RIGHT_EYE.left].x - landmarks[RIGHT_EYE.right].x, landmarks[RIGHT_EYE.left].y - landmarks[RIGHT_EYE.right].y);
@@ -774,12 +828,12 @@
     const pitchRatio = (pBridge && pNose) ? (pNose.y - pBridge.y) / noseSpan : 0.45;
     const isLookingDown = pitchRatio > 0.55;
 
-    if (calibSamples.length < CALIBRATION_TARGET_FRAMES && currentEar > 0.14) {
+    if (calibSamples.length < CALIBRATION_TARGET_FRAMES && currentEar > 0.13) {
       calibSamples.push(currentEar);
       calibLumaSum += ambientLuma;
       if (calibSamples.length === 1) {
         adaptiveOpenEar = Math.min(0.35, currentEar);
-        state.earThreshold = Math.min(0.30, Math.max(0.16, Number((adaptiveOpenEar * 0.87).toFixed(3))));
+        state.earThreshold = Math.min(0.30, Math.max(0.15, Number((adaptiveOpenEar * 0.87).toFixed(3))));
         setCvMessage('', '');
       } else if (calibSamples.length >= CALIBRATION_TARGET_FRAMES) {
         const sorted = [...calibSamples].sort((a, b) => a - b);
@@ -787,7 +841,7 @@
         ambientLuma = calibLumaSum / CALIBRATION_TARGET_FRAMES;
         adaptiveOpenEar = openEarRef;
         state.minBlinkFrames = 1;
-        state.earThreshold = Math.min(0.30, Math.max(0.16, Number((openEarRef * 0.87).toFixed(3))));
+        state.earThreshold = Math.min(0.30, Math.max(0.15, Number((openEarRef * 0.87).toFixed(3))));
         saveState();
       }
     }
@@ -795,22 +849,22 @@
     const earDelta = prevEar > 0 ? currentEar - prevEar : 0;
     const isSteady = Math.abs(earDelta) < 0.014;
 
-    if (isLookingDown && isSteady && currentEar > 0.13) {
+    if (isLookingDown && isSteady && currentEar > 0.12) {
       if (!downLookStartTs) downLookStartTs = now;
       if (now - downLookStartTs > 650) {
         adaptiveOpenEar = Math.min(0.35, adaptiveOpenEar * 0.85 + currentEar * 0.15);
-        state.earThreshold = Math.min(0.30, Math.max(0.15, Number((adaptiveOpenEar * 0.87).toFixed(3))));
+        state.earThreshold = Math.min(0.30, Math.max(0.14, Number((adaptiveOpenEar * 0.87).toFixed(3))));
       }
     } else {
       downLookStartTs = 0;
-      if (!isCurrentlyBlinking && earDelta >= -0.005 && Math.abs(earDelta) < 0.018 && currentEar > 0.15) {
+      if (!isCurrentlyBlinking && earDelta >= -0.005 && Math.abs(earDelta) < 0.018 && currentEar > 0.14) {
         const isFast = fastAdaptFrames > 0;
         if (isFast) fastAdaptFrames -= 1;
         const alpha = isFast ? 0.45 : (isCloseUp ? 0.16 : 0.08);
         const clampedEar = Math.min(0.35, currentEar);
         adaptiveOpenEar = adaptiveOpenEar > 0 ? adaptiveOpenEar * (1 - alpha) + clampedEar * alpha : clampedEar;
         const ratio = isCloseUp ? 0.89 : 0.87;
-        const targetThreshold = Math.min(0.30, Math.max(0.16, adaptiveOpenEar * ratio));
+        const targetThreshold = Math.min(0.30, Math.max(0.15, adaptiveOpenEar * ratio));
         const threshBlend = isFast ? 0.5 : 0.2;
         state.earThreshold = Number((state.earThreshold * (1 - threshBlend) + targetThreshold * threshBlend).toFixed(3));
       }
@@ -819,16 +873,24 @@
     pushEarRing(currentEar);
     const recentPeakEar = getPeakEarRing();
 
+    // Геометрия по 16 точкам
     const isBelowAbsThreshold = currentEar > 0 && currentEar < state.earThreshold;
-    const dipRatio = recentPeakEar > 0.15 ? (recentPeakEar - currentEar) / recentPeakEar : 0;
+    const dipRatio = recentPeakEar > 0.14 ? (recentPeakEar - currentEar) / recentPeakEar : 0;
     const isSharpDip = dipRatio >= (isCloseUp ? 0.08 : 0.09);
 
     const dropVelocity = prevEar > 0 ? (prevEar - currentEar) : 0;
-    const isFastImpulse = dropVelocity >= 0.025 && adaptiveOpenEar > 0 && currentEar < adaptiveOpenEar * 0.92;
+    const isFastImpulse = dropVelocity >= 0.024 && adaptiveOpenEar > 0 && currentEar < adaptiveOpenEar * 0.92;
 
-    // 3. Проверка симметрии закрытия обоих глаз
     const bothEyesClosing = (leftEar < state.earThreshold * 1.04) && (rightEar < state.earThreshold * 1.04);
-    const isEyeClosed = (isBelowAbsThreshold || isSharpDip || isFastImpulse) && (isSlightTurn || bothEyesClosing);
+    const geoClosed = (isBelowAbsThreshold || isSharpDip || isFastImpulse) && (isSlightTurn || bothEyesClosing);
+
+    // Нейросетевой сигнал Blendshapes (eyeBlinkLeft / eyeBlinkRight)
+    const bsClosed = hasBs && (
+      (blinkL > 0.42 && blinkR > 0.42) ||
+      (currentBlendBlink > 0.50 && currentEar < adaptiveOpenEar * 0.94)
+    );
+
+    const isEyeClosed = geoClosed || bsClosed;
 
     if (isEyeClosed) {
       if (closedFrameStreak === 0) blinkStartTs = now;
@@ -972,6 +1034,7 @@
       darkFrameStreak = 0;
       isCurrentlyBlinking = false;
       adaptiveOpenEar = 0;
+      currentBlendBlink = 0;
       prevEar = 0;
       prevEyeWidthNorm = 0;
       prevHeadNoseX = 0;
@@ -1033,6 +1096,7 @@
     watchdogRestarting = false;
     calibSamples = [];
     adaptiveOpenEar = 0;
+    currentBlendBlink = 0;
     prevEar = 0;
     prevEyeWidthNorm = 0;
     prevHeadNoseX = 0;
@@ -1070,10 +1134,12 @@
     trackFpsTick(tsNow);
     const res = faceLandmarker.detectForVideo(canvasEl, tsNow);
     if (res?.faceLandmarks?.length > 0) {
-      processDetectionResult(res.faceLandmarks[0]);
+      const bsCats = res.faceBlendshapes?.[0]?.categories || null;
+      processDetectionResult(res.faceLandmarks[0], bsCats);
     } else {
       faceStatus = 'no_face';
       currentEar = 0;
+      currentBlendBlink = 0;
       closedFrameStreak = 0;
       blinkStartTs = 0;
       isCurrentlyBlinking = false;
@@ -1688,10 +1754,11 @@
     testLowBlinkAlert() { lastLowBlinkAlertTs = 0; triggerLowBlinkAlert(6, getActiveBlinkThreshold()); },
     getMetrics() {
       return {
-        cvActive, delegate: currentDelegate, measuredFps,
+        cvActive, delegate: currentDelegate, measuredFps, pointsPerEye: 16,
         selectedDeviceId: state.selectedDeviceId, availableCameras: videoDevices.length,
         blinkAlertMode: state.blinkAlertMode, activeBlinkThreshold: getActiveBlinkThreshold(),
         currentEar: Number(currentEar.toFixed(3)), earThreshold: Number(state.earThreshold.toFixed(3)),
+        blendBlinkScore: Number(currentBlendBlink.toFixed(3)),
         totalBlinks: state.totalBlinks, currentMinuteBlinks
       };
     }
