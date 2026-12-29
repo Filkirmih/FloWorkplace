@@ -10,7 +10,7 @@
   const MODEL_LOCAL_PATH = './models/face_landmarker.task';
   const MEDIAPIPE_ESM_URL = './vendor/mediapipe/vision_bundle.mjs';
   const MEDIAPIPE_WASM_URL = './vendor/mediapipe/wasm';
-  const MEDIAPIPE_CDN_WASM = 'https://jsdelivr.net';
+  const MEDIAPIPE_CDN_WASM = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm';
 
   // 3 вертикальные пары точек века + уголки глаз (MediaPipe 478 landmarks) для точного EAR вблизи
   const LEFT_EYE = {
@@ -606,7 +606,7 @@
     try {
       vision = await import(/* @vite-ignore */ MEDIAPIPE_ESM_URL);
     } catch (e) {
-      vision = await import(/* @vite-ignore */ 'https://jsdelivr.net');
+      vision = await import(/* @vite-ignore */ ('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs'));
     }
 
     const { FilesetResolver, FaceLandmarker } = vision;
