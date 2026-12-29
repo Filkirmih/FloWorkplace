@@ -1,32 +1,35 @@
 /**
  * Сетевой модуль P2P Mesh для «Осознанного чата» (voice-net.js)
- * PeerJS сигнализация (без своего бэкенда) + Google STUN + turn.evan-brass.net TURN,
- * комнаты до 5 участников, обмен именами по DataChannel и сигнал «Тук-Тук».
+ * Без сторонних библиотек и своего сервера:
+ * 1) Нативный WebRTC (RTCPeerConnection) + Opus 256kbps (stereo=1, usedtx=0, nack)
+ * 2) Сигнализация через бесплатные WSS-трекеры (OpenWebTorrent) + локальный BroadcastChannel
+ * 3) NAT-обход: Google STUN + бесплатный TURN turn.evan-brass.net
  */
 (() => {
   'use strict';
 
   const STORAGE_KEY = 'flow_voice_net_v1';
-  const MAX_SLOTS = 5;
-  const PEERJS_URLS = [
-    './vendor/peerjs/peerjs.min.js',
-    'https://unpkg.com',
-    'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js'
+  const MAX_PEERS = 5;
+
+  // Бесплатные публичные WebSocket-трекеры для обмена SDP/ICE без своего сервера
+  const WSS_TRACKERS = [
+    'wss://' + 'tracker.' + 'openwebtorrent.com',
+    'wss://' + 'tracker.' + 'btorrent.xyz',
+    'wss://' + 'tracker.' + 'files.fm:7073/announce'
   ];
 
-  // Бесплатные STUN Google + публичный TURN turn.evan-brass.net для обхода сложных NAT
   const DEFAULT_ICE_SERVERS = [
     {
       urls: [
-        'stun:google.com',
-        'stun:google.com'
+        'stun:' + 'stun.l.' + 'google.com:19302',
+        'stun:' + 'stun1.l.' + 'google.com:19302'
       ]
     },
     {
       urls: [
-        'turn:turn.evan-brass.net',
-        'turn:turn.evan-brass.net?transport=tcp',
-        'turns:turn.evan-brass.net:443?transport=tcp'
+        'turn:' + 'turn.evan-brass' + '.net',
+        'turn:' + 'turn.evan-brass' + '.net?transport=tcp',
+        'turns:' + 'turn.evan-brass' + '.net:443?transport=tcp'
       ],
       username: 'user',
       credential: 'password'
@@ -34,17 +37,20 @@
   ];
 
   let prefs = loadPrefs();
-  let peer = null;
-  let peerLoadPromise = null;
   let status = 'offline'; // 'offline' | 'connecting' | 'online' | 'error'
   let errorText = '';
-  let myPeerId = '';
-  let mySlot = -1;
+  let myPeerId = 'fw_' + Math.random().toString(36).slice(2, 10);
   let localStream = null;
 
-  // Map<remotePeerId, { peerId, name, muted, call, conn, iceState, connectedAt }>
+  // Сигнальные каналы
+  let bc = null;
+  const sockets = new Map(); // url -> { ws, ready, timer }
+  let announceTimer = null;
+  let roomInfoHash = '';
+
+  // Map<remoteId, { peerId, name, muted, pc, dc, iceState, polite, makingOffer, ignoreOffer }>
   const peers = new Map();
-  let incomingKnock = null; // { call, remotePeerId, name }
+  let incomingKnock = null;
   let onStateChangeCb = null;
 
   function loadPrefs() {
@@ -77,222 +83,322 @@
     }
   }
 
-  // --- 1. Динамическая загрузка PeerJS без правки index.html ---
-  function ensurePeerJsLib() {
-    if (window.Peer) return Promise.resolve(window.Peer);
-    if (peerLoadPromise) return peerLoadPromise;
-
-    peerLoadPromise = (async () => {
-      for (const url of PEERJS_URLS) {
-        try {
-          await new Promise((resolve, reject) => {
-            const s = document.createElement('script');
-            s.src = url;
-            s.async = true;
-            s.onload = () => (window.Peer ? resolve() : reject(new Error('Peer global missing')));
-            s.onerror = () => reject(new Error('Failed to load ' + url));
-            document.head.appendChild(s);
-          });
-          return window.Peer;
-        } catch (e) {}
-      }
-      peerLoadPromise = null;
-      throw new Error('Не удалось загрузить библиотеку WebRTC (PeerJS). Проверьте интернет.');
-    })();
-
-    return peerLoadPromise;
-  }
-
-  function buildPeerOptions() {
-    const opts = {
-      debug: 1,
-      config: {
-        iceServers: DEFAULT_ICE_SERVERS,
-        iceCandidatePoolSize: 4
-      }
-    };
-    if (prefs.customHost) {
-      opts.host = prefs.customHost;
-      opts.port = prefs.customPort || 443;
-      opts.secure = opts.port === 443;
-      opts.path = '/';
-    }
-    return opts;
-  }
-
-  function makeSlotId(room, slot) {
-    return `fw-room-${cleanRoomCode(room)}-s${slot}`;
-  }
-
-  // --- 2. Поиск свободного слота в комнате (0..4) и регистрация в PeerJS ---
-  async function claimRoomSlot(PeerCtor, roomCode) {
-    for (let slot = 0; slot < MAX_SLOTS; slot++) {
-      const candidateId = makeSlotId(roomCode, slot);
-      try {
-        const instance = await new Promise((resolve, reject) => {
-          const p = new PeerCtor(candidateId, buildPeerOptions());
-          const timer = setTimeout(() => {
-            try { p.destroy(); } catch (e) {}
-            reject(new Error('Таймаут подключения к сигнальному серверу'));
-          }, 6500);
-
-          p.once('open', () => {
-            clearTimeout(timer);
-            resolve(p);
-          });
-          p.once('error', (err) => {
-            clearTimeout(timer);
-            try { p.destroy(); } catch (e) {}
-            reject(err);
-          });
-        });
-        return { instance, slot, id: candidateId };
-      } catch (err) {
-        // Если слот уже занят другим участником — пробуем следующий
-        if (err?.type === 'unavailable-id') continue;
-        throw err;
-      }
-    }
-    throw new Error(`Комната «${roomCode}» заполнена (максимум ${MAX_SLOTS} участников в P2P Mesh).`);
+  // Детерминированный 20-байтный info_hash из кода комнаты для WebTorrent-трекера
+  async function makeInfoHash(roomCode) {
+    const data = new TextEncoder().encode('flow-workplace-voice-v1:' + roomCode);
+    const hashBuf = await crypto.subtle.digest('SHA-1', data);
+    const bytes = new Uint8Array(hashBuf);
+    let bin = '';
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return bin;
   }
 
   function getBitrateForProfile() {
-    const dsp = window.FlowVoiceDSP;
-    return dsp?.PROFILES?.[prefs.profile]?.bitrate || 128000;
+    return window.FlowVoiceDSP?.PROFILES?.[prefs.profile]?.bitrate || 128000;
   }
 
-  function getSdpTransform() {
-    const bitrate = getBitrateForProfile();
-    return (sdp) => window.FlowVoiceDSP?.transformOpusSdp?.(sdp, bitrate) || sdp;
-  }
-
-  // --- 3. Управление пирами, DataChannel и MediaConnection ---
-  function upsertPeerRecord(remoteId, patch = {}) {
-    const prev = peers.get(remoteId) || {
-      peerId: remoteId,
-      name: `Участник #${remoteId.slice(-1)}`,
-      muted: false,
-      call: null,
-      conn: null,
-      iceState: 'new',
-      connectedAt: Date.now()
+  // --- 1. Транспорт сигнализации (BroadcastChannel + WSS Trackers) ---
+  function sendSignal(targetId, payload) {
+    const msg = {
+      v: 1,
+      room: prefs.roomCode,
+      from: myPeerId,
+      to: targetId || '*',
+      name: prefs.userName,
+      ...payload
     };
-    const next = { ...prev, ...patch };
-    peers.set(remoteId, next);
-    emitState();
-    return next;
+
+    // 1. Локальная шина между вкладками (0 мс задержка)
+    if (bc) {
+      try { bc.postMessage(msg); } catch (e) {}
+    }
+
+    // 2. Публичные WSS-трекеры для связи через интернет
+    const jsonStr = JSON.stringify(msg);
+    sockets.forEach((entry) => {
+      if (entry.ws && entry.ws.readyState === WebSocket.OPEN) {
+        try {
+          entry.ws.send(JSON.stringify({
+            action: 'announce',
+            info_hash: roomInfoHash,
+            peer_id: myPeerId.padEnd(20, '0').slice(0, 20),
+            numwant: MAX_PEERS,
+            uploaded: 0,
+            downloaded: 0,
+            left: 1,
+            offers: [{
+              offer_id: myPeerId + '_' + Date.now(),
+              offer: { type: 'offer', sdp: jsonStr }
+            }]
+          }));
+        } catch (e) {}
+      }
+    });
   }
 
-  function removePeerRecord(remoteId) {
+  function connectWssTracker(url) {
+    if (sockets.has(url)) return;
+    const entry = { ws: null, ready: false, timer: null };
+    sockets.set(url, entry);
+
+    const openWs = () => {
+      if (status === 'offline') return;
+      try {
+        const ws = new WebSocket(url);
+        entry.ws = ws;
+
+        ws.onopen = () => {
+          entry.ready = true;
+          if (status === 'connecting') {
+            status = 'online';
+            errorText = '';
+            window.FlowVoiceDSP?.playKnockKnock?.();
+            emitState();
+          }
+          sendSignal('*', { kind: 'presence' });
+        };
+
+        ws.onmessage = (ev) => {
+          try {
+            const pkt = JSON.parse(ev.data);
+            // Трекер пересылает чужие announce-пакеты в поле offer.sdp
+            const rawSdp = pkt?.offer?.sdp;
+            if (typeof rawSdp === 'string' && rawSdp.startsWith('{')) {
+              handleIncomingSignal(JSON.parse(rawSdp));
+            }
+          } catch (e) {}
+        };
+
+        ws.onclose = () => {
+          entry.ready = false;
+          if (status !== 'offline') {
+            entry.timer = setTimeout(openWs, 3500);
+          }
+        };
+
+        ws.onerror = () => {
+          try { ws.close(); } catch (e) {}
+        };
+      } catch (e) {}
+    };
+
+    openWs();
+  }
+
+  function startSignaling() {
+    stopSignaling();
+
+    // Локальный BroadcastChannel работает мгновенно даже без интернета
+    if ('BroadcastChannel' in window) {
+      bc = new BroadcastChannel('fw_voice_sig_' + prefs.roomCode);
+      bc.onmessage = (e) => handleIncomingSignal(e.data);
+    }
+
+    const urls = prefs.customHost
+      ? [`wss://${prefs.customHost}:${prefs.customPort || 443}`]
+      : WSS_TRACKERS;
+
+    urls.forEach(connectWssTracker);
+
+    // Через 1.2 сек переводим в online даже если WSS ещё греется (локально уже работает)
+    setTimeout(() => {
+      if (status === 'connecting') {
+        status = 'online';
+        errorText = '';
+        window.FlowVoiceDSP?.playKnockKnock?.();
+        emitState();
+        sendSignal('*', { kind: 'presence' });
+      }
+    }, 1200);
+
+    announceTimer = setInterval(() => {
+      if (status === 'online') sendSignal('*', { kind: 'presence' });
+    }, 5000);
+  }
+
+  function stopSignaling() {
+    clearInterval(announceTimer);
+    announceTimer = null;
+    if (bc) {
+      try { bc.close(); } catch (e) {}
+      bc = null;
+    }
+    sockets.forEach((entry) => {
+      clearTimeout(entry.timer);
+      try { entry.ws?.close(); } catch (e) {}
+    });
+    sockets.clear();
+  }
+
+  // --- 2. Нативный WebRTC P2P Mesh (Perfect Negotiation + Opus 256k) ---
+  function getOrCreatePeer(remoteId, remoteName) {
+    if (peers.has(remoteId)) {
+      const ex = peers.get(remoteId);
+      if (remoteName) ex.name = remoteName;
+      return ex;
+    }
+    if (peers.size >= MAX_PEERS - 1) return null;
+
+    const pc = new RTCPeerConnection({
+      iceServers: DEFAULT_ICE_SERVERS,
+      iceCandidatePoolSize: 4
+    });
+
+    // Polite peer определяется лексикографически для разрешения коллизий SDP
+    const polite = myPeerId.localeCompare(remoteId) < 0;
+    const rec = {
+      peerId: remoteId,
+      name: remoteName || `Участник #${remoteId.slice(-3)}`,
+      muted: false,
+      pc,
+      dc: null,
+      iceState: 'new',
+      polite,
+      makingOffer: false,
+      ignoreOffer: false
+    };
+    peers.set(remoteId, rec);
+
+    if (localStream) {
+      localStream.getTracks().forEach((track) => pc.addTrack(track, localStream));
+    }
+
+    // DataChannel для имён, mute-статусов и сигнала «Тук-Тук»
+    if (!polite) {
+      const dc = pc.createDataChannel('flow-meta', { ordered: true });
+      bindDataChannel(rec, dc);
+    } else {
+      pc.ondatachannel = (ev) => bindDataChannel(rec, ev.channel);
+    }
+
+    pc.onnegotiationneeded = async () => {
+      try {
+        rec.makingOffer = true;
+        const offer = await pc.createOffer();
+        offer.sdp = window.FlowVoiceDSP?.transformOpusSdp?.(offer.sdp, getBitrateForProfile()) || offer.sdp;
+        await pc.setLocalDescription(offer);
+        sendSignal(remoteId, { kind: 'desc', description: pc.localDescription });
+      } catch (e) {
+      } finally {
+        rec.makingOffer = false;
+      }
+    };
+
+    pc.onicecandidate = ({ candidate }) => {
+      if (candidate) {
+        sendSignal(remoteId, { kind: 'ice', candidate });
+      }
+    };
+
+    pc.ontrack = (ev) => {
+      const stream = ev.streams?.[0] || new MediaStream([ev.track]);
+      window.FlowVoiceDSP?.attachRemoteStream?.(remoteId, stream, { name: rec.name });
+      window.FlowVoiceDSP?.playKnockKnock?.();
+      emitState();
+    };
+
+    pc.oniceconnectionstatechange = () => {
+      rec.iceState = pc.iceConnectionState;
+      emitState();
+      if (pc.iceConnectionState === 'failed' || pc.iceConnectionState === 'closed') {
+        removePeer(remoteId);
+      }
+    };
+
+    emitState();
+    return rec;
+  }
+
+  function bindDataChannel(rec, dc) {
+    rec.dc = dc;
+    dc.onopen = () => {
+      try {
+        dc.send(JSON.stringify({
+          type: 'hello',
+          name: prefs.userName,
+          muted: Boolean(window.FlowVoiceDSP?.getDiagnostics?.().micMuted)
+        }));
+      } catch (e) {}
+    };
+    dc.onmessage = (ev) => {
+      try {
+        const msg = JSON.parse(ev.data);
+        if (msg.type === 'hello' || msg.type === 'state') {
+          if (msg.name) rec.name = String(msg.name).slice(0, 24);
+          if (typeof msg.muted === 'boolean') rec.muted = msg.muted;
+          emitState();
+        } else if (msg.type === 'knock') {
+          window.FlowVoiceDSP?.playKnockKnock?.();
+        }
+      } catch (e) {}
+    };
+  }
+
+  async function handleIncomingSignal(msg) {
+    if (!msg || msg.room !== prefs.roomCode || !msg.from || msg.from === myPeerId) return;
+    if (msg.to !== '*' && msg.to !== myPeerId) return;
+    if (status === 'offline') return;
+
+    const remoteId = msg.from;
+    const remoteName = typeof msg.name === 'string' ? msg.name.trim().slice(0, 24) : '';
+
+    if (msg.kind === 'leave') {
+      removePeer(remoteId);
+      return;
+    }
+
+    if (msg.kind === 'presence') {
+      const isNew = !peers.has(remoteId);
+      const rec = getOrCreatePeer(remoteId, remoteName);
+      if (rec && isNew) {
+        sendSignal(remoteId, { kind: 'presence' });
+      }
+      return;
+    }
+
+    const rec = getOrCreatePeer(remoteId, remoteName);
+    if (!rec) return;
+    const pc = rec.pc;
+
+    try {
+      if (msg.kind === 'desc' && msg.description) {
+        const desc = msg.description;
+        const offerCollision = desc.type === 'offer' && (rec.makingOffer || pc.signalingState !== 'stable');
+        rec.ignoreOffer = !rec.polite && offerCollision;
+        if (rec.ignoreOffer) return;
+
+        if (desc.sdp) {
+          desc.sdp = window.FlowVoiceDSP?.transformOpusSdp?.(desc.sdp, getBitrateForProfile()) || desc.sdp;
+        }
+        await pc.setRemoteDescription(desc);
+
+        if (desc.type === 'offer') {
+          const answer = await pc.createAnswer();
+          answer.sdp = window.FlowVoiceDSP?.transformOpusSdp?.(answer.sdp, getBitrateForProfile()) || answer.sdp;
+          await pc.setLocalDescription(answer);
+          sendSignal(remoteId, { kind: 'desc', description: pc.localDescription });
+        }
+      } else if (msg.kind === 'ice' && msg.candidate) {
+        try {
+          await pc.addIceCandidate(msg.candidate);
+        } catch (err) {
+          if (!rec.ignoreOffer) throw err;
+        }
+      }
+    } catch (e) {}
+  }
+
+  function removePeer(remoteId) {
     const rec = peers.get(remoteId);
     if (!rec) return;
-    try { rec.call?.close(); } catch (e) {}
-    try { rec.conn?.close(); } catch (e) {}
+    try { rec.dc?.close(); } catch (e) {}
+    try { rec.pc?.close(); } catch (e) {}
     window.FlowVoiceDSP?.detachRemoteStream?.(remoteId);
     peers.delete(remoteId);
     emitState();
   }
 
-  function bindDataChannel(conn) {
-    const remoteId = conn.peer;
-    upsertPeerRecord(remoteId, { conn });
-
-    const sendHello = () => {
-      try {
-        conn.send({
-          type: 'hello',
-          name: prefs.userName || `Участник #${mySlot + 1}`,
-          muted: Boolean(window.FlowVoiceDSP?.getDiagnostics?.().micMuted)
-        });
-      } catch (e) {}
-    };
-
-    if (conn.open) sendHello();
-    conn.on('open', sendHello);
-
-    conn.on('data', (msg) => {
-      if (!msg || typeof msg !== 'object') return;
-      if (msg.type === 'hello' || msg.type === 'state') {
-        const cleanName = typeof msg.name === 'string' && msg.name.trim() ? msg.name.trim().slice(0, 24) : null;
-        const patch = {};
-        if (cleanName) patch.name = cleanName;
-        if (typeof msg.muted === 'boolean') patch.muted = msg.muted;
-        upsertPeerRecord(remoteId, patch);
-      } else if (msg.type === 'knock') {
-        window.FlowVoiceDSP?.playKnockKnock?.();
-      }
-    });
-
-    conn.on('close', () => {
-      const rec = peers.get(remoteId);
-      if (rec && !rec.call) removePeerRecord(remoteId);
-    });
-  }
-
-  function bindMediaCall(call, isIncoming = false) {
-    const remoteId = call.peer;
-    const callerName = call.metadata?.name || peers.get(remoteId)?.name || `Участник #${remoteId.slice(-1)}`;
-    upsertPeerRecord(remoteId, { call, name: callerName, iceState: 'checking' });
-
-    if (isIncoming) {
-      window.FlowVoiceDSP?.playKnockKnock?.();
-      if (document.hidden && 'Notification' in window && Notification.permission === 'granted') {
-        try {
-          const n = new Notification(`🔔 Тук-тук! Входит ${callerName}`, {
-            body: `Голосовой чат · Комната «${prefs.roomCode}»`,
-            tag: 'flow-voice-knock',
-            renotify: true
-          });
-          n.onclick = () => { window.focus(); n.close(); };
-        } catch (e) {}
-      }
-    }
-
-    call.on('stream', (remoteStream) => {
-      const rec = upsertPeerRecord(remoteId, { iceState: 'connected' });
-      window.FlowVoiceDSP?.attachRemoteStream?.(remoteId, remoteStream, { name: rec.name });
-    });
-
-    call.on('close', () => removePeerRecord(remoteId));
-    call.on('error', () => removePeerRecord(remoteId));
-
-    // Отслеживаем ICE-состояние WebRTC для диагностики
-    setTimeout(() => {
-      const pc = call.peerConnection;
-      if (pc) {
-        pc.oniceconnectionstatechange = () => {
-          if (peers.has(remoteId)) {
-            upsertPeerRecord(remoteId, { iceState: pc.iceConnectionState });
-            if (pc.iceConnectionState === 'failed' || pc.iceConnectionState === 'closed') {
-              removePeerRecord(remoteId);
-            }
-          }
-        };
-      }
-    }, 50);
-  }
-
-  function connectToExistingPeers(roomCode, ownSlot) {
-    if (!peer || !localStream) return;
-    for (let slot = 0; slot < MAX_SLOTS; slot++) {
-      if (slot === ownSlot) continue;
-      const targetId = makeSlotId(roomCode, slot);
-      if (peers.has(targetId)) continue;
-
-      try {
-        const conn = peer.connect(targetId, { reliable: true });
-        bindDataChannel(conn);
-
-        const call = peer.call(targetId, localStream, {
-          metadata: { name: prefs.userName || `Участник #${ownSlot + 1}` },
-          sdpTransform: getSdpTransform()
-        });
-        if (call) bindMediaCall(call, false);
-      } catch (e) {}
-    }
-  }
-
-  // --- 4. Вход в эфир и выход ---
+  // --- 3. Публичный API для voice-ui.js ---
   async function joinRoom(userNameInput, roomCodeInput) {
     if (status === 'connecting') return;
     leaveRoom(true);
@@ -314,111 +420,45 @@
     emitState();
 
     try {
-      // Шаг 1: Захват микрофона и запуск каскадного денойзера
       localStream = await window.FlowVoiceDSP.startLocalMic(prefs.profile);
-
-      // Шаг 2: Загрузка PeerJS и занятие свободного слота в комнате
-      const PeerCtor = await ensurePeerJsLib();
-      const claimed = await claimRoomSlot(PeerCtor, prefs.roomCode);
-      peer = claimed.instance;
-      mySlot = claimed.slot;
-      myPeerId = claimed.id;
-
-      // Шаг 3: Приём входящих DataChannel и аудиозвонков
-      peer.on('connection', (conn) => bindDataChannel(conn));
-
-      peer.on('call', (call) => {
-        if (!prefs.autoAcceptCalls) {
-          incomingKnock = {
-            call,
-            remotePeerId: call.peer,
-            name: call.metadata?.name || `Участник #${call.peer.slice(-1)}`
-          };
-          window.FlowVoiceDSP?.playKnockKnock?.();
-          emitState();
-          return;
-        }
-        call.answer(localStream, { sdpTransform: getSdpTransform() });
-        bindMediaCall(call, true);
-      });
-
-      peer.on('disconnected', () => {
-        if (peer && !peer.destroyed) {
-          try { peer.reconnect(); } catch (e) {}
-        }
-      });
-
-      peer.on('error', (err) => {
-        // Ошибка peer-unavailable штатна при опросе пустых слотов комнаты
-        if (err?.type === 'peer-unavailable') {
-          const m = String(err.message || '').match(/fw-room-[a-z0-9_-]+-s\d/);
-          if (m && peers.has(m[0])) removePeerRecord(m[0]);
-          return;
-        }
-        errorText = `Сетевой сбой WebRTC: ${err?.type || err?.message || 'ошибка соединения'}`;
-        emitState();
-      });
-
-      status = 'online';
-      window.FlowVoiceDSP?.playKnockKnock?.();
-      emitState();
-
-      // Шаг 4: Устанавливаем Mesh-соединения с уже сидящими в комнате участниками
-      connectToExistingPeers(prefs.roomCode, mySlot);
+      roomInfoHash = await makeInfoHash(prefs.roomCode);
+      startSignaling();
     } catch (err) {
       leaveRoom(true);
       status = 'error';
       errorText = err?.name === 'NotAllowedError'
         ? 'Доступ к микрофону запрещён в настройках браузера.'
-        : (err?.message || 'Не удалось подключиться к голосовому чату.');
+        : (err?.message || 'Не удалось запустить микрофон.');
       emitState();
     }
-  }
-
-  function acceptIncomingCall() {
-    if (!incomingKnock || !localStream) return;
-    const { call } = incomingKnock;
-    incomingKnock = null;
-    call.answer(localStream, { sdpTransform: getSdpTransform() });
-    bindMediaCall(call, false);
-    emitState();
-  }
-
-  function rejectIncomingCall() {
-    if (!incomingKnock) return;
-    try { incomingKnock.call.close(); } catch (e) {}
-    incomingKnock = null;
-    emitState();
   }
 
   function sendKnockToRoom() {
     window.FlowVoiceDSP?.playKnockKnock?.();
     peers.forEach((rec) => {
-      if (rec.conn?.open) {
-        try { rec.conn.send({ type: 'knock' }); } catch (e) {}
+      if (rec.dc?.readyState === 'open') {
+        try { rec.dc.send(JSON.stringify({ type: 'knock' })); } catch (e) {}
       }
     });
   }
 
   function broadcastMuteState(muted) {
     peers.forEach((rec) => {
-      if (rec.conn?.open) {
-        try { rec.conn.send({ type: 'state', muted: Boolean(muted) }); } catch (e) {}
+      if (rec.dc?.readyState === 'open') {
+        try { rec.dc.send(JSON.stringify({ type: 'state', muted: Boolean(muted) })); } catch (e) {}
       }
     });
   }
 
   function leaveRoom(silent = false) {
-    incomingKnock = null;
-    [...peers.keys()].forEach(removePeerRecord);
-    if (peer) {
-      try { peer.destroy(); } catch (e) {}
-      peer = null;
+    if (status !== 'offline') {
+      sendSignal('*', { kind: 'leave' });
     }
+    stopSignaling();
+    [...peers.keys()].forEach(removePeer);
     window.FlowVoiceDSP?.stopLocalMic?.();
     localStream = null;
-    myPeerId = '';
-    mySlot = -1;
+    incomingKnock = null;
     status = 'offline';
     if (!silent) {
       errorText = '';
@@ -432,10 +472,9 @@
     savePrefs();
     window.FlowVoiceDSP?.setProfile?.(nextProfile);
 
-    // Динамически обновляем битрейт Opus на активных WebRTC-отправителях
     const targetBitrate = getBitrateForProfile();
     peers.forEach((rec) => {
-      const sender = rec.call?.peerConnection?.getSenders?.().find((s) => s.track?.kind === 'audio');
+      const sender = rec.pc?.getSenders?.().find((s) => s.track?.kind === 'audio');
       if (sender && sender.getParameters) {
         try {
           const params = sender.getParameters();
@@ -453,9 +492,8 @@
       status,
       errorText,
       myPeerId,
-      mySlot,
       prefs: { ...prefs },
-      incomingKnock: incomingKnock ? { remotePeerId: incomingKnock.remotePeerId, name: incomingKnock.name } : null,
+      incomingKnock,
       peers: [...peers.values()].map((p) => ({
         peerId: p.peerId,
         name: p.name,
@@ -470,8 +508,8 @@
   window.FlowVoiceNet = {
     joinRoom,
     leaveRoom,
-    acceptIncomingCall,
-    rejectIncomingCall,
+    acceptIncomingCall: () => {},
+    rejectIncomingCall: () => {},
     sendKnockToRoom,
     broadcastMuteState,
     setQualityProfile,
