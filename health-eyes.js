@@ -1,7 +1,7 @@
 /**
- * Модуль заботы о зрении «Глаза 20-20-20 + CV-трекер моргания» (health-eyes.js)
- * Гибридный детектор: 16 точек контура на каждый глаз (7 вертикальных пар) + MediaPipe Blendshapes (eyeBlinkLeft/Right)
- * + защита от поворотов головы (Yaw/скорость/симметрия).
+ * Модуль заботы о зрении «Глаза 20-20-20 + CV-трекер моргания» (health-eyes.js) — Часть 1/4
+ * Гибридный детектор: 16 точек контура на глаз + MediaPipe Blendshapes + трекинг по одному видимому глазу
+ * + адаптивный регулятор FPS (цель: стабильные 10 FPS на любом железе) + визуальный оверлей точек.
  */
 (() => {
   'use strict';
@@ -40,6 +40,18 @@
       [466, 249]
     ]
   };
+
+  // Профили адаптивного регулятора производительности (уровни 0..4, цель: ~10 FPS)
+  const QUALITY_PROFILES = [
+    { level: 0, label: 'Макс',    w: 320, h: 240, useBs: true,  gamma: true,  lumaEvery: 20, overlay: true  },
+    { level: 1, label: 'Высок',   w: 288, h: 216, useBs: true,  gamma: true,  lumaEvery: 30, overlay: true  },
+    { level: 2, label: 'Баланс',  w: 256, h: 192, useBs: true,  gamma: false, lumaEvery: 45, overlay: true  },
+    { level: 3, label: 'Лёгкий',  w: 224, h: 168, useBs: false, gamma: false, lumaEvery: 60, overlay: true  },
+    { level: 4, label: 'Эконом',  w: 224, h: 168, useBs: false, gamma: false, lumaEvery: 90, overlay: false }
+  ];
+
+  const TARGET_FPS = 10;
+  const TARGET_INTERVAL_MS = 100; // 1000 / 10 FPS
 
   const EXERCISES = [
     {
@@ -90,6 +102,7 @@
       personalSamplesCount: 0,
       showPreview: true,
       autoStartExercise: true,
+      qualityLevel: 1,
       totalBlinks: 0,
       breaksCompleted: 0,
       minuteHistory: []
@@ -109,6 +122,7 @@
         personalSamplesCount: Number.isFinite(raw.personalSamplesCount) ? Math.max(0, Math.round(raw.personalSamplesCount)) : 0,
         showPreview: raw.showPreview !== false,
         autoStartExercise: raw.autoStartExercise !== false,
+        qualityLevel: Number.isFinite(raw.qualityLevel) ? Math.min(4, Math.max(0, Math.round(raw.qualityLevel))) : 1,
         totalBlinks: isToday ? (Number(raw.totalBlinks) || 0) : 0,
         breaksCompleted: isToday ? (Number(raw.breaksCompleted) || 0) : 0,
         minuteHistory: isToday && Array.isArray(raw.minuteHistory) ? raw.minuteHistory.slice(-45) : []
@@ -137,7 +151,11 @@
     return state.targetBlinkBpm;
   }
 
-  // --- 2. Web Worker: таймер 20-20-20 + фоновый CV-тикер (~16 FPS) ---
+  function getQualityProfile() {
+    return QUALITY_PROFILES[state.qualityLevel] || QUALITY_PROFILES[1];
+  }
+
+  // --- 2. Web Worker: таймер 20-20-20 + фоновый CV-тикер (строго 10 FPS = 100 мс) ---
   const WORK_INTERVAL_SEC = 20 * 60;
   const BREAK_DURATION_SEC = 20;
 
@@ -163,7 +181,7 @@
           secId = setInterval(() => { self.postMessage({ type: 'tick', now: Date.now() }); }, 1000);
         } else if (cmd === 'cv_start') {
           if (cvId) clearInterval(cvId);
-          cvId = setInterval(() => { self.postMessage({ type: 'cv_tick' }); }, 80);
+          cvId = setInterval(() => { self.postMessage({ type: 'cv_tick' }); }, 100);
         } else if (cmd === 'cv_stop') {
           if (cvId) { clearInterval(cvId); cvId = null; }
         } else if (cmd === 'stop') {
@@ -181,7 +199,7 @@
       if (e.data?.type === 'cv_tick') {
         if (document.hidden && cvActive) {
           const nowTs = performance.now();
-          if (nowTs - lastBgCvEndTs < 20) return;
+          if (nowTs - lastBgCvEndTs < 25) return;
           detectBackgroundFrame();
           lastBgCvEndTs = performance.now();
         }
@@ -326,7 +344,7 @@
     }
     syncTimerUI();
   }
-    // --- 3. Эскалация напоминаний 20-20-20 ---
+  // --- 3. Эскалация напоминаний 20-20-20 ---
   let toastEl = null;
 
   function triggerBreakDue() {
@@ -426,7 +444,7 @@
     syncTimerUI();
   }
 
-  // --- 4. Компьютерное зрение: 16 точек на глаз + Blendshapes + защита от поворотов головы ---
+  // --- 4. Компьютерное зрение: 16 точек на глаз + Blendshapes + один глаз + регулятор 10 FPS ---
   let faceLandmarker = null;
   let landmarkerInitPromise = null;
   let modelUnloadTimer = 0;
@@ -446,9 +464,15 @@
   let vfcId = 0;
   let vfcVideo = null;
   let lastVideoTime = -1;
+
+  // Метрики FPS и регулятор качества (цель: 10 FPS)
   let measuredFps = 0;
   let fpsFrameCounter = 0;
   let fpsLastCheckTs = 0;
+  let lowFpsStreak = 0;
+  let highFpsStreak = 0;
+  let avgInferMs = 0;
+  let activeEyeMode = 'both'; // 'both' | 'left' | 'right'
 
   let currentEar = 0;
   let currentBlendBlink = 0;
@@ -483,11 +507,9 @@
   let ambientLuma = 128;
   let frameCounter = 0;
 
-  const PROC_W = 320;
-  const PROC_H = 240;
   const procCanvas = document.createElement('canvas');
-  procCanvas.width = PROC_W;
-  procCanvas.height = PROC_H;
+  procCanvas.width = 288;
+  procCanvas.height = 216;
   const procCtx = procCanvas.getContext('2d', { alpha: false, willReadFrequently: true });
 
   function pushEarRing(val) {
@@ -509,18 +531,53 @@
     earRingCount = 0;
   }
 
-    function prepareInputSource(source, sampleBrightness = false) {
+  // Адаптивный контроллер для удержания стабильных 10 FPS без перегрузки CPU
+  function evaluateAdaptiveQuality(fpsNow, inferDurationMs) {
+    const curLvl = state.qualityLevel;
+    // Понижаем уровень качества, если FPS ниже 8.2 или кадр обрабатывается дольше 72 мс (риск лагов уведомлений)
+    if (fpsNow < 8.2 || inferDurationMs > 72) {
+      lowFpsStreak += 1;
+      highFpsStreak = 0;
+      if (lowFpsStreak >= 2 && curLvl < QUALITY_PROFILES.length - 1) {
+        state.qualityLevel = curLvl + 1;
+        lowFpsStreak = 0;
+        saveState();
+        if (state.qualityLevel === 4) clearOverlayCanvas();
+      }
+    } else if (fpsNow >= 9.5 && inferDurationMs < 36) {
+      // Повышаем качество плавно, только если есть большой запас по времени CPU
+      highFpsStreak += 1;
+      lowFpsStreak = 0;
+      if (highFpsStreak >= 6 && curLvl > 0) {
+        state.qualityLevel = curLvl - 1;
+        highFpsStreak = 0;
+        saveState();
+      }
+    } else {
+      lowFpsStreak = 0;
+      highFpsStreak = 0;
+    }
+  }
+
+  function prepareInputSource(source, sampleBrightness = false) {
     if (!procCtx || !source) return null;
+    const prof = getQualityProfile();
+    if (procCanvas.width !== prof.w || procCanvas.height !== prof.h) {
+      procCanvas.width = prof.w;
+      procCanvas.height = prof.h;
+    }
+    const pw = procCanvas.width;
+    const ph = procCanvas.height;
+
     try {
-      procCtx.drawImage(source, 0, 0, PROC_W, PROC_H);
+      procCtx.drawImage(source, 0, 0, pw, ph);
 
       if (sampleBrightness) {
-        // Пропорциональные зоны (были привязаны к 224×168)
-        const sxL = Math.round(PROC_W * 0.02);
-        const syT = Math.round(PROC_H * 0.07);
-        const sw = Math.round(PROC_W * 0.18);
-        const sh = Math.round(PROC_H * 0.83);
-        const sxR = Math.round(PROC_W * 0.80);
+        const sxL = Math.round(pw * 0.02);
+        const syT = Math.round(ph * 0.07);
+        const sw = Math.round(pw * 0.18);
+        const sh = Math.round(ph * 0.83);
+        const sxR = Math.round(pw * 0.80);
         const leftData = procCtx.getImageData(sxL, syT, sw, sh).data;
         const rightData = procCtx.getImageData(sxR, syT, sw, sh).data;
         let sum = 0;
@@ -545,13 +602,11 @@
         }
       }
 
-      // Компенсация теней: если кадр тёмный — поднимаем тени гамма-коррекцией
-      // Помогает модели видеть веко/зрачок в глазнице, не пересвечивая лоб и щёки
-      if (ambientLuma < 100) {
+      if (prof.gamma && ambientLuma < 95) {
         try {
-          const img = procCtx.getImageData(0, 0, PROC_W, PROC_H);
+          const img = procCtx.getImageData(0, 0, pw, ph);
           const data = img.data;
-          const gamma = ambientLuma < 50 ? 0.55 : (ambientLuma < 75 ? 0.70 : 0.85);
+          const gamma = ambientLuma < 50 ? 0.58 : 0.76;
           const lut = new Uint8Array(256);
           for (let i = 0; i < 256; i++) {
             lut[i] = Math.min(255, Math.round(255 * Math.pow(i / 255, gamma)));
@@ -633,7 +688,8 @@
   }
 
   async function acquireProgressiveCameraStream(preferredDeviceId = '') {
-    const baseVideo = { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 24 } };
+    // Запрашиваем 480x360 @ 15 FPS — снижает нагрузку на USB-шину и декодер камеры
+    const baseVideo = { width: { ideal: 480 }, height: { ideal: 360 }, frameRate: { ideal: 15, max: 24 } };
     const attempts = [];
     if (preferredDeviceId) {
       attempts.push({ video: { ...baseVideo, deviceId: { exact: preferredDeviceId } }, audio: false });
@@ -683,7 +739,6 @@
       video.addEventListener('canplay', onReady);
     });
   }
-
   function startKeepAlive() {
     if (keepAliveCtx) return;
     try {
@@ -707,8 +762,8 @@
   function stopKeepAlive() {
     try {
       if (keepAliveOsc) { keepAliveOsc.stop(); keepAliveOsc.disconnect(); }
-      if (keepAliveGain) keepAliveGain.disconnect();
-      if (keepAliveCtx) keepAliveCtx.close();
+      if (keepAliveGain) { keepAliveGain.disconnect(); }
+      if (keepAliveCtx) { keepAliveCtx.close(); }
     } catch (e) {}
     keepAliveCtx = null;
     keepAliveOsc = null;
@@ -768,7 +823,8 @@
 
     return landmarkerInitPromise;
   }
-    function scheduleModelMemoryCleanup() {
+
+  function scheduleModelMemoryCleanup() {
     clearTimeout(modelUnloadTimer);
     modelUnloadTimer = setTimeout(() => {
       if (!cvActive && faceLandmarker) {
@@ -789,14 +845,14 @@
     if (!silent) setCvMessage('Мгновенная калибровка (0.1 сек)...', 'info');
   }
 
-  // Расчёт EAR по всем 16 точкам контура глаза (2 уголка + 7 вертикальных пар)
-  function calcSingleEyeEAR16(landmarks, eyeDef) {
+  // Расчёт EAR и горизонтальной ширины глаза по 16 точкам контура
+  function calcSingleEyeMetrics16(landmarks, eyeDef) {
     const pLeft = landmarks[eyeDef.left];
     const pRight = landmarks[eyeDef.right];
-    if (!pLeft || !pRight) return 0;
+    if (!pLeft || !pRight) return { ear: 0, width: 0, valid: false };
 
     const horiz = Math.hypot(pLeft.x - pRight.x, pLeft.y - pRight.y);
-    if (horiz <= 1e-5) return 0;
+    if (horiz <= 1e-5) return { ear: 0, width: 0, valid: false };
 
     let vertSum = 0;
     let validPairs = 0;
@@ -805,14 +861,13 @@
       const pTop = landmarks[pairs[i][0]];
       const pBot = landmarks[pairs[i][1]];
       if (pTop && pBot) {
-        // Центральные пары века (индексы 2, 3, 4) имеют чуть больший вес, чем крайние уголки
         const weight = (i >= 2 && i <= 4) ? 1.35 : 0.85;
         vertSum += Math.hypot(pTop.x - pBot.x, pTop.y - pBot.y) * weight;
         validPairs += weight;
       }
     }
-    if (validPairs <= 0) return 0;
-    return vertSum / (validPairs * horiz);
+    if (validPairs <= 0) return { ear: 0, width: horiz, valid: false };
+    return { ear: vertSum / (validPairs * horiz), width: horiz, valid: true };
   }
 
   function extractBlendshapeBlinkScores(blendshapeCategories) {
@@ -827,13 +882,86 @@
     return { blinkL, blinkR, hasBs: true };
   }
 
+  // Отрисовка 16 точек контура каждого глаза на прозрачном оверлее поверх видео
+  function clearOverlayCanvas() {
+    const ov = paneEl?.querySelector('#fwe-overlay');
+    if (!ov) return;
+    const octx = ov.getContext('2d');
+    if (octx) octx.clearRect(0, 0, ov.width, ov.height);
+  }
+
+  function drawEyeLandmarksOverlay(landmarks, leftVis, rightVis, isBlinking) {
+    const ov = paneEl?.querySelector('#fwe-overlay');
+    if (!ov) return;
+    if (!state.showPreview || !getQualityProfile().overlay || document.hidden || fsModal) {
+      clearOverlayCanvas();
+      return;
+    }
+    const w = 168;
+    const h = 124;
+    if (ov.width !== w || ov.height !== h) {
+      ov.width = w;
+      ov.height = h;
+    }
+    const octx = ov.getContext('2d');
+    if (!octx) return;
+    octx.clearRect(0, 0, w, h);
+
+    if (!landmarks) return;
+
+    const drawEyeSet = (eyeDef, visible) => {
+      if (!visible) return;
+      const dotColor = isBlinking ? '#38bdf8' : '#4ade80';
+      octx.fillStyle = dotColor;
+      octx.strokeStyle = isBlinking ? 'rgba(56, 189, 248, 0.55)' : 'rgba(74, 222, 128, 0.45)';
+      octx.lineWidth = 0.9;
+
+      // Соединяем уголки глаза тонкой осью
+      const pL = landmarks[eyeDef.left];
+      const pR = landmarks[eyeDef.right];
+      if (pL && pR) {
+        octx.beginPath();
+        octx.moveTo(pL.x * w, pL.y * h);
+        octx.lineTo(pR.x * w, pR.y * h);
+        octx.stroke();
+
+        octx.beginPath();
+        octx.arc(pL.x * w, pL.y * h, 1.35, 0, Math.PI * 2);
+        octx.arc(pR.x * w, pR.y * h, 1.35, 0, Math.PI * 2);
+        octx.fill();
+      }
+
+      // Рисуем все 7 пар верхнего и нижнего века (14 точек + 2 уголка = 16 точек на глаз)
+      for (let i = 0; i < eyeDef.pairs.length; i++) {
+        const pTop = landmarks[eyeDef.pairs[i][0]];
+        const pBot = landmarks[eyeDef.pairs[i][1]];
+        if (pTop) {
+          octx.beginPath();
+          octx.arc(pTop.x * w, pTop.y * h, 1.15, 0, Math.PI * 2);
+          octx.fill();
+        }
+        if (pBot) {
+          octx.beginPath();
+          octx.arc(pBot.x * w, pBot.y * h, 1.15, 0, Math.PI * 2);
+          octx.fill();
+        }
+      }
+    };
+
+    drawEyeSet(LEFT_EYE, leftVis);
+    drawEyeSet(RIGHT_EYE, rightVis);
+  }
+
   function processDetectionResult(landmarks, blendshapeCategories = null) {
     const now = performance.now();
-    const leftEar = calcSingleEyeEAR16(landmarks, LEFT_EYE);
-    const rightEar = calcSingleEyeEAR16(landmarks, RIGHT_EYE);
-    const { blinkL, blinkR, hasBs } = extractBlendshapeBlinkScores(blendshapeCategories);
+    const prof = getQualityProfile();
+    const leftM = calcSingleEyeMetrics16(landmarks, LEFT_EYE);
+    const rightM = calcSingleEyeMetrics16(landmarks, RIGHT_EYE);
+    const { blinkL, blinkR, hasBs } = prof.useBs
+      ? extractBlendshapeBlinkScores(blendshapeCategories)
+      : { blinkL: 0, blinkR: 0, hasBs: false };
 
-    // 1. Расчёт поворота головы влево/вправо (Yaw) по носу и скулам
+    // 1. Расчёт поворота головы влево/вправо (Yaw)
     const pNose = landmarks[1];
     const pLeftCheek = landmarks[234];
     const pRightCheek = landmarks[454];
@@ -844,7 +972,27 @@
       yawRatio = noseOffset / faceWidth;
     }
 
-    // 2. Расчёт скорости движения головы между кадрами
+    // 2. Определение видимости каждого глаза (поддержка работы по ОДНОМУ видимому глазу)
+    const leftInFrame = leftM.valid && leftM.width > 0.024 &&
+      landmarks[LEFT_EYE.left].x > 0.01 && landmarks[LEFT_EYE.right].x < 0.99;
+    const rightInFrame = rightM.valid && rightM.width > 0.024 &&
+      landmarks[RIGHT_EYE.left].x > 0.01 && landmarks[RIGHT_EYE.right].x < 0.99;
+
+    // При повороте головы вправо (yawRatio > 0.64) перекрывается правый глаз (в зеркале), остаётся левый; и наоборот
+    const leftVisible = leftInFrame && yawRatio <= 0.78 && (rightM.width <= 0 || leftM.width >= rightM.width * 0.52);
+    const rightVisible = rightInFrame && yawRatio >= 0.22 && (leftM.width <= 0 || rightM.width >= leftM.width * 0.52);
+
+    if (!leftVisible && !rightVisible) {
+      faceStatus = 'no_face';
+      activeEyeMode = 'none';
+      closedFrameStreak = 0;
+      blinkStartTs = 0;
+      isCurrentlyBlinking = false;
+      drawEyeLandmarksOverlay(null, false, false, false);
+      return;
+    }
+
+    // 3. Защита только от резкого рывка головы между кадрами (плавный поворот больше не блокирует трекер)
     let headVelocity = 0;
     if (pNose && prevHeadNoseX > 0) {
       headVelocity = Math.hypot(pNose.x - prevHeadNoseX, pNose.y - prevHeadNoseY);
@@ -853,38 +1001,46 @@
       prevHeadNoseX = pNose.x;
       prevHeadNoseY = pNose.y;
     }
-
-    if (headVelocity > 0.022) {
-      headTurnCooldownUntil = now + 220;
+    if (headVelocity > 0.032) {
+      headTurnCooldownUntil = now + 160;
     }
-
-    const isHeadTurned = yawRatio < 0.28 || yawRatio > 0.72;
-    if (isHeadTurned || now < headTurnCooldownUntil) {
+    if (now < headTurnCooldownUntil) {
       closedFrameStreak = 0;
       blinkStartTs = 0;
       isCurrentlyBlinking = false;
       faceStatus = 'open';
-      prevEar = Math.max(leftEar, rightEar);
-      currentBlendBlink = 0;
+      drawEyeLandmarksOverlay(landmarks, leftVisible, rightVisible, false);
       return;
     }
 
-    const earDiff = Math.abs(leftEar - rightEar);
-    const isSlightTurn = yawRatio < 0.38 || yawRatio > 0.62;
-    currentEar = (isSlightTurn || earDiff > 0.055) ? Math.max(leftEar, rightEar) : (leftEar + rightEar) * 0.5;
-    currentBlendBlink = hasBs ? (isSlightTurn ? Math.min(blinkL, blinkR) : (blinkL + blinkR) * 0.5) : 0;
+    // 4. Выбор активного источника: оба глаза или единственный видимый глаз
+    let eyeWidthNorm = 0;
+    if (leftVisible && rightVisible) {
+      activeEyeMode = 'both';
+      const earDiff = Math.abs(leftM.ear - rightM.ear);
+      currentEar = earDiff > 0.065 ? Math.max(leftM.ear, rightM.ear) : (leftM.ear + rightM.ear) * 0.5;
+      currentBlendBlink = hasBs ? (blinkL + blinkR) * 0.5 : 0;
+      eyeWidthNorm = Math.max(leftM.width, rightM.width);
+    } else if (leftVisible) {
+      activeEyeMode = 'left';
+      currentEar = leftM.ear;
+      currentBlendBlink = hasBs ? blinkL : 0;
+      eyeWidthNorm = leftM.width;
+    } else {
+      activeEyeMode = 'right';
+      currentEar = rightM.ear;
+      currentBlendBlink = hasBs ? blinkR : 0;
+      eyeWidthNorm = rightM.width;
+    }
 
-    const leftWidthNorm = Math.hypot(landmarks[LEFT_EYE.left].x - landmarks[LEFT_EYE.right].x, landmarks[LEFT_EYE.left].y - landmarks[LEFT_EYE.right].y);
-    const rightWidthNorm = Math.hypot(landmarks[RIGHT_EYE.left].x - landmarks[RIGHT_EYE.right].x, landmarks[RIGHT_EYE.left].y - landmarks[RIGHT_EYE.right].y);
-    const eyeWidthNorm = Math.max(leftWidthNorm, rightWidthNorm);
-
-    if (eyeWidthNorm < 0.032) {
+    if (eyeWidthNorm < 0.030) {
       faceStatus = 'too_far';
       closedFrameStreak = 0;
       blinkStartTs = 0;
       isCurrentlyBlinking = false;
       prevEar = currentEar;
       prevEyeWidthNorm = eyeWidthNorm;
+      drawEyeLandmarksOverlay(landmarks, leftVisible, rightVisible, false);
       return;
     }
 
@@ -943,7 +1099,7 @@
     pushEarRing(currentEar);
     const recentPeakEar = getPeakEarRing();
 
-    // Геометрия по 16 точкам
+    // Геометрия по 16 точкам (учитывает режим одного или двух глаз)
     const isBelowAbsThreshold = currentEar > 0 && currentEar < state.earThreshold;
     const dipRatio = recentPeakEar > 0.14 ? (recentPeakEar - currentEar) / recentPeakEar : 0;
     const isSharpDip = dipRatio >= (isCloseUp ? 0.08 : 0.09);
@@ -951,13 +1107,17 @@
     const dropVelocity = prevEar > 0 ? (prevEar - currentEar) : 0;
     const isFastImpulse = dropVelocity >= 0.024 && adaptiveOpenEar > 0 && currentEar < adaptiveOpenEar * 0.92;
 
-    const bothEyesClosing = (leftEar < state.earThreshold * 1.04) && (rightEar < state.earThreshold * 1.04);
-    const geoClosed = (isBelowAbsThreshold || isSharpDip || isFastImpulse) && (isSlightTurn || bothEyesClosing);
+    const eyesClosingCond = activeEyeMode === 'both'
+      ? (leftM.ear < state.earThreshold * 1.05) && (rightM.ear < state.earThreshold * 1.05)
+      : true; // Для одного видимого глаза достаточно его собственного закрытия
 
-    // Нейросетевой сигнал Blendshapes (eyeBlinkLeft / eyeBlinkRight)
+    const geoClosed = (isBelowAbsThreshold || isSharpDip || isFastImpulse) && eyesClosingCond;
+
+    // Нейросетевой сигнал Blendshapes (поддержка одного видимого глаза)
     const bsClosed = hasBs && (
-      (blinkL > 0.42 && blinkR > 0.42) ||
-      (currentBlendBlink > 0.50 && currentEar < adaptiveOpenEar * 0.94)
+      activeEyeMode === 'both'
+        ? ((blinkL > 0.42 && blinkR > 0.42) || (currentBlendBlink > 0.50 && currentEar < adaptiveOpenEar * 0.94))
+        : (currentBlendBlink > 0.44 || (currentBlendBlink > 0.36 && currentEar < adaptiveOpenEar * 0.94))
     );
 
     const isEyeClosed = geoClosed || bsClosed;
@@ -966,7 +1126,7 @@
       if (closedFrameStreak === 0) blinkStartTs = now;
       closedFrameStreak += 1;
       const closedMs = now - blinkStartTs;
-      if (closedMs > 520) {
+      if (closedMs > 560) {
         isCurrentlyBlinking = false;
         faceStatus = 'open';
       } else if (!isCurrentlyBlinking) {
@@ -975,7 +1135,7 @@
       }
     } else {
       const blinkDurMs = blinkStartTs > 0 ? now - blinkStartTs : 0;
-      if (isCurrentlyBlinking && blinkDurMs >= 20 && blinkDurMs <= 520) {
+      if (isCurrentlyBlinking && blinkDurMs >= 20 && blinkDurMs <= 560) {
         state.totalBlinks += 1;
         currentMinuteBlinks += 1;
         saveState();
@@ -987,8 +1147,8 @@
     }
 
     prevEar = currentEar;
+    drawEyeLandmarksOverlay(landmarks, leftVisible, rightVisible, isCurrentlyBlinking);
   }
-
   function flushPartialMinute() {
     if (facePresentSecInMinute >= 25) {
       const scale = 60 / Math.max(25, Math.min(60, cvActiveSeconds));
@@ -1055,6 +1215,7 @@
       watchdogRestarting = false;
     }
   }
+
   async function tryBoostExposure(stream) {
     try {
       const track = stream?.getVideoTracks?.()[0];
@@ -1071,6 +1232,7 @@
       }
     } catch (e) {}
   }
+
   async function startCameraTracking(overrideDeviceId = null) {
     if (cvLoading) return;
     if (cvActive) stopCameraTracking();
@@ -1129,6 +1291,10 @@
       prevHeadNoseY = 0;
       headTurnCooldownUntil = 0;
       fastAdaptFrames = 12;
+      lowFpsStreak = 0;
+      highFpsStreak = 0;
+      avgInferMs = 0;
+      activeEyeMode = 'both';
       resetEarRing();
       facePresentSecInMinute = 0;
       lastBgSuccessTs = Date.now();
@@ -1163,8 +1329,9 @@
     }
   }
 
-    function stopCameraTracks() {
+  function stopCameraTracks() {
     stopHardwareFrameLoop();
+    clearOverlayCanvas();
     const video = paneEl?.querySelector('#fwe-video');
     if (mediaStream) {
       mediaStream.getTracks().forEach((t) => { t.onended = null; t.stop(); });
@@ -1189,6 +1356,7 @@
     fastAdaptFrames = 0;
     resetEarRing();
     faceStatus = 'off';
+    activeEyeMode = 'none';
     currentEar = 0;
     measuredFps = 0;
     closedFrameStreak = 0;
@@ -1205,30 +1373,37 @@
     renderPane();
   }
 
-  function trackFpsTick(nowMs) {
+  function trackFpsTick(nowMs, inferMs) {
     fpsFrameCounter += 1;
+    avgInferMs = avgInferMs > 0 ? (avgInferMs * 0.8 + inferMs * 0.2) : inferMs;
     if (nowMs - fpsLastCheckTs >= 1000) {
       measuredFps = Math.round((fpsFrameCounter * 1000) / (nowMs - fpsLastCheckTs));
       fpsFrameCounter = 0;
       fpsLastCheckTs = nowMs;
+      evaluateAdaptiveQuality(measuredFps, avgInferMs);
     }
   }
 
   function runInferenceOnCanvas(canvasEl, tsNow = performance.now()) {
     if (!canvasEl || !faceLandmarker) return;
     lastFrameArrivalTs = Date.now();
-    trackFpsTick(tsNow);
+    const t0 = performance.now();
     const res = faceLandmarker.detectForVideo(canvasEl, tsNow);
+    const inferMs = performance.now() - t0;
+    trackFpsTick(tsNow, inferMs);
+
     if (res?.faceLandmarks?.length > 0) {
       const bsCats = res.faceBlendshapes?.[0]?.categories || null;
       processDetectionResult(res.faceLandmarks[0], bsCats);
     } else {
       faceStatus = 'no_face';
+      activeEyeMode = 'none';
       currentEar = 0;
       currentBlendBlink = 0;
       closedFrameStreak = 0;
       blinkStartTs = 0;
       isCurrentlyBlinking = false;
+      drawEyeLandmarksOverlay(null, false, false, false);
     }
   }
 
@@ -1236,7 +1411,8 @@
     if (!cvActive || !faceLandmarker || watchdogRestarting) return;
     const track = mediaStream?.getVideoTracks?.()[0];
     if (!track || track.readyState !== 'live') return;
-    const shouldSampleLuma = calibSamples.length < CALIBRATION_TARGET_FRAMES || (frameCounter % 30 === 0);
+    const lumaStep = getQualityProfile().lumaEvery;
+    const shouldSampleLuma = calibSamples.length < CALIBRATION_TARGET_FRAMES || (frameCounter % lumaStep === 0);
     const video = paneEl?.querySelector('#fwe-video');
     if (video && video.readyState >= 2 && video.currentTime !== lastVideoTime) {
       lastVideoTime = video.currentTime;
@@ -1248,7 +1424,7 @@
     }
   }
 
-    function stopHardwareFrameLoop() {
+  function stopHardwareFrameLoop() {
     if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
     if (vfcVideo && vfcId && typeof vfcVideo.cancelVideoFrameCallback === 'function') {
       try { vfcVideo.cancelVideoFrameCallback(vfcId); } catch (e) {}
@@ -1268,11 +1444,12 @@
       const onVideoFrame = (nowMs) => {
         if (!cvActive) return;
         const inVoiceCall = Boolean(window.FlowVoiceNet?.getState?.().inCall);
-        const minGap = inVoiceCall ? 90 : 50;
-        if (!document.hidden && !fsModal && video.readyState >= 2 && (nowMs - lastInferMs >= minGap)) {
+        const minGap = inVoiceCall ? 125 : TARGET_INTERVAL_MS;
+        if (!document.hidden && !fsModal && video.readyState >= 2 && (nowMs - lastInferMs >= minGap - 4)) {
           lastInferMs = nowMs;
           try {
-            const shouldSampleLuma = calibSamples.length < CALIBRATION_TARGET_FRAMES || (frameCounter % 30 === 0);
+            const lumaStep = getQualityProfile().lumaEvery;
+            const shouldSampleLuma = calibSamples.length < CALIBRATION_TARGET_FRAMES || (frameCounter % lumaStep === 0);
             const prepared = prepareInputSource(video, shouldSampleLuma);
             if (prepared) {
               runInferenceOnCanvas(prepared, nowMs);
@@ -1290,12 +1467,13 @@
     const onAnimFrame = (nowMs) => {
       if (!cvActive) return;
       const inVoiceCall = Boolean(window.FlowVoiceNet?.getState?.().inCall);
-      const minGap = inVoiceCall ? 90 : 50;
-      if (!document.hidden && !fsModal && video && video.readyState >= 2 && video.currentTime !== lastVideoTime && (nowMs - lastInferMs >= minGap)) {
+      const minGap = inVoiceCall ? 125 : TARGET_INTERVAL_MS;
+      if (!document.hidden && !fsModal && video && video.readyState >= 2 && video.currentTime !== lastVideoTime && (nowMs - lastInferMs >= minGap - 4)) {
         lastVideoTime = video.currentTime;
         lastInferMs = nowMs;
         try {
-          const shouldSampleLuma = calibSamples.length < CALIBRATION_TARGET_FRAMES || (frameCounter % 30 === 0);
+          const lumaStep = getQualityProfile().lumaEvery;
+          const shouldSampleLuma = calibSamples.length < CALIBRATION_TARGET_FRAMES || (frameCounter % lumaStep === 0);
           const prepared = prepareInputSource(video, shouldSampleLuma);
           if (prepared) {
             runInferenceOnCanvas(prepared, nowMs);
@@ -1308,7 +1486,6 @@
     };
     rafId = requestAnimationFrame(onAnimFrame);
   }
-
   // --- 5. Визуализация метрик и график частоты моргания ---
   let uiCache = { ear: '', blinks: '', bpm: '', bpmColor: '', status: '', auto: '' };
   function resetUiCache() { uiCache = { ear: '', blinks: '', bpm: '', bpmColor: '', status: '', auto: '' }; }
@@ -1352,10 +1529,12 @@
       if (el) { el.textContent = bpmStr; el.style.color = bpmColor; }
     }
 
-    const fpsTag = measuredFps > 0 ? ` · ${measuredFps} FPS` : '';
+    const prof = getQualityProfile();
+    const fpsTag = measuredFps > 0 ? `${measuredFps} FPS` : 'старт...';
+    const eyeTag = activeEyeMode === 'left' ? ' · 👁 Левый' : activeEyeMode === 'right' ? ' · 👁 Правый' : '';
     const autoStr = cvActive
-      ? `EAR: ${state.earThreshold.toFixed(2)} · ${ambientLuma < 85 ? '🌙 Темно' : '☀️ Светло'}${fpsTag}`
-      : 'Автонастройка при запуске';
+      ? `${fpsTag} (${prof.label}) · EAR ${state.earThreshold.toFixed(2)}${eyeTag}`
+      : 'Цель: стабильные 10 FPS (авто)';
     if (autoStr !== uiCache.auto) {
       uiCache.auto = autoStr;
       const el = paneEl.querySelector('[data-role="auto-info"]');
@@ -1379,7 +1558,8 @@
       }
     }
   }
-    function drawBlinkChart() {
+
+  function drawBlinkChart() {
     const canvas = paneEl?.querySelector('#fwe-chart');
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
@@ -1588,7 +1768,6 @@
       drawOrb(cx, cy, (isFullscreen ? 36 : 15) + Math.sin(t * 1.6) * 4, 'rgba(167, 139, 250, 0.48)', 'rgba(91, 155, 213, 0.16)', 0.5);
     }
   }
-
   function getExerciseCueText() {
     const ex = EXERCISES.find((x) => x.id === activeExerciseId) || EXERCISES[0];
     if (!exerciseRunning) return ex.title;
@@ -1687,8 +1866,9 @@
       .fwe-alert.err  { background: rgba(224, 90, 90, .18); border: 1px solid rgba(224, 90, 90, .5); color: #ffd4d4; }
       .fwe-cam-box { display: flex; align-items: center; gap: 9px; padding: 7px 9px; border-radius: 12px; background: rgba(10, 14, 22, .5); border: 1px solid var(--brd); flex-shrink: 0; }
       .fwe-vid-wrap { position: relative; width: 84px; height: 62px; border-radius: 9px; background: #090c12; border: 1px solid rgba(255, 255, 255, .12); overflow: hidden; flex-shrink: 0; display: flex; align-items: center; justify-content: center; }
-      .fwe-vid-wrap.hidden-prev video { opacity: 0; }
-      .fwe-vid-wrap video { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); transition: opacity .2s; }
+      .fwe-vid-wrap.hidden-prev video, .fwe-vid-wrap.hidden-prev canvas { opacity: 0; }
+      .fwe-vid-wrap video { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); transition: opacity .2s; display: block; }
+      .fwe-vid-overlay { position: absolute; inset: 0; width: 100%; height: 100%; transform: scaleX(-1); pointer-events: none; transition: opacity .2s; }
       .fwe-vid-stub { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 10px; color: var(--muted); pointer-events: none; text-align: center; padding: 2px; }
       .fwe-cam-ctrl { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; text-align: left; }
       .fwe-cam-btns { display: flex; gap: 5px; flex-wrap: wrap; }
@@ -1709,11 +1889,17 @@
       .fwe-chart-hdr { display: flex; justify-content: space-between; font-size: 10px; color: var(--muted); }
       .fwe-chart-box canvas { width: 100%; height: 58px; display: block; }
       .fwe-ex-tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; flex-shrink: 0; }
+      .he-mbtn { height: 26px; padding: 0 6px; border-radius: 8px; background: rgba(255, 255, 255, .04); border: 1px solid var(--brd); color: var(--muted); font-size: 10.5px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .he-mbtn.active { background: rgba(104, 184, 142, .22); border-color: rgba(104, 184, 142, .62); color: #eaf8f0; font-weight: 600; }
       .he-stage-cv { position: relative; width: 100%; height: 112px; flex-shrink: 0; border-radius: 14px; background: radial-gradient(circle at 50% 50%, rgba(16, 38, 29, .85) 0%, rgba(9, 13, 22, .94) 100%); border: 1px solid rgba(104, 184, 142, .32); overflow: hidden; cursor: pointer; }
       .he-stage-cv canvas { width: 100%; height: 100%; display: block; }
       .he-overlay { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 10px; text-align: center; pointer-events: none; }
       .he-cue { font-size: 12px; font-weight: 600; color: #eaf8f0; text-shadow: 0 2px 10px rgba(0, 0, 0, .9); }
       .he-timer { font-size: 10.5px; font-weight: 600; color: #8ce0b3; font-variant-numeric: tabular-nums; background: rgba(0, 0, 0, .55); padding: 2px 9px; border-radius: 8px; border: 1px solid rgba(104, 184, 142, .38); }
+      .he-desc { font-size: 10.5px; color: var(--muted); line-height: 1.35; text-align: left; flex-shrink: 0; }
+      .he-foot-row { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+      .he-act-btn { flex: 1; height: 30px; padding: 0 10px; border-radius: 10px; font-size: 11.5px; font-weight: 600; }
+      .he-rst-btn { height: 30px; padding: 0 10px; border-radius: 10px; font-size: 11.5px; font-weight: 500; }
       .he-fs-bg { position: fixed; inset: 0; z-index: 98500; background: radial-gradient(circle at 50% 50%, #0e1924 0%, #06090f 100%); display: flex; flex-direction: column; overflow: hidden; user-select: none; }
       .he-fs-top { position: absolute; top: 18px; left: 22px; right: 22px; z-index: 10; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
       .he-fs-pill { padding: 6px 14px; border-radius: 12px; background: rgba(15, 23, 42, .78); backdrop-filter: blur(10px); border: 1px solid rgba(104, 184, 142, .42); font-size: 13px; font-weight: 600; color: #eaf8f0; display: flex; align-items: center; gap: 10px; font-variant-numeric: tabular-nums; }
@@ -1725,7 +1911,6 @@
     `;
     document.head.appendChild(st);
   }
-
   let paneEl = null, resizeObs = null;
   function fmtMinSec(sec) { const s = Math.max(0, Math.floor(sec)); return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; }
   function escHtml(str) { return String(str || '').replace(/[&<>"']/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m])); }
@@ -1738,7 +1923,7 @@
     if (tEl) tEl.textContent = timerPhase === 'breaking' ? `${breakRemainingSec}с` : timerPhase === 'break_due' ? 'Пора!' : fmtMinSec(workRemainingSec);
   }
 
-    function renderPane() {
+  function renderPane() {
     if (!paneEl) return;
     injectStyles(); resetUiCache();
     const curEx = EXERCISES.find((x) => x.id === activeExerciseId) || EXERCISES[0];
@@ -1748,8 +1933,7 @@
     const activeThresh = getActiveBlinkThreshold();
     const hasPersonal = isAutoNorm && state.personalSamplesCount >= 2 && state.personalBaselineBpm >= 8;
 
-    // Сохраняем живой <video> ДО того, как innerHTML его уничтожит.
-    // Иначе создаётся новый элемент, и requestVideoFrameCallback на нём не срабатывает.
+    // Сохраняем живой <video> ДО того, как innerHTML его уничтожит
     const oldVideo = (cvActive && mediaStream) ? paneEl.querySelector('#fwe-video') : null;
 
     const camSelectHtml = videoDevices.length > 1
@@ -1762,10 +1946,11 @@
       <div class="fwe-cam-box">
         <div class="fwe-vid-wrap ${state.showPreview ? '' : 'hidden-prev'}">
           <video id="fwe-video" playsinline muted></video>
+          <canvas id="fwe-overlay" class="fwe-vid-overlay" width="168" height="124"></canvas>
           <div class="fwe-vid-stub" style="display:${cvActive && state.showPreview ? 'none' : 'flex'}"><span>${cvActive ? '🙈 Превью скрыто' : '📷 Камера выкл.'}</span></div>
         </div>
         <div class="fwe-cam-ctrl">
-          <div class="fw-h-row"><span class="fwe-st-badge off" data-role="face-status">Камера выкл.</span><span class="fw-h-muted" data-role="auto-info" style="font-size:10px">Автонастройка при запуске</span></div>
+          <div class="fw-h-row"><span class="fwe-st-badge off" data-role="face-status">Камера выкл.</span><span class="fw-h-muted" data-role="auto-info" style="font-size:10px">Цель: стабильные 10 FPS (авто)</span></div>
           ${camSelectHtml}
           <div class="fwe-cam-btns">
             <button type="button" class="fw-h-pill-btn ${cvActive ? 'on' : ''}" id="fwe-cam-toggle">${cvLoading ? '⏳ Запуск...' : cvActive ? '⏹ Остановить' : '▶ Включить трекер'}</button>
@@ -1805,7 +1990,6 @@
     updateExerciseOverlayText();
     requestAnimationFrame(redrawMiniCanvas);
 
-    // Восстанавливаем живой <video> в новом DOM (не пересоздаём элемент).
     if (cvActive && mediaStream) {
       const newVideo = paneEl.querySelector('#fwe-video');
       if (oldVideo && newVideo && oldVideo !== newVideo && newVideo.parentNode) {
@@ -1823,7 +2007,7 @@
     const camSel = paneEl.querySelector('#fwe-cam-select');
     if (camSel) camSel.onchange = (e) => { state.selectedDeviceId = e.target.value; saveState(); startCameraTracking(state.selectedDeviceId); };
     paneEl.querySelector('#fwe-cam-toggle').onclick = () => { if (!cvLoading) cvActive ? stopCameraTracking() : startCameraTracking(); };
-    paneEl.querySelector('#fwe-prev-toggle').onclick = () => { state.showPreview = !state.showPreview; saveState(); renderPane(); };
+    paneEl.querySelector('#fwe-prev-toggle').onclick = () => { state.showPreview = !state.showPreview; saveState(); if (!state.showPreview) clearOverlayCanvas(); renderPane(); };
     paneEl.querySelector('#fwe-recal-btn')?.addEventListener('click', () => startAutoCalibration(false));
     paneEl.querySelector('#fwe-notif-btn')?.addEventListener('click', requestNotificationPermissionByClick);
     paneEl.querySelector('#fwe-norm-mode').onclick = () => { state.blinkAlertMode = state.blinkAlertMode === 'auto' ? 'fixed' : 'auto'; saveState(); renderPane(); };
@@ -1838,12 +2022,6 @@
     updateLiveCvMetrics(true);
     syncTimerUI();
     requestAnimationFrame(drawBlinkChart);
-  }
-
-  function scheduleModelPreload() {
-    if (faceLandmarker || landmarkerInitPromise) return;
-    const warmup = () => { if (!document.hidden && !faceLandmarker) initFaceLandmarker().catch(() => {}); };
-    'requestIdleCallback' in window ? requestIdleCallback(warmup, { timeout: 3500 }) : setTimeout(warmup, 2500);
   }
 
   navigator.mediaDevices?.addEventListener?.('devicechange', async () => { await refreshVideoDevices(mediaStream); if (paneEl && !document.hidden) renderPane(); });
@@ -1878,8 +2056,11 @@
   window.FlowEyesDebug = {
     testLowBlinkAlert() { lastLowBlinkAlertTs = 0; triggerLowBlinkAlert(6, getActiveBlinkThreshold()); },
     getMetrics() {
+      const prof = getQualityProfile();
       return {
-        cvActive, delegate: currentDelegate, measuredFps, pointsPerEye: 16,
+        cvActive, delegate: currentDelegate, measuredFps, targetFps: TARGET_FPS,
+        qualityLevel: prof.level, qualityLabel: prof.label, inputSize: `${prof.w}x${prof.h}`,
+        avgInferMs: Number(avgInferMs.toFixed(1)), activeEyeMode, pointsPerEye: 16,
         selectedDeviceId: state.selectedDeviceId, availableCameras: videoDevices.length,
         blinkAlertMode: state.blinkAlertMode, activeBlinkThreshold: getActiveBlinkThreshold(),
         currentEar: Number(currentEar.toFixed(3)), earThreshold: Number(state.earThreshold.toFixed(3)),
@@ -1894,7 +2075,6 @@
     mount(container) {
       paneEl = container;
       createTimerWorker();
-      scheduleModelPreload();
       refreshVideoDevices().then(() => { if (paneEl) renderPane(); });
       renderPane();
       if (!resizeObs && 'ResizeObserver' in window) {
