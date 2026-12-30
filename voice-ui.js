@@ -322,7 +322,7 @@
             <div style="display:flex;align-items:center;gap:6px;min-width:0">
               <span class="fv-dot ${inCall ? 'call' : isOnline ? 'on' : net.status === 'error' ? 'err' : ''}"></span>
               <span style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">
-                ${isConn ? 'Подключение...' : inCall ? `В разговоре (${net.activePeers.length + 1}/20)` : isOnline ? `Онлайн: ${net.directory.length + 1} чел.` : 'Не в сети'}
+                ${isConn ? 'Подключение...' : inCall ? `В разговоре (${net.activePeers.length + 1}/32)` : isOnline ? `Онлайн: ${net.directory.length + 1} чел.` : 'Не в сети'}
               </span>
             </div>
             <div style="display:flex;gap:4px">
