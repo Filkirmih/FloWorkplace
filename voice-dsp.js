@@ -263,10 +263,14 @@
     const ctx = ensureContext();
 
     // Скрытый <audio> нужен в Chrome, чтобы WebRTC-поток гарантированно декодировался
+    
     const audioEl = document.createElement('audio');
     audioEl.srcObject = stream;
-    audioEl.muted = true;
+    audioEl.autoplay = true;
+    // Если AudioContext активен — звук идёт через StereoPanner; если заблокирован браузером — играет напрямую через <audio>
+    audioEl.muted = (ctx.state === 'running');
     audioEl.play().catch(() => {});
+
 
     const source = ctx.createMediaStreamSource(stream);
 
