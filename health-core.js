@@ -5,18 +5,18 @@
 
   const DEFAULT_PREFS = {
     activeTab: 'water',
-    deferDuringFocus: false,   // ← было true; теперь уведомления не откладываются по умолчанию
+    deferDuringFocus: false,
     soundEnabled: true,
     notifEnabled: true,
     disabledTabs: []
   };
 
-  const MAX_DEFER_MS = 5 * 60 * 1000; // если уведомление отложено дольше 5 минут — показать принудительно
+  const MAX_DEFER_MS = 5 * 60 * 1000;
 
   let prefs = loadPrefs();
   const tabs = new Map();
   const tabStatus = new Map();
-  const deferredQueue = new Map(); // Map<tabId, { payload, ts }>
+  const deferredQueue = new Map();
   let dom = {};
   let cfgOpen = false;
   let focusWatcherTimer = null;
@@ -28,7 +28,7 @@
       if (!raw || typeof raw !== 'object') return { ...DEFAULT_PREFS, disabledTabs: [] };
       return {
         activeTab: typeof raw.activeTab === 'string' ? raw.activeTab : 'water',
-        deferDuringFocus: raw.deferDuringFocus === true, // явно true только если было true
+        deferDuringFocus: raw.deferDuringFocus === true,
         soundEnabled: raw.soundEnabled !== false,
         notifEnabled: raw.notifEnabled !== false,
         disabledTabs: Array.isArray(raw.disabledTabs)
@@ -157,11 +157,10 @@
       if (!existing) {
         deferredQueue.set(payload.tabId, { payload, ts: now });
       } else {
-        existing.payload = payload; // обновляем содержимое, но сохраняем время первого отложения
+        existing.payload = payload;
       }
       setTabAlert(payload.tabId, true);
 
-      // Если уведомление отложено дольше MAX_DEFER_MS — показать принудительно
       const queued = deferredQueue.get(payload.tabId);
       if (queued && now - queued.ts > MAX_DEFER_MS) {
         deferredQueue.delete(payload.tabId);
@@ -212,33 +211,75 @@
     }
   }
 
+  function enableAllTabs() {
+    prefs.disabledTabs = [];
+    if (!prefs.activeTab || !tabs.has(prefs.activeTab)) {
+      const first = getOrderedTabs()[0];
+      if (first) prefs.activeTab = first.id;
+    }
+    savePrefs();
+    renderNav();
+    renderTopBar();
+    showActivePane();
+    if (isTabEnabled(prefs.activeTab)) {
+      tabs.get(prefs.activeTab)?.onActivate?.();
+    }
+  }
+
   function renderNav() {
     if (!dom.nav) return;
-    const enabledTabs = getOrderedTabs().filter(t => isTabEnabled(t.id));
-    if (!enabledTabs.length) {
-      dom.nav.innerHTML = `⚙️ Все активности отключены — нажмите, чтобы включить`;
-      dom.nav.querySelector('#fw-h-open-cfg').onclick = () => { cfgOpen = true; renderTopBar(); };
+
+    const allTabs = getOrderedTabs();
+    const enabledTabs = allTabs.filter(t => isTabEnabled(t.id));
+
+    // Если модули ещё не зарегистрировались — не пугаем пользователя
+    if (!allTabs.length) {
+      dom.nav.innerHTML = `<div class="fw-h-muted" style="padding:6px 8px">Загрузка модулей…</div>`;
       return;
     }
+
+    // Если все вкладки отключены — рисуем реальную кнопку и открываем настройки
+    if (!enabledTabs.length) {
+      dom.nav.innerHTML = `
+        <button class="fw-h-pill-btn" id="fw-h-open-cfg" style="width:100%;justify-content:center;padding:6px;grid-column:1/-1">
+          ⚙ Все активности отключены — нажмите, чтобы включить
+        </button>`;
+      const btn = dom.nav.querySelector('#fw-h-open-cfg');
+      if (btn) {
+        btn.onclick = () => {
+          cfgOpen = true;
+          renderTopBar();
+          if (dom.toggles) dom.toggles.style.display = 'grid';
+        };
+      }
+      return;
+    }
+
     dom.nav.innerHTML = enabledTabs.map(t => {
       const st = tabStatus.get(t.id) || { sub: t.defaultSub || 'Готов', alert: false };
       const act = t.id === prefs.activeTab ? 'active' : '';
       const al = st.alert ? 'has-alert' : '';
       return `
         <button class="fw-h-tab ${act} ${al}" data-htab="${t.id}">
-          <span class="fw-h-trow">${t.icon}${t.label}</span>
+          <span class="fw-h-trow">${t.icon || ''}${t.label || t.id}</span>
           <span class="fw-h-tsub" data-hsub="${t.id}">${st.sub}</span>
           <span class="fw-h-dot"></span>
         </button>`;
     }).join('');
+
     dom.nav.querySelectorAll('[data-htab]').forEach(btn => {
       btn.onclick = () => switchTab(btn.dataset.htab);
-      btn.ondblclick = e => { e.stopPropagation(); switchTab(btn.dataset.htab); window.FlowWorkspace?.expandWidget?.('health'); };
+      btn.ondblclick = e => {
+        e.stopPropagation();
+        switchTab(btn.dataset.htab);
+        window.FlowWorkspace?.expandWidget?.('health');
+      };
     });
   }
 
   function renderTopBar() {
     if (!dom.bar) return;
+
     dom.bar.innerHTML = `
       <button class="fw-h-pill-btn" id="fw-h-cfg-btn">⚙ Активности</button>
       <button class="fw-h-pill-btn ${prefs.deferDuringFocus ? 'on' : ''}" id="fw-h-defer">
@@ -246,18 +287,25 @@
       </button>
       <button class="fw-h-pill-btn ${prefs.soundEnabled ? 'on' : ''}" id="fw-h-snd">${prefs.soundEnabled ? '🔊' : '🔇'}</button>
     `;
-    dom.bar.querySelector('#fw-h-cfg-btn').onclick = () => { cfgOpen = !cfgOpen; renderTopBar(); };
+
+    dom.bar.querySelector('#fw-h-cfg-btn').onclick = () => {
+      cfgOpen = !cfgOpen;
+      renderTopBar();
+    };
+
     dom.bar.querySelector('#fw-h-defer').onclick = () => {
       prefs.deferDuringFocus = !prefs.deferDuringFocus;
       savePrefs();
       renderTopBar();
       if (!prefs.deferDuringFocus) flushDeferredQueue();
     };
+
     dom.bar.querySelector('#fw-h-snd').onclick = () => {
       prefs.soundEnabled = !prefs.soundEnabled;
       savePrefs();
       renderTopBar();
     };
+
     if (dom.toggles) {
       if (!cfgOpen) {
         dom.toggles.style.display = 'none';
@@ -267,25 +315,35 @@
         dom.toggles.innerHTML = getOrderedTabs().map(t => {
           const on = isTabEnabled(t.id);
           return `<label class="fw-h-tog-item ${on ? '' : 'off'}">
-            <span>${t.icon} ${t.label}</span>
+            <span>${t.icon || ''} ${t.label || t.id}</span>
             <input type="checkbox" data-tog-tab="${t.id}" ${on ? 'checked' : ''}>
           </label>`;
-        }).join('');
+        }).join('') + `
+          <button class="fw-h-pill-btn" id="fw-h-enable-all" style="grid-column:1/-1;justify-content:center;padding:5px">
+            Включить все
+          </button>`;
+
         dom.toggles.querySelectorAll('[data-tog-tab]').forEach(chk => {
           chk.onchange = () => toggleTabEnabled(chk.dataset.togTab);
         });
+
+        const enableAllBtn = dom.toggles.querySelector('#fw-h-enable-all');
+        if (enableAllBtn) enableAllBtn.onclick = enableAllTabs;
       }
     }
   }
 
   function showActivePane() {
-    const anyEnabled = getOrderedTabs().some(t => isTabEnabled(t.id));
+    const allTabs = getOrderedTabs();
+    const anyEnabled = allTabs.some(t => isTabEnabled(t.id));
+
     if (dom.emptyMsg) {
-      dom.emptyMsg.style.display = anyEnabled ? 'none' : 'flex';
+      dom.emptyMsg.style.display = (allTabs.length > 0 && !anyEnabled) ? 'flex' : 'none';
     }
+
     tabs.forEach(t => {
       if (t.paneEl) {
-        const isOpen = anyEnabled && isTabEnabled(t.id) && t.id === prefs.activeTab;
+        const isOpen = allTabs.length > 0 && anyEnabled && isTabEnabled(t.id) && t.id === prefs.activeTab;
         t.paneEl.classList.toggle('open', isOpen);
         t.paneEl.style.display = isOpen ? 'flex' : 'none';
       }
@@ -327,26 +385,41 @@
     pane.style.display = isOpen ? 'flex' : 'none';
     dom.body.appendChild(pane);
     def.paneEl = pane;
-    def.mount(pane);
+    try {
+      def.mount(pane, window.FlowHealthCore);
+    } catch (err) {
+      console.error('[FlowHealthCore] Ошибка mount вкладки', def.id, err);
+    }
   }
 
   function registerTab(def) {
-    if (!def || !def.id || typeof def.mount !== 'function') return;
-    tabs.set(def.id, def);
-    if (!tabStatus.has(def.id)) {
-      tabStatus.set(def.id, { sub: def.defaultSub || 'Готов', alert: false });
+    if (!def) return;
+    const id = def.id || def.tabId || def.key;
+    const mountFn = def.mount || def.render || def.init || def.onMount;
+
+    if (!id || typeof mountFn !== 'function') {
+      console.warn('[FlowHealthCore] registerTab отклонён — ожидаются { id, mount }:', def);
+      return;
     }
+
+    const tabDef = { ...def, id, mount: mountFn };
+    tabs.set(id, tabDef);
+
+    if (!tabStatus.has(id)) {
+      tabStatus.set(id, { sub: tabDef.defaultSub || 'Готов', alert: false });
+    }
+
     if (dom.body) {
-      mountTabPane(def);
-      if (!isTabEnabled(prefs.activeTab)) {
+      mountTabPane(tabDef);
+      if (!isTabEnabled(prefs.activeTab) || !tabs.has(prefs.activeTab)) {
         const firstOn = getOrderedTabs().find(t => isTabEnabled(t.id));
         if (firstOn) prefs.activeTab = firstOn.id;
       }
       renderNav();
       renderTopBar();
       showActivePane();
-      if (isTabEnabled(prefs.activeTab) && def.id === prefs.activeTab) {
-        def.onActivate?.();
+      if (isTabEnabled(prefs.activeTab) && tabDef.id === prefs.activeTab) {
+        tabDef.onActivate?.();
       }
     }
   }
@@ -364,22 +437,33 @@
           Все активности выключены.<br>Нажмите «⚙ Активности» выше, чтобы выбрать нужные.
         </div>
       </div>`;
+
     dom.nav = container.querySelector('[data-role="nav"]');
     dom.bar = container.querySelector('[data-role="bar"]');
     dom.toggles = container.querySelector('[data-role="toggles"]');
     dom.body = container.querySelector('[data-role="body"]');
     dom.emptyMsg = container.querySelector('[data-role="empty"]');
+
     tabs.forEach(mountTabPane);
+
     if (!isTabEnabled(prefs.activeTab) || !tabs.has(prefs.activeTab)) {
       const firstOn = getOrderedTabs().find(t => isTabEnabled(t.id));
       if (firstOn) prefs.activeTab = firstOn.id;
     }
+
+    // Если вкладки есть, но все отключены — сразу открываем настройки
+    if (tabs.size > 0 && !getOrderedTabs().some(t => isTabEnabled(t.id))) {
+      cfgOpen = true;
+    }
+
     renderNav();
     renderTopBar();
     showActivePane();
+
     if (isTabEnabled(prefs.activeTab)) {
       tabs.get(prefs.activeTab)?.onActivate?.();
     }
+
     if (!focusWatcherTimer) {
       focusWatcherTimer = setInterval(() => {
         if (!deferredQueue.size) { wasInFocus = isUserInDeepFocus(); return; }
@@ -392,7 +476,7 @@
     }
   }
 
-  // Запрос разрешения на уведомления при первом клике по странице
+  // Запрос разрешения на уведомления при первом клике
   let notifPermissionRequested = false;
   function requestNotificationPermissionOnce() {
     if (notifPermissionRequested) return;
@@ -414,8 +498,16 @@
   });
 
   window.FlowHealthCore = {
-    registerTab, switchTab, isTabEnabled, setTabSub, setTabAlert,
-    notify, playSoftCue, isUserInDeepFocus,
+    registerTab,
+    addTab: registerTab,
+    register: registerTab,
+    switchTab,
+    isTabEnabled,
+    setTabSub,
+    setTabAlert,
+    notify,
+    playSoftCue,
+    isUserInDeepFocus,
     getPrefs: () => ({ ...prefs })
   };
 })();
