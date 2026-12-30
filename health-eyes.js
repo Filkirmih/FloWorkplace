@@ -1409,8 +1409,6 @@
   }
 
   let cvLoopTimer = 0;
-
-    let cvLoopTimer = 0;
   let visualSyncRaf = 0;
   let pendingOverlayData = null;
 
@@ -1471,37 +1469,6 @@
     cvLoopTimer = setInterval(step, TARGET_INTERVAL_MS);
   }
 
-  function scheduleHardwareFrameLoop() {
-    if (!cvActive) return;
-    stopHardwareFrameLoop();
-    const video = paneEl?.querySelector('#fwe-video');
-    let busy = false;
-
-    const step = () => {
-      if (!cvActive || busy) return;
-      if (document.hidden || fsModal || !video || video.readyState < 2) return;
-
-      busy = true;
-      const nowMs = performance.now();
-      try {
-        const prof = getQualityProfile();
-        const shouldSampleLuma = calibSamples.length < CALIBRATION_TARGET_FRAMES || (frameCounter % prof.lumaEvery === 0);
-        // Если освещение в норме и гамма не нужна — отдаём сам <video> напрямую в GPU без копирования через Canvas
-        const needCanvas = shouldSampleLuma || (prof.gamma && ambientLuma < 95);
-        const inputSrc = needCanvas ? prepareInputSource(video, shouldSampleLuma) : video;
-
-        if (inputSrc) {
-          runInferenceOnCanvas(inputSrc, nowMs);
-          lastBgSuccessTs = Date.now();
-        }
-      } catch (e) {}
-      updateLiveCvMetrics(false);
-      busy = false;
-    };
-
-    cvLoopTimer = setInterval(step, TARGET_INTERVAL_MS);
-  }
-  
   // --- 5. Визуализация метрик и график частоты моргания ---
   let uiCache = { ear: '', blinks: '', bpm: '', bpmColor: '', status: '', auto: '' };
   function resetUiCache() { uiCache = { ear: '', blinks: '', bpm: '', bpmColor: '', status: '', auto: '' }; }
@@ -1982,16 +1949,7 @@
         <div class="fwe-kpi"><span class="fwe-kpi-val" data-role="bpm-val">${getAverageBpm()}/м</span><span class="fwe-kpi-lbl">Частота</span></div>
         <div class="fwe-kpi"><span class="fwe-kpi-val" data-role="2020-val" style="color:#8ce0b3">${fmtMinSec(workRemainingSec)}</span><span class="fwe-kpi-lbl">До 20-20-20</span></div>
       </div>
-            <div class="fwe-norm-bar">
-        <button type="button" class="fw-h-pill-btn ${isAutoNorm ? 'on' : ''}" id="fwe-norm-mode">${isAutoNorm ? '🎯 От своей нормы' : '📏 Фикс. порог'}</button>
-        <div class="fwe-step-grp">
-          <span>${hasPersonal ? `Норма ~${Math.round(state.personalBaselineBpm)} →` : isAutoNorm ? `Сбор (${state.personalSamplesCount}/2м) ·` : 'Порог:'}</span>
-          <button type="button" class="fwe-step-btn" id="fwe-norm-dec">−</button>
-          <strong style="color:var(--text);min-width:32px;text-align:center">${activeThresh}/м</strong>
-          <button type="button" class="fwe-step-btn" id="fwe-norm-inc">+</button>
-        </div>
-      </div>
-            <div class="fwe-norm-bar">
+      <div class="fwe-norm-bar">
         <button type="button" class="fw-h-pill-btn ${isAutoNorm ? 'on' : ''}" id="fwe-norm-mode">${isAutoNorm ? '🎯 От своей нормы' : '📏 Фикс. порог'}</button>
         <div class="fwe-step-grp">
           <span>${hasPersonal ? `Норма ~${Math.round(state.personalBaselineBpm)} →` : isAutoNorm ? `Сбор (${state.personalSamplesCount}/2м) ·` : 'Порог:'}</span>
