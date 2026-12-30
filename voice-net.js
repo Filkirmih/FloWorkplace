@@ -16,15 +16,23 @@
     'wss://broker.hivemq.com:8884/mqtt'
   ];
 
-  // Российские и международные STUN-серверы для быстрого прохождения NAT внутри РФ
+  // Российские STUN + открытые TURN (порты 80/443 TCP для пробития строгого NAT и мобильных сетей в РФ)
   const DEFAULT_ICE_SERVERS = [
     {
       urls: [
         'stun:stun.sipnet.ru:3478',
         'stun:stun.zadarma.com:3478',
-        'stun:stun.l.google.com:19302',
-        'stun:stun1.l.google.com:19302'
+        'stun:stun.l.google.com:19302'
       ]
+    },
+    {
+      urls: [
+        'turn:openrelay.metered.ca:80',
+        'turn:openrelay.metered.ca:443',
+        'turn:openrelay.metered.ca:443?transport=tcp'
+      ],
+      username: 'openrelayproject',
+      credential: 'openrelayproject'
     }
   ];
 
@@ -339,7 +347,13 @@
     }
     if (activePeers.size >= MAX_ACTIVE_CALL_PEERS - 1) return null;
 
-    const stream = await ensureLocalMic();
+    let stream = null;
+    try {
+      stream = await ensureLocalMic();
+    } catch (micErr) {
+      errorText = 'Микрофон недоступен — подключено в режиме прослушивания.';
+    }
+
     const pc = new RTCPeerConnection({
       iceServers: DEFAULT_ICE_SERVERS,
       iceCandidatePoolSize: 2
@@ -358,7 +372,12 @@
     };
     activePeers.set(remoteId, rec);
 
-    stream.getTracks().forEach((track) => pc.addTrack(track, stream));
+    if (stream) {
+      stream.getTracks().forEach((track) => pc.addTrack(track, stream));
+    } else {
+      // Даже если микрофон не разрешён или отсутствует, принимаем голос собеседника!
+      pc.addTransceiver('audio', { direction: 'recvonly' });
+    }
 
     if (!polite) {
       const dc = pc.createDataChannel('flow-voice', { ordered: true });
@@ -547,7 +566,7 @@
   }
 
   // --- 6. Публичный API ---
-  function goOnline(userNameInput) {
+  async function goOnline(userNameInput) {
     const name = String(userNameInput || prefs.userName || '').trim().slice(0, 24);
     if (!name) {
       status = 'error';
@@ -561,6 +580,13 @@
     status = 'connecting';
     errorText = '';
     emitState();
+
+    // Прогреваем разрешение на микрофон по реальному клику и сразу отпускаем до звонка
+    try {
+      await ensureLocalMic();
+      releaseLocalMic();
+    } catch (e) {}
+
     startSignaling();
   }
 
