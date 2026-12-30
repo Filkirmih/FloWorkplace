@@ -42,12 +42,12 @@
   };
 
   // Профили адаптивного регулятора производительности (уровни 0..4, цель: ~10 FPS)
-  const QUALITY_PROFILES = [
-    { level: 0, label: 'Макс',    w: 320, h: 240, useBs: true,  gamma: true,  lumaEvery: 20, overlay: true  },
-    { level: 1, label: 'Высок',   w: 288, h: 216, useBs: true,  gamma: true,  lumaEvery: 30, overlay: true  },
-    { level: 2, label: 'Баланс',  w: 256, h: 192, useBs: true,  gamma: false, lumaEvery: 45, overlay: true  },
-    { level: 3, label: 'Лёгкий',  w: 224, h: 168, useBs: false, gamma: false, lumaEvery: 60, overlay: true  },
-    { level: 4, label: 'Эконом',  w: 224, h: 168, useBs: false, gamma: false, lumaEvery: 90, overlay: false }
+    const QUALITY_PROFILES = [
+    { level: 0, label: 'Макс',    w: 320, h: 240, useBs: true,  gamma: true,  lumaEvery: 25, overlay: true },
+    { level: 1, label: 'Высок',   w: 288, h: 216, useBs: true,  gamma: true,  lumaEvery: 40, overlay: true },
+    { level: 2, label: 'Баланс',  w: 256, h: 192, useBs: true,  gamma: false, lumaEvery: 60, overlay: true },
+    { level: 3, label: 'Лёгкий',  w: 224, h: 168, useBs: true,  gamma: false, lumaEvery: 90, overlay: true },
+    { level: 4, label: 'Эконом',  w: 192, h: 144, useBs: true,  gamma: false, lumaEvery: 120, overlay: true }
   ];
 
   const TARGET_FPS = 10;
@@ -785,10 +785,10 @@
 
       const { FilesetResolver, FaceLandmarker } = vision;
       const baseDir = new URL(MEDIAPIPE_WASM_URL, window.location.href).href.replace(/\/$/, '');
-      const candidates = [
-        { fileset: { wasmLoaderPath: `${baseDir}/vision_wasm_internal.js`, wasmBinaryPath: `${baseDir}/vision_wasm_internal.wasm` }, delegates: ['CPU'] },
-        { fileset: { wasmLoaderPath: `${baseDir}/vision_wasm_nosimd_internal.js`, wasmBinaryPath: `${baseDir}/vision_wasm_nosimd_internal.wasm` }, delegates: ['CPU'] },
-        { fileset: async () => FilesetResolver.forVisionTasks(MEDIAPIPE_CDN_WASM), delegates: ['CPU'] }
+            const candidates = [
+        { fileset: { wasmLoaderPath: `${baseDir}/vision_wasm_internal.js`, wasmBinaryPath: `${baseDir}/vision_wasm_internal.wasm` }, delegates: ['GPU', 'CPU'] },
+        { fileset: { wasmLoaderPath: `${baseDir}/vision_wasm_nosimd_internal.js`, wasmBinaryPath: `${baseDir}/vision_wasm_nosimd_internal.wasm` }, delegates: ['GPU', 'CPU'] },
+        { fileset: async () => FilesetResolver.forVisionTasks(MEDIAPIPE_CDN_WASM), delegates: ['GPU', 'CPU'] }
       ];
 
       let lastErr = null;
@@ -961,26 +961,11 @@
       ? extractBlendshapeBlinkScores(blendshapeCategories)
       : { blinkL: 0, blinkR: 0, hasBs: false };
 
-    // 1. Расчёт поворота головы влево/вправо (Yaw)
-    const pNose = landmarks[1];
-    const pLeftCheek = landmarks[234];
-    const pRightCheek = landmarks[454];
-    let yawRatio = 0.5;
-    if (pNose && pLeftCheek && pRightCheek) {
-      const faceWidth = Math.max(0.01, Math.hypot(pRightCheek.x - pLeftCheek.x, pRightCheek.y - pLeftCheek.y));
-      const noseOffset = Math.hypot(pNose.x - pLeftCheek.x, pNose.y - pLeftCheek.y);
-      yawRatio = noseOffset / faceWidth;
-    }
-
-    // 2. Определение видимости каждого глаза (поддержка работы по ОДНОМУ видимому глазу)
-    const leftInFrame = leftM.valid && leftM.width > 0.024 &&
-      landmarks[LEFT_EYE.left].x > 0.01 && landmarks[LEFT_EYE.right].x < 0.99;
-    const rightInFrame = rightM.valid && rightM.width > 0.024 &&
-      landmarks[RIGHT_EYE.left].x > 0.01 && landmarks[RIGHT_EYE.right].x < 0.99;
-
-    // При повороте головы вправо (yawRatio > 0.64) перекрывается правый глаз (в зеркале), остаётся левый; и наоборот
-    const leftVisible = leftInFrame && yawRatio <= 0.78 && (rightM.width <= 0 || leftM.width >= rightM.width * 0.52);
-    const rightVisible = rightInFrame && yawRatio >= 0.22 && (leftM.width <= 0 || rightM.width >= leftM.width * 0.52);
+        // 1. Определение видимости каждого глаза (работает даже если виден только один глаз)
+    const leftVisible = leftM.valid && leftM.width > 0.022 &&
+      landmarks[LEFT_EYE.left].x > 0.005 && landmarks[LEFT_EYE.right].x < 0.995;
+    const rightVisible = rightM.valid && rightM.width > 0.022 &&
+      landmarks[RIGHT_EYE.left].x > 0.005 && landmarks[RIGHT_EYE.right].x < 0.995;
 
     if (!leftVisible && !rightVisible) {
       faceStatus = 'no_face';
@@ -992,7 +977,9 @@
       return;
     }
 
-    // 3. Защита только от резкого рывка головы между кадрами (плавный поворот больше не блокирует трекер)
+    const pNose = landmarks[1];
+
+    // 2. Защита только от резкого рывка головы между кадрами (плавный поворот больше не блокирует трекер)
     let headVelocity = 0;
     if (pNose && prevHeadNoseX > 0) {
       headVelocity = Math.hypot(pNose.x - prevHeadNoseX, pNose.y - prevHeadNoseY);
@@ -1013,15 +1000,16 @@
       return;
     }
 
-    // 4. Выбор активного источника: оба глаза или единственный видимый глаз
-    let eyeWidthNorm = 0;
-    if (leftVisible && rightVisible) {
+    // 3. Выбор активного источника: оба глаза или единственный видимый глаз
+    
+     let eyeWidthNorm = 0;
+    if (leftVisible && rightVisible && leftM.width >= rightM.width * 0.58 && rightM.width >= leftM.width * 0.58) {
       activeEyeMode = 'both';
       const earDiff = Math.abs(leftM.ear - rightM.ear);
       currentEar = earDiff > 0.065 ? Math.max(leftM.ear, rightM.ear) : (leftM.ear + rightM.ear) * 0.5;
       currentBlendBlink = hasBs ? (blinkL + blinkR) * 0.5 : 0;
       eyeWidthNorm = Math.max(leftM.width, rightM.width);
-    } else if (leftVisible) {
+    } else if (leftVisible && (!rightVisible || leftM.width >= rightM.width)) {
       activeEyeMode = 'left';
       currentEar = leftM.ear;
       currentBlendBlink = hasBs ? blinkL : 0;
