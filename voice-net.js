@@ -350,8 +350,10 @@
 
     const pc = new RTCPeerConnection({
       iceServers: DEFAULT_ICE_SERVERS,
-      iceCandidatePoolSize: 4
+      iceTransportPolicy: 'relay',
+      iceCandidatePoolSize: 2
     });
+
 
     const polite = myPeerId.localeCompare(remoteId) < 0;
     const rec = {
