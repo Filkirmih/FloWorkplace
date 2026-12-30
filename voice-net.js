@@ -22,29 +22,20 @@
       urls: [
         'stun:stun.sipnet.ru:3478',
         'stun:stun.zadarma.com:3478',
-        'stun:stun.l.google.com:19302',
-        'stun:freestun.net:3478'
+        'stun:62.84.119.117:3478'
       ]
     },
     {
       urls: [
-        'turn:freestun.net:3478',
-        'turn:freestun.net:3478?transport=tcp',
-        'turn:freestun.net:443?transport=tcp'
+        'turn:62.84.119.117:3478?transport=udp',
+        'turn:62.84.119.117:3478?transport=tcp',
+        'turn:62.84.119.117:443?transport=tcp'
       ],
-      username: 'free',
-      credential: 'free'
-    },
-    {
-      urls: [
-        'turn:openrelay.metered.ca:80',
-        'turn:openrelay.metered.ca:443',
-        'turn:openrelay.metered.ca:443?transport=tcp'
-      ],
-      username: 'openrelayproject',
-      credential: 'openrelayproject'
+      username: 'flowuser',
+      credential: 'FlowTurn2026'
     }
   ];
+
 
   let prefs = loadPrefs();
   let status = 'offline'; // 'offline' | 'connecting' | 'online' | 'error'
