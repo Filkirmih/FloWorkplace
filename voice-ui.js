@@ -1,7 +1,7 @@
 /**
  * Интерфейс виджета «Осознанный голосовой чат» (voice-ui.js)
  * Список пользователей онлайн без комнат, мгновенное подключение по клику на человека,
- * живой визуализатор стерео-панорамы (VAD/OSD) и отладка WebRTC.
+ * тестовый пульт A/B-сравнения звука (Чистый / Авто AQC / Ручной) и живая стерео-сцена (VAD/OSD).
  */
 (() => {
   'use strict';
@@ -10,6 +10,7 @@
   let footEl = null;
   let micMuted = false;
   let debugOpen = false;
+  let tunerOpen = false;
   let serverCfgOpen = false;
   let latestTelemetry = {
     profile: 'standard',
@@ -70,7 +71,16 @@
         border-color: rgba(91, 155, 213, .62); color: #eef5fc; font-weight: 600;
       }
 
-      /* Стерео-сцена «Осознанного чата» */
+      .fv-tuner {
+        padding: 7px 8px; border-radius: 10px; background: rgba(10, 14, 22, .62);
+        border: 1px solid rgba(104, 184, 142, .42); display: flex; flex-direction: column;
+        gap: 5px; flex-shrink: 0; font-size: 10.5px; text-align: left;
+      }
+      .fv-sl-row { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+      .fv-sl-lbl { min-width: 105px; color: var(--muted); }
+      .fv-sl-lbl strong { color: var(--text); font-variant-numeric: tabular-nums; }
+      .fv-sl-row input[type="range"] { flex: 1; min-width: 0; accent-color: #68b88e; cursor: pointer; }
+
       .fv-stage {
         padding: 6px 8px; border-radius: 11px; background: rgba(10, 14, 22, .52);
         border: 1px solid rgba(91, 155, 213, .32); display: flex; flex-direction: column; gap: 4px; flex-shrink: 0;
@@ -102,7 +112,6 @@
         background: rgba(104, 184, 142, .28); border-color: var(--rest); color: #eaf8f0;
       }
 
-      /* Список пользователей онлайн */
       .fv-users {
         flex: 1 1 64px; min-height: 54px; overflow-y: auto; display: flex;
         flex-direction: column; gap: 4px; padding-right: 2px;
@@ -200,9 +209,9 @@
       const iceSummary = (netSt?.activePeers || []).map((p) => `${p.name}[${p.iceState}]`).join(', ') || 'нет';
       const aqcLine = aqc?.active
         ? `AQC: ${aqc.modeLabel} · Тепло ${aqc.lowGainDb >= 0 ? '+' : ''}${aqc.lowGainDb}дБ · SNR ${aqc.snrDb}дБ`
-        : 'AQC: ожидание микрофона';
+        : `AQC (${aqc?.controlMode || 'auto'}): ожидание микрофона`;
       const lines = [
-        `Брокер: ${netSt?.brokerConnected ? 'WSS OK' : 'Поиск...'} · ICE: ${iceSummary}`,
+        `Брокер: ${netSt?.brokerConnected ? 'WSS OK' : 'Поиск...'} (SDP ${netSt?.sigStats?.sdpTx || 0}/${netSt?.sigStats?.sdpRx || 0}, ICE ${netSt?.sigStats?.iceTx || 0}/${netSt?.sigStats?.iceRx || 0}) · ICE: ${iceSummary}`,
         aqcLine,
         `DSP: ${t.profile} (активен: ${t.activeTier}) · Opus ${Math.round(t.bitrate / 1000)}kbps`,
         `OSD: говорящих=${t.activeSpeakersCount} · стерео=${t.overlapActive ? 'ON (±68%)' : 'CENTER'}`,
@@ -223,13 +232,12 @@
     const isConn = net.status === 'connecting';
     const inCall = Boolean(net.inCall);
 
-    // 1. Мини-режим («Пульт»)
     const miniHtml = `
       <div class="fv-mini">
         <div style="display:flex;align-items:center;gap:6px;min-width:0">
           <span class="fv-dot ${inCall ? 'call' : isOnline ? 'on' : net.status === 'error' ? 'err' : ''}"></span>
           <span style="font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">
-            ${inCall ? `Разговор (${net.activePeers.length + 1}/20)` : isOnline ? `В сети: ${net.directory.length} коллег` : 'Голос · Не в сети'}
+            ${inCall ? `Разговор (${net.activePeers.length + 1}/32)` : isOnline ? `В сети: ${net.directory.length} коллег` : 'Голос · Не в сети'}
           </span>
         </div>
         <div style="display:flex;gap:5px;flex-shrink:0">
@@ -245,7 +253,6 @@
       </div>
     `;
 
-    // 2. Профили качества аудио
     const profilesHtml = `
       <div class="fv-prof-grp" title="Профиль шумоподавления и кодека Opus">
         <button type="button" class="fv-pbtn ${net.prefs.profile === 'eco' ? 'active' : ''}" data-prof="eco">Эконом</button>
@@ -253,6 +260,34 @@
         <button type="button" class="fv-pbtn ${net.prefs.profile === 'max' ? 'active' : ''}" data-prof="max">HD 256k</button>
       </div>
     `;
+
+    const aqcMode = window.FlowVoiceAQC?.getMode?.() || 'auto';
+    const mCfg = window.FlowVoiceAQC?.getManualCfg?.() || { lowDb: 4, presenceDb: 1, warmthPct: 45, deEssDb: -3 };
+    const tunerHtml = tunerOpen ? `
+      <div class="fv-tuner">
+        <div class="fv-prof-grp">
+          <button type="button" class="fv-pbtn ${aqcMode === 'bypass' ? 'active' : ''}" data-aqc-mode="bypass">Чистый (Без)</button>
+          <button type="button" class="fv-pbtn ${aqcMode === 'auto' ? 'active' : ''}" data-aqc-mode="auto">Авто AQC</button>
+          <button type="button" class="fv-pbtn ${aqcMode === 'manual' ? 'active' : ''}" data-aqc-mode="manual">Ручной</button>
+        </div>
+        <div class="fv-sl-row">
+          <span class="fv-sl-lbl">Близость (НЧ): <strong data-lbl="low">${mCfg.lowDb}дБ</strong></span>
+          <input type="range" min="-3" max="8" step="0.5" value="${mCfg.lowDb}" data-slider="lowDb">
+        </div>
+        <div class="fv-sl-row">
+          <span class="fv-sl-lbl">Чёткость (СЧ): <strong data-lbl="pres">${mCfg.presenceDb}дБ</strong></span>
+          <input type="range" min="-2" max="6" step="0.5" value="${mCfg.presenceDb}" data-slider="presenceDb">
+        </div>
+        <div class="fv-sl-row">
+          <span class="fv-sl-lbl">Теплота: <strong data-lbl="warm">${mCfg.warmthPct}%</strong></span>
+          <input type="range" min="0" max="100" step="5" value="${mCfg.warmthPct}" data-slider="warmthPct">
+        </div>
+        <div class="fv-sl-row">
+          <span class="fv-sl-lbl">Де-эссер: <strong data-lbl="deess">${mCfg.deEssDb}дБ</strong></span>
+          <input type="range" min="-8" max="0" step="0.5" value="${mCfg.deEssDb}" data-slider="deEssDb">
+        </div>
+      </div>
+    ` : '';
 
     const serverBoxHtml = serverCfgOpen ? `
       <div class="fv-form" style="padding:6px 8px;border-radius:10px;background:rgba(10,14,22,.5);border:1px solid var(--brd)">
@@ -273,7 +308,7 @@
           ${profilesHtml}
         </div>
         <div style="font-size:11px;color:var(--muted);line-height:1.4;text-align:left">
-          Войдите в общий список, чтобы видеть коллег онлайн и подключаться к любому человеку в 1 клик (до 20 участников).
+          Войдите в общий список, чтобы видеть коллег онлайн и подключаться к любому человеку в 1 клик (до 32 участников).
         </div>
       `;
     } else {
@@ -313,6 +348,7 @@
 
       mainBodyHtml = `
         ${profilesHtml}
+        ${tunerHtml}
         ${stageHtml}
         <div class="fv-users">${usersHtml}</div>
         <pre class="fv-dbg" data-role="dbg-box" style="display:${debugOpen ? 'block' : 'none'}"></pre>
@@ -332,6 +368,7 @@
             </div>
             <div style="display:flex;gap:4px">
               ${inCall ? `<button type="button" class="fw-w-icon-btn" data-act="knock" title="Подать сигнал Тук-Тук">🔔</button>` : ''}
+              <button type="button" class="fw-w-icon-btn" data-act="toggle-tuner" title="Тестовый пульт звука (A/B сравнение)">🎛</button>
               <button type="button" class="fw-w-icon-btn" data-act="toggle-dbg" title="Отладка VAD / WebRTC">📊</button>
             </div>
           </div>
@@ -341,7 +378,6 @@
       </div>
     `;
 
-    // 3. Нижний футер карточки (Зона 3)
     if (footEl) {
       if (!isOnline) {
         footEl.innerHTML = `
@@ -367,7 +403,6 @@
       }
     }
 
-    // Обработчики событий
     const handleGoOnline = () => {
       const nEl = bodyEl.querySelector('#fv-name');
       const wsEl = bodyEl.querySelector('#fv-ws-url');
@@ -398,6 +433,11 @@
     });
 
     bodyEl.querySelector('[data-act="knock"]')?.addEventListener('click', () => window.FlowVoiceNet?.sendKnockToCall?.());
+    bodyEl.querySelector('[data-act="toggle-tuner"]')?.addEventListener('click', () => {
+      tunerOpen = !tunerOpen;
+      if (tunerOpen) window.FlowWorkspace?.expandWidget?.('voice-chat');
+      render();
+    });
     bodyEl.querySelector('[data-act="toggle-dbg"]')?.addEventListener('click', () => {
       debugOpen = !debugOpen;
       if (debugOpen) window.FlowWorkspace?.expandWidget?.('voice-chat');
@@ -406,6 +446,23 @@
     bodyEl.querySelector('[data-act="toggle-srv"]')?.addEventListener('click', () => {
       serverCfgOpen = !serverCfgOpen;
       render();
+    });
+
+    bodyEl.querySelectorAll('[data-aqc-mode]').forEach((b) => {
+      b.onclick = () => { window.FlowVoiceAQC?.setMode?.(b.dataset.aqcMode); render(); };
+    });
+
+    bodyEl.querySelectorAll('[data-slider]').forEach((inp) => {
+      inp.oninput = () => {
+        const key = inp.dataset.slider;
+        const val = Number(inp.value);
+        window.FlowVoiceAQC?.updateManual?.({ [key]: val });
+        const lblMap = { lowDb: ['low', 'дБ'], presenceDb: ['pres', 'дБ'], warmthPct: ['warm', '%'], deEssDb: ['deess', 'дБ'] };
+        const [lblKey, unit] = lblMap[key] || [];
+        const el = lblKey ? bodyEl.querySelector(`[data-lbl="${lblKey}"]`) : null;
+        if (el) el.textContent = `${val}${unit}`;
+        bodyEl.querySelectorAll('[data-aqc-mode]').forEach((btn) => btn.classList.toggle('active', btn.dataset.aqcMode === 'manual'));
+      };
     });
 
     bodyEl.querySelectorAll('[data-prof]').forEach((b) => {
