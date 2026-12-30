@@ -246,10 +246,19 @@
     }
   }
 
-  // --- 4. «Осознанный чат»: прямой Web Audio приём без <audio> и утечек памяти ---
+  // --- 4. «Осознанный чат»: Web Audio приём с тихим драйвером декодера Chromium ---
   function attachRemoteStream(peerId, stream, meta = {}) {
     detachRemoteStream(peerId);
     const ctx = ensureContext();
+
+    // Без привязки к Audio() движок Chromium не запускает декодер входящего WebRTC-потока
+    const audioEl = new Audio();
+    audioEl.srcObject = stream;
+    audioEl.autoplay = true;
+    audioEl.muted = false;
+    audioEl.volume = ctx.state === 'running' ? 0 : 1;
+    audioEl.play().catch(() => {});
+    ctx.resume().then(() => { audioEl.volume = 0; }).catch(() => {});
 
     const source = ctx.createMediaStreamSource(stream);
 
