@@ -230,20 +230,6 @@
     limiter.connect(destNode);
     processedStream = destNode.stream;
     return processedStream;
-  } catch (e) {
-        // Fallback на браузерный контур
-        hpFilter.connect(postGainNode);
-        activeTier = 'eco';
-      }
-    } else {
-      hpFilter.connect(postGainNode);
-      activeTier = 'eco';
-    }
-
-    postGainNode.connect(limiter);
-    limiter.connect(destNode);
-    processedStream = destNode.stream;
-    return processedStream;
   }
 
   function stopLocalMic() {
