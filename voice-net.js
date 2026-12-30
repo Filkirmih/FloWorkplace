@@ -49,11 +49,7 @@
   let onStateChangeCb = null;
 
   function compactSdp(sdp) {
-    if (!sdp || typeof sdp !== 'string') return sdp;
-    return sdp
-      .split('\r\n')
-      .filter((l) => l && !l.startsWith('a=extmap:') && !l.startsWith('a=rtpmap:10') && !l.startsWith('a=rtpmap:11') && !l.startsWith('a=rtpmap:12') && !l.startsWith('a=rtpmap:13'))
-      .join('\r\n') + '\r\n';
+    return sdp;
   }
 
   function loadPrefs() {
@@ -280,7 +276,7 @@
 
     const pc = new RTCPeerConnection({
       iceServers: DEFAULT_ICE_SERVERS,
-      iceTransportPolicy: 'relay',
+      iceTransportPolicy: 'all',
       iceCandidatePoolSize: 2
     });
 
