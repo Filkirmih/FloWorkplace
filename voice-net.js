@@ -17,25 +17,18 @@
   ];
 
   // Российские STUN + пул публичных TURN-серверов (порты 80/443 TCP для обхода ограничений NAT)
-  const DEFAULT_ICE_SERVERS = [
+    const DEFAULT_ICE_SERVERS = [
     {
       urls: [
-        'stun:stun.sipnet.ru:3478',
-        'stun:stun.zadarma.com:3478',
-        'stun:62.84.119.117:3478'
-      ]
-    },
-    {
-      urls: [
-        'turn:62.84.119.117:3478?transport=udp',
+        'stun:62.84.119.117:3478',
+        'turn:62.84.119.117:443?transport=tcp',
         'turn:62.84.119.117:3478?transport=tcp',
-        'turn:62.84.119.117:443?transport=tcp'
+        'turn:62.84.119.117:3478?transport=udp'
       ],
       username: 'flowuser',
       credential: 'FlowTurn2026'
     }
   ];
-
 
   let prefs = loadPrefs();
   let status = 'offline'; // 'offline' | 'connecting' | 'online' | 'error'
