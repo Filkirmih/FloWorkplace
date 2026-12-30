@@ -532,23 +532,21 @@
   }
 
   // Адаптивный контроллер для удержания стабильных 10 FPS без перегрузки CPU
-  function evaluateAdaptiveQuality(fpsNow, inferDurationMs) {
+    function evaluateAdaptiveQuality(fpsNow, inferDurationMs) {
     const curLvl = state.qualityLevel;
-    // Понижаем уровень качества, если FPS ниже 8.2 или кадр обрабатывается дольше 72 мс (риск лагов уведомлений)
-    if (fpsNow < 8.2 || inferDurationMs > 72) {
+    // Снижаем качество только если реальный FPS просел ниже 8.5 или инференс дольше 80 мс
+    if (fpsNow < 8.5 || inferDurationMs > 80) {
       lowFpsStreak += 1;
       highFpsStreak = 0;
       if (lowFpsStreak >= 2 && curLvl < QUALITY_PROFILES.length - 1) {
         state.qualityLevel = curLvl + 1;
         lowFpsStreak = 0;
         saveState();
-        if (state.qualityLevel === 4) clearOverlayCanvas();
       }
-    } else if (fpsNow >= 9.5 && inferDurationMs < 36) {
-      // Повышаем качество плавно, только если есть большой запас по времени CPU
+    } else if (fpsNow >= 9 && inferDurationMs < 45) {
       highFpsStreak += 1;
       lowFpsStreak = 0;
-      if (highFpsStreak >= 6 && curLvl > 0) {
+      if (highFpsStreak >= 5 && curLvl > 0) {
         state.qualityLevel = curLvl - 1;
         highFpsStreak = 0;
         saveState();
@@ -1421,59 +1419,49 @@
     vfcVideo = null;
   }
 
+    let cvLoopTimer = 0;
+
+  function stopHardwareFrameLoop() {
+    if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+    if (cvLoopTimer) { clearInterval(cvLoopTimer); cvLoopTimer = 0; }
+    if (vfcVideo && vfcId && typeof vfcVideo.cancelVideoFrameCallback === 'function') {
+      try { vfcVideo.cancelVideoFrameCallback(vfcId); } catch (e) {}
+    }
+    vfcId = 0;
+    vfcVideo = null;
+  }
+
   function scheduleHardwareFrameLoop() {
     if (!cvActive) return;
     stopHardwareFrameLoop();
     const video = paneEl?.querySelector('#fwe-video');
-    let lastInferMs = 0;
+    let busy = false;
 
-    if (video && typeof video.requestVideoFrameCallback === 'function') {
-      vfcVideo = video;
-      const onVideoFrame = (nowMs) => {
-        if (!cvActive) return;
-        const inVoiceCall = Boolean(window.FlowVoiceNet?.getState?.().inCall);
-        const minGap = inVoiceCall ? 125 : TARGET_INTERVAL_MS;
-        if (!document.hidden && !fsModal && video.readyState >= 2 && (nowMs - lastInferMs >= minGap - 4)) {
-          lastInferMs = nowMs;
-          try {
-            const lumaStep = getQualityProfile().lumaEvery;
-            const shouldSampleLuma = calibSamples.length < CALIBRATION_TARGET_FRAMES || (frameCounter % lumaStep === 0);
-            const prepared = prepareInputSource(video, shouldSampleLuma);
-            if (prepared) {
-              runInferenceOnCanvas(prepared, nowMs);
-              lastBgSuccessTs = Date.now();
-            }
-          } catch (e) {}
-          updateLiveCvMetrics(false);
+    const step = () => {
+      if (!cvActive || busy) return;
+      if (document.hidden || fsModal || !video || video.readyState < 2) return;
+
+      busy = true;
+      const nowMs = performance.now();
+      try {
+        const prof = getQualityProfile();
+        const shouldSampleLuma = calibSamples.length < CALIBRATION_TARGET_FRAMES || (frameCounter % prof.lumaEvery === 0);
+        // Если освещение в норме и гамма не нужна — отдаём сам <video> напрямую в GPU без копирования через Canvas
+        const needCanvas = shouldSampleLuma || (prof.gamma && ambientLuma < 95);
+        const inputSrc = needCanvas ? prepareInputSource(video, shouldSampleLuma) : video;
+
+        if (inputSrc) {
+          runInferenceOnCanvas(inputSrc, nowMs);
+          lastBgSuccessTs = Date.now();
         }
-        vfcId = video.requestVideoFrameCallback(onVideoFrame);
-      };
-      vfcId = video.requestVideoFrameCallback(onVideoFrame);
-      return;
-    }
-
-    const onAnimFrame = (nowMs) => {
-      if (!cvActive) return;
-      const inVoiceCall = Boolean(window.FlowVoiceNet?.getState?.().inCall);
-      const minGap = inVoiceCall ? 125 : TARGET_INTERVAL_MS;
-      if (!document.hidden && !fsModal && video && video.readyState >= 2 && video.currentTime !== lastVideoTime && (nowMs - lastInferMs >= minGap - 4)) {
-        lastVideoTime = video.currentTime;
-        lastInferMs = nowMs;
-        try {
-          const lumaStep = getQualityProfile().lumaEvery;
-          const shouldSampleLuma = calibSamples.length < CALIBRATION_TARGET_FRAMES || (frameCounter % lumaStep === 0);
-          const prepared = prepareInputSource(video, shouldSampleLuma);
-          if (prepared) {
-            runInferenceOnCanvas(prepared, nowMs);
-            lastBgSuccessTs = Date.now();
-          }
-        } catch (e) {}
-        updateLiveCvMetrics(false);
-      }
-      rafId = requestAnimationFrame(onAnimFrame);
+      } catch (e) {}
+      updateLiveCvMetrics(false);
+      busy = false;
     };
-    rafId = requestAnimationFrame(onAnimFrame);
+
+    cvLoopTimer = setInterval(step, TARGET_INTERVAL_MS);
   }
+  
   // --- 5. Визуализация метрик и график частоты моргания ---
   let uiCache = { ear: '', blinks: '', bpm: '', bpmColor: '', status: '', auto: '' };
   function resetUiCache() { uiCache = { ear: '', blinks: '', bpm: '', bpmColor: '', status: '', auto: '' }; }
