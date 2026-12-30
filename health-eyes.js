@@ -95,6 +95,7 @@
       date: getTodayKey(),
       selectedDeviceId: '',
       earThreshold: 0.25,
+      sensitivity: 0.91, // Новый параметр: 0.80 (строже) ... 0.96 (очень чувствительно)
       minBlinkFrames: 1,
       blinkAlertMode: 'auto',
       targetBlinkBpm: 12,
@@ -114,7 +115,8 @@
       return {
         ...def,
         selectedDeviceId: typeof raw.selectedDeviceId === 'string' ? raw.selectedDeviceId : '',
-        earThreshold: Number.isFinite(raw.earThreshold) ? Math.min(0.31, Math.max(0.15, raw.earThreshold)) : 0.25,
+        earThreshold: Number.isFinite(raw.earThreshold) ? Math.min(0.35, Math.max(0.15, raw.earThreshold)) : 0.25,
+        sensitivity: Number.isFinite(raw.sensitivity) ? Math.min(0.96, Math.max(0.80, raw.sensitivity)) : 0.91,
         minBlinkFrames: 1,
         blinkAlertMode: raw.blinkAlertMode === 'fixed' ? 'fixed' : 'auto',
         targetBlinkBpm: Number.isFinite(raw.targetBlinkBpm) ? Math.min(25, Math.max(6, Math.round(raw.targetBlinkBpm))) : 12,
@@ -950,7 +952,7 @@
     drawEyeSet(RIGHT_EYE, rightVis);
   }
 
-  function processDetectionResult(landmarks, blendshapeCategories = null) {
+    function processDetectionResult(landmarks, blendshapeCategories = null) {
     const now = performance.now();
     const prof = getQualityProfile();
     const leftM = calcSingleEyeMetrics16(landmarks, LEFT_EYE);
@@ -959,7 +961,7 @@
       ? extractBlendshapeBlinkScores(blendshapeCategories)
       : { blinkL: 0, blinkR: 0, hasBs: false };
 
-        // 1. Определение видимости каждого глаза (работает даже если виден только один глаз)
+    // 1. Определение видимости каждого глаза (работает даже если виден только один глаз)
     const leftVisible = leftM.valid && leftM.width > 0.022 &&
       landmarks[LEFT_EYE.left].x > 0.005 && landmarks[LEFT_EYE.right].x < 0.995;
     const rightVisible = rightM.valid && rightM.width > 0.022 &&
@@ -977,7 +979,7 @@
 
     const pNose = landmarks[1];
 
-    // 2. Защита только от резкого рывка головы между кадрами (плавный поворот больше не блокирует трекер)
+    // 2. Защита только от резкого рывка головы между кадрами
     let headVelocity = 0;
     if (pNose && prevHeadNoseX > 0) {
       headVelocity = Math.hypot(pNose.x - prevHeadNoseX, pNose.y - prevHeadNoseY);
@@ -998,9 +1000,8 @@
       return;
     }
 
-    // 3. Выбор активного источника: оба глаза или единственный видимый глаз
-    
-     let eyeWidthNorm = 0;
+    // 3. Выбор активного источника: оба глаза или единственный видимый/ближний глаз
+    let eyeWidthNorm = 0;
     if (leftVisible && rightVisible && leftM.width >= rightM.width * 0.58 && rightM.width >= leftM.width * 0.58) {
       activeEyeMode = 'both';
       const earDiff = Math.abs(leftM.ear - rightM.ear);
@@ -1040,20 +1041,23 @@
     const pitchRatio = (pBridge && pNose) ? (pNose.y - pBridge.y) / noseSpan : 0.45;
     const isLookingDown = pitchRatio > 0.55;
 
+    const sens = state.sensitivity || 0.91;
+
+    // 4. Калибровка базового открытия глаза с учётом пользовательской чувствительности
     if (calibSamples.length < CALIBRATION_TARGET_FRAMES && currentEar > 0.13) {
       calibSamples.push(currentEar);
       calibLumaSum += ambientLuma;
       if (calibSamples.length === 1) {
-        adaptiveOpenEar = Math.min(0.35, currentEar);
-        state.earThreshold = Math.min(0.30, Math.max(0.15, Number((adaptiveOpenEar * 0.87).toFixed(3))));
+        adaptiveOpenEar = Math.min(0.45, currentEar);
+        state.earThreshold = Math.min(0.42, Math.max(0.15, Number((adaptiveOpenEar * sens).toFixed(3))));
         setCvMessage('', '');
       } else if (calibSamples.length >= CALIBRATION_TARGET_FRAMES) {
         const sorted = [...calibSamples].sort((a, b) => a - b);
-        const openEarRef = Math.min(0.35, sorted[Math.floor(sorted.length * 0.75)] || sorted[sorted.length - 1]);
+        const openEarRef = Math.min(0.45, sorted[Math.floor(sorted.length * 0.75)] || sorted[sorted.length - 1]);
         ambientLuma = calibLumaSum / CALIBRATION_TARGET_FRAMES;
         adaptiveOpenEar = openEarRef;
         state.minBlinkFrames = 1;
-        state.earThreshold = Math.min(0.30, Math.max(0.15, Number((openEarRef * 0.87).toFixed(3))));
+        state.earThreshold = Math.min(0.42, Math.max(0.15, Number((openEarRef * sens).toFixed(3))));
         saveState();
       }
     }
@@ -1064,8 +1068,8 @@
     if (isLookingDown && isSteady && currentEar > 0.12) {
       if (!downLookStartTs) downLookStartTs = now;
       if (now - downLookStartTs > 650) {
-        adaptiveOpenEar = Math.min(0.35, adaptiveOpenEar * 0.85 + currentEar * 0.15);
-        state.earThreshold = Math.min(0.30, Math.max(0.14, Number((adaptiveOpenEar * 0.87).toFixed(3))));
+        adaptiveOpenEar = Math.min(0.45, adaptiveOpenEar * 0.85 + currentEar * 0.15);
+        state.earThreshold = Math.min(0.42, Math.max(0.14, Number((adaptiveOpenEar * sens).toFixed(3))));
       }
     } else {
       downLookStartTs = 0;
@@ -1073,10 +1077,9 @@
         const isFast = fastAdaptFrames > 0;
         if (isFast) fastAdaptFrames -= 1;
         const alpha = isFast ? 0.45 : (isCloseUp ? 0.16 : 0.08);
-        const clampedEar = Math.min(0.35, currentEar);
+        const clampedEar = Math.min(0.45, currentEar);
         adaptiveOpenEar = adaptiveOpenEar > 0 ? adaptiveOpenEar * (1 - alpha) + clampedEar * alpha : clampedEar;
-        const ratio = isCloseUp ? 0.89 : 0.87;
-        const targetThreshold = Math.min(0.30, Math.max(0.15, adaptiveOpenEar * ratio));
+        const targetThreshold = Math.min(0.42, Math.max(0.15, adaptiveOpenEar * sens));
         const threshBlend = isFast ? 0.5 : 0.2;
         state.earThreshold = Number((state.earThreshold * (1 - threshBlend) + targetThreshold * threshBlend).toFixed(3));
       }
@@ -1085,25 +1088,26 @@
     pushEarRing(currentEar);
     const recentPeakEar = getPeakEarRing();
 
-    // Геометрия по 16 точкам (учитывает режим одного или двух глаз)
+    // 5. Детекция закрытия века (раннее срабатывание по EAR + импульс + Blendshapes)
+    const minDip = Math.max(0.035, 1.0 - sens - 0.025);
     const isBelowAbsThreshold = currentEar > 0 && currentEar < state.earThreshold;
     const dipRatio = recentPeakEar > 0.14 ? (recentPeakEar - currentEar) / recentPeakEar : 0;
-    const isSharpDip = dipRatio >= (isCloseUp ? 0.08 : 0.09);
+    const isSharpDip = dipRatio >= minDip;
 
     const dropVelocity = prevEar > 0 ? (prevEar - currentEar) : 0;
-    const isFastImpulse = dropVelocity >= 0.024 && adaptiveOpenEar > 0 && currentEar < adaptiveOpenEar * 0.92;
+    const isFastImpulse = dropVelocity >= 0.016 && adaptiveOpenEar > 0 && currentEar < adaptiveOpenEar * (sens + 0.02);
 
     const eyesClosingCond = activeEyeMode === 'both'
-      ? (leftM.ear < state.earThreshold * 1.05) && (rightM.ear < state.earThreshold * 1.05)
-      : true; // Для одного видимого глаза достаточно его собственного закрытия
+      ? (leftM.ear < state.earThreshold * 1.04) || (rightM.ear < state.earThreshold * 1.04)
+      : true;
 
     const geoClosed = (isBelowAbsThreshold || isSharpDip || isFastImpulse) && eyesClosingCond;
 
-    // Нейросетевой сигнал Blendshapes (поддержка одного видимого глаза)
+    const bsThresh = Math.max(0.20, Number((1.22 - sens).toFixed(2)));
     const bsClosed = hasBs && (
       activeEyeMode === 'both'
-        ? ((blinkL > 0.42 && blinkR > 0.42) || (currentBlendBlink > 0.50 && currentEar < adaptiveOpenEar * 0.94))
-        : (currentBlendBlink > 0.44 || (currentBlendBlink > 0.36 && currentEar < adaptiveOpenEar * 0.94))
+        ? ((blinkL > bsThresh || blinkR > bsThresh) && currentEar < adaptiveOpenEar * 0.96)
+        : (currentBlendBlink > bsThresh)
     );
 
     const isEyeClosed = geoClosed || bsClosed;
@@ -1943,13 +1947,13 @@
         <div class="fwe-kpi"><span class="fwe-kpi-val" data-role="2020-val" style="color:#8ce0b3">${fmtMinSec(workRemainingSec)}</span><span class="fwe-kpi-lbl">До 20-20-20</span></div>
       </div>
       <div class="fwe-norm-bar">
-        <button type="button" class="fw-h-pill-btn ${isAutoNorm ? 'on' : ''}" id="fwe-norm-mode">${isAutoNorm ? '🎯 От своей нормы' : '📏 Фикс. порог'}</button>
+        <span>Чувствительность век (EAR):</span>
         <div class="fwe-step-grp">
-          <span>${hasPersonal ? `Норма ~${Math.round(state.personalBaselineBpm)} →` : isAutoNorm ? `Сбор (${state.personalSamplesCount}/2м) ·` : 'Порог:'}</span>
-          <button type="button" class="fwe-step-btn" id="fwe-norm-dec">−</button>
-          <strong style="color:var(--text);min-width:32px;text-align:center">${activeThresh}/м</strong>
-          <button type="button" class="fwe-step-btn" id="fwe-norm-inc">+</button>
+          <button type="button" class="fwe-step-btn" id="fwe-sens-dec" title="Менее чувствительно (меньше ложных срабатываний)">−</button>
+          <strong style="color:var(--text);min-width:40px;text-align:center">${Math.round((state.sensitivity || 0.91) * 100)}%</strong>
+          <button type="button" class="fwe-step-btn" id="fwe-sens-inc" title="Более чувствительно (ловит даже быстрые/неполные моргания)">+</button>
         </div>
+      </div>
       </div>
       <div class="fwe-chart-box"><div class="fwe-chart-hdr"><span>Частота моргания (порог: ${activeThresh}/мин)</span><span>Перерывов: ${state.breaksCompleted}</span></div><canvas id="fwe-chart"></canvas></div>
       <div class="fwe-ex-tabs">${EXERCISES.map((ex) => `<button type="button" class="he-mbtn ${ex.id === activeExerciseId ? 'active' : ''}" data-ex-id="${ex.id}">${ex.label}</button>`).join('')}</div>
@@ -1989,6 +1993,22 @@
     paneEl.querySelector('#fwe-norm-mode').onclick = () => { state.blinkAlertMode = state.blinkAlertMode === 'auto' ? 'fixed' : 'auto'; saveState(); renderPane(); };
     paneEl.querySelector('#fwe-norm-dec').onclick = () => { state.blinkAlertMode = 'fixed'; state.targetBlinkBpm = Math.max(6, state.targetBlinkBpm - 1); saveState(); renderPane(); };
     paneEl.querySelector('#fwe-norm-inc').onclick = () => { state.blinkAlertMode = 'fixed'; state.targetBlinkBpm = Math.min(25, state.targetBlinkBpm + 1); saveState(); renderPane(); };
+        paneEl.querySelector('#fwe-sens-dec').onclick = () => {
+      state.sensitivity = Math.max(0.80, Number(((state.sensitivity || 0.91) - 0.01).toFixed(2)));
+      if (adaptiveOpenEar > 0) {
+        state.earThreshold = Number((adaptiveOpenEar * state.sensitivity).toFixed(3));
+      }
+      saveState();
+      renderPane();
+    };
+    paneEl.querySelector('#fwe-sens-inc').onclick = () => {
+      state.sensitivity = Math.min(0.96, Number(((state.sensitivity || 0.91) + 0.01).toFixed(2)));
+      if (adaptiveOpenEar > 0) {
+        state.earThreshold = Number((adaptiveOpenEar * state.sensitivity).toFixed(3));
+      }
+      saveState();
+      renderPane();
+    };
     paneEl.querySelectorAll('[data-ex-id]').forEach((btn) => { btn.onclick = () => { if (exerciseRunning) stopExercise(false); activeExerciseId = btn.dataset.exId; resetPursuitTrack(); renderPane(); }; });
     const stageBox = paneEl.querySelector('#he-stage-box');
     if (stageBox) stageBox.onclick = stageBox.ondblclick = () => { if (!exerciseRunning) startExercise(activeExerciseId, null, true); else if (!fsModal) openFullscreenOverlay(); };
