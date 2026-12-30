@@ -512,7 +512,13 @@
   const procCanvas = document.createElement('canvas');
   procCanvas.width = 288;
   procCanvas.height = 216;
-  const procCtx = procCanvas.getContext('2d', { alpha: false, willReadFrequently: true });
+  const procCtx = procCanvas.getContext('2d', { alpha: false });
+
+  // Микро-канвас 16x12 для быстрой оценки освещённости без тормозов GPU
+  const lumaCanvas = document.createElement('canvas');
+  lumaCanvas.width = 16;
+  lumaCanvas.height = 12;
+  const lumaCtx = lumaCanvas.getContext('2d', { alpha: false, willReadFrequently: true });
 
   function pushEarRing(val) {
     earRing[earRingIdx] = val;
@@ -534,9 +540,8 @@
   }
 
   // Адаптивный контроллер для удержания стабильных 10 FPS без перегрузки CPU
-    function evaluateAdaptiveQuality(fpsNow, inferDurationMs) {
+  function evaluateAdaptiveQuality(fpsNow, inferDurationMs) {
     const curLvl = state.qualityLevel;
-    // Снижаем качество только если реальный FPS просел ниже 8.5 или инференс дольше 80 мс
     if (fpsNow < 8.5 || inferDurationMs > 80) {
       lowFpsStreak += 1;
       highFpsStreak = 0;
@@ -566,59 +571,48 @@
       procCanvas.width = prof.w;
       procCanvas.height = prof.h;
     }
-    const pw = procCanvas.width;
-    const ph = procCanvas.height;
 
     try {
-      procCtx.drawImage(source, 0, 0, pw, ph);
-
-      if (sampleBrightness) {
-        const sxL = Math.round(pw * 0.02);
-        const syT = Math.round(ph * 0.07);
-        const sw = Math.round(pw * 0.18);
-        const sh = Math.round(ph * 0.83);
-        const sxR = Math.round(pw * 0.80);
-        const leftData = procCtx.getImageData(sxL, syT, sw, sh).data;
-        const rightData = procCtx.getImageData(sxR, syT, sw, sh).data;
+      if (sampleBrightness && lumaCtx) {
+        lumaCtx.drawImage(source, 0, 0, 16, 12);
+        const data = lumaCtx.getImageData(0, 0, 16, 12).data;
         let sum = 0;
         let count = 0;
-        for (let i = 0; i < leftData.length; i += 16) {
-          sum += leftData[i] * 0.299 + leftData[i + 1] * 0.587 + leftData[i + 2] * 0.114;
-          sum += rightData[i] * 0.299 + rightData[i + 1] * 0.587 + rightData[i + 2] * 0.114;
-          count += 2;
+        // Сэмплируем только левый и правый края (по 3 столбца), исключая яркий монитор по центру
+        for (let y = 1; y < 11; y++) {
+          for (let x = 0; x < 16; x++) {
+            if (x > 2 && x < 13) continue;
+            const idx = (y * 16 + x) * 4;
+            sum += data[idx] * 0.299 + data[idx + 1] * 0.587 + data[idx + 2] * 0.114;
+            count += 1;
+          }
         }
         if (count > 0) {
           const curLuma = sum / count;
           ambientLuma = ambientLuma * 0.65 + curLuma * 0.35;
           if (curLuma < 6) {
             darkFrameStreak += 1;
-            if (darkFrameStreak === 6) {
+            if (darkFrameStreak === 4) {
               setCvMessage('Низкая освещённость или закрыта шторка камеры — подсчёт морганий может быть неточным.', 'warn');
             }
           } else {
-            if (darkFrameStreak >= 6 && statusBanner.kind === 'warn') setCvMessage('', '');
+            if (darkFrameStreak >= 4 && statusBanner.kind === 'warn') setCvMessage('', '');
             darkFrameStreak = 0;
           }
         }
       }
 
-      if (prof.gamma && ambientLuma < 95) {
-        try {
-          const img = procCtx.getImageData(0, 0, pw, ph);
-          const data = img.data;
-          const gamma = ambientLuma < 50 ? 0.58 : 0.76;
-          const lut = new Uint8Array(256);
-          for (let i = 0; i < 256; i++) {
-            lut[i] = Math.min(255, Math.round(255 * Math.pow(i / 255, gamma)));
-          }
-          for (let i = 0; i < data.length; i += 4) {
-            data[i] = lut[data[i]];
-            data[i + 1] = lut[data[i + 1]];
-            data[i + 2] = lut[data[i + 2]];
-          }
-          procCtx.putImageData(img, 0, 0);
-        } catch (e) {}
+      // Аппаратное осветление через фильтр видеокарты вместо медленного JS-цикла по пикселям
+      const useBoost = prof.gamma && ambientLuma < 95;
+      if (useBoost) {
+        const gain = ambientLuma < 50 ? 1.48 : 1.25;
+        procCtx.filter = `brightness(${gain}) contrast(1.08)`;
+      } else {
+        procCtx.filter = 'none';
       }
+
+      procCtx.drawImage(source, 0, 0, procCanvas.width, procCanvas.height);
+      if (useBoost) procCtx.filter = 'none';
 
       return procCanvas;
     } catch (e) {
@@ -1136,8 +1130,8 @@
       faceStatus = 'open';
     }
 
-    prevEar = currentEar;
-    drawEyeLandmarksOverlay(landmarks, leftVisible, rightVisible, isCurrentlyBlinking);
+        prevEar = currentEar;
+    scheduleVisualSync(landmarks, leftVisible, rightVisible, isCurrentlyBlinking);
   }
   function flushPartialMinute() {
     if (facePresentSecInMinute >= 25) {
@@ -1308,7 +1302,7 @@
       startAutoCalibration(true);
       setCvMessage('', '');
       scheduleHardwareFrameLoop();
-      timerWorker?.postMessage({ cmd: 'cv_start' });
+      if (document.hidden) timerWorker?.postMessage({ cmd: 'cv_start' });
     } catch (camErr) {
       cvLoading = false;
       cvActive = false;
@@ -1393,7 +1387,7 @@
       closedFrameStreak = 0;
       blinkStartTs = 0;
       isCurrentlyBlinking = false;
-      drawEyeLandmarksOverlay(null, false, false, false);
+      scheduleVisualSync(null, false, false, false);
     }
   }
 
@@ -1416,14 +1410,65 @@
 
   let cvLoopTimer = 0;
 
+    let cvLoopTimer = 0;
+  let visualSyncRaf = 0;
+  let pendingOverlayData = null;
+
+  function scheduleVisualSync(landmarks, leftVis, rightVis, isBlinking) {
+    pendingOverlayData = { landmarks, leftVis, rightVis, isBlinking };
+    if (visualSyncRaf) return;
+    visualSyncRaf = requestAnimationFrame(() => {
+      visualSyncRaf = 0;
+      if (!cvActive || document.hidden) return;
+      if (pendingOverlayData) {
+        const d = pendingOverlayData;
+        pendingOverlayData = null;
+        drawEyeLandmarksOverlay(d.landmarks, d.leftVis, d.rightVis, d.isBlinking);
+      }
+      updateLiveCvMetrics(false);
+    });
+  }
+
   function stopHardwareFrameLoop() {
     if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+    if (visualSyncRaf) { cancelAnimationFrame(visualSyncRaf); visualSyncRaf = 0; }
+    pendingOverlayData = null;
     if (cvLoopTimer) { clearInterval(cvLoopTimer); cvLoopTimer = 0; }
     if (vfcVideo && vfcId && typeof vfcVideo.cancelVideoFrameCallback === 'function') {
       try { vfcVideo.cancelVideoFrameCallback(vfcId); } catch (e) {}
     }
     vfcId = 0;
     vfcVideo = null;
+  }
+
+  function scheduleHardwareFrameLoop() {
+    if (!cvActive) return;
+    stopHardwareFrameLoop();
+    const video = paneEl?.querySelector('#fwe-video');
+    let busy = false;
+
+    const step = () => {
+      if (!cvActive || busy) return;
+      if (document.hidden || fsModal || !video || video.readyState < 2) return;
+
+      busy = true;
+      const nowMs = performance.now();
+      try {
+        const prof = getQualityProfile();
+        const lumaStep = Math.max(80, prof.lumaEvery * 2);
+        const shouldSampleLuma = calibSamples.length < CALIBRATION_TARGET_FRAMES || (frameCounter % lumaStep === 0);
+        const needCanvas = shouldSampleLuma || (prof.gamma && ambientLuma < 95);
+        const inputSrc = needCanvas ? prepareInputSource(video, shouldSampleLuma) : video;
+
+        if (inputSrc) {
+          runInferenceOnCanvas(inputSrc, nowMs);
+          lastBgSuccessTs = Date.now();
+        }
+      } catch (e) {}
+      busy = false;
+    };
+
+    cvLoopTimer = setInterval(step, TARGET_INTERVAL_MS);
   }
 
   function scheduleHardwareFrameLoop() {
@@ -1946,6 +1991,15 @@
           <button type="button" class="fwe-step-btn" id="fwe-norm-inc">+</button>
         </div>
       </div>
+            <div class="fwe-norm-bar">
+        <button type="button" class="fw-h-pill-btn ${isAutoNorm ? 'on' : ''}" id="fwe-norm-mode">${isAutoNorm ? '🎯 От своей нормы' : '📏 Фикс. порог'}</button>
+        <div class="fwe-step-grp">
+          <span>${hasPersonal ? `Норма ~${Math.round(state.personalBaselineBpm)} →` : isAutoNorm ? `Сбор (${state.personalSamplesCount}/2м) ·` : 'Порог:'}</span>
+          <button type="button" class="fwe-step-btn" id="fwe-norm-dec">−</button>
+          <strong style="color:var(--text);min-width:32px;text-align:center">${activeThresh}/м</strong>
+          <button type="button" class="fwe-step-btn" id="fwe-norm-inc">+</button>
+        </div>
+      </div>
       <div class="fwe-norm-bar">
         <span>Чувствительность век (EAR):</span>
         <div class="fwe-step-grp">
@@ -1953,8 +2007,6 @@
           <strong style="color:var(--text);min-width:40px;text-align:center">${Math.round((state.sensitivity || 0.91) * 100)}%</strong>
           <button type="button" class="fwe-step-btn" id="fwe-sens-inc" title="Более чувствительно (ловит даже быстрые/неполные моргания)">+</button>
         </div>
-      </div>
-      </div>
       </div>
       <div class="fwe-chart-box"><div class="fwe-chart-hdr"><span>Частота моргания (порог: ${activeThresh}/мин)</span><span>Перерывов: ${state.breaksCompleted}</span></div><canvas id="fwe-chart"></canvas></div>
       <div class="fwe-ex-tabs">${EXERCISES.map((ex) => `<button type="button" class="he-mbtn ${ex.id === activeExerciseId ? 'active' : ''}" data-ex-id="${ex.id}">${ex.label}</button>`).join('')}</div>
@@ -2030,7 +2082,9 @@
     if (cvActive) {
       if (document.hidden) {
         startKeepAlive();
+        timerWorker?.postMessage({ cmd: 'cv_start' });
       } else {
+        timerWorker?.postMessage({ cmd: 'cv_stop' });
         if (keepAliveCtx && keepAliveCtx.state === 'suspended') keepAliveCtx.resume().catch(() => {});
         const vid = paneEl?.querySelector('#fwe-video');
         if (vid && vid.paused) vid.play().catch(() => {});
