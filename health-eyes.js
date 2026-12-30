@@ -163,12 +163,7 @@
           secId = setInterval(() => { self.postMessage({ type: 'tick', now: Date.now() }); }, 1000);
         } else if (cmd === 'cv_start') {
           if (cvId) clearInterval(cvId);
-          cvId = setInterval(() => { self.postMessage({ type: 'cv_tick' }); }, (e.data && e.data.ms) || 120);
-        } else if (cmd === 'cv_set_interval') {
-          if (cvId) {
-            clearInterval(cvId);
-            cvId = setInterval(() => { self.postMessage({ type: 'cv_tick' }); }, (e.data && e.data.ms) || 120);
-          }
+          cvId = setInterval(() => { self.postMessage({ type: 'cv_tick' }); }, 80);
         } else if (cmd === 'cv_stop') {
           if (cvId) { clearInterval(cvId); cvId = null; }
         } else if (cmd === 'stop') {
@@ -184,10 +179,7 @@
     let lastWorkerTs = Date.now();
     timerWorker.onmessage = (e) => {
       if (e.data?.type === 'cv_tick') {
-        if (document.hidden && cvActive && !cvBusy) {
-          cvBusy = true;
-          try { detectBackgroundFrame(); } finally { cvBusy = false; }
-        }
+        if (document.hidden && cvActive) detectBackgroundFrame();
         return;
       }
       if (e.data?.type !== 'tick') return;
@@ -197,7 +189,7 @@
       handleWorkerSecond(deltaSec);
     };
     timerWorker.postMessage({ cmd: 'start' });
-    if (cvActive) timerWorker.postMessage({ cmd: 'cv_start', ms: Math.max(100, Math.min(250, Math.round(emaInferMs + 60))) });
+    if (cvActive) timerWorker.postMessage({ cmd: 'cv_start' });
   }
 
   function triggerLowBlinkAlert(bpmValue, thresholdUsed) {
@@ -252,12 +244,10 @@
 
       const trackLive = mediaStream?.getVideoTracks?.()[0]?.readyState === 'live';
       if (lastFrameArrivalTs > 0 && Date.now() - lastFrameArrivalTs > 14000 && !cvLoading && !watchdogRestarting) {
-        if (!document.hidden) {
-          if (trackLive) {
-            lastFrameArrivalTs = Date.now();
-          } else {
-            triggerDriverWatchdogRecovery('Поток кадров с камеры завис — перезапуск...');
-          }
+        if (trackLive && !document.hidden) {
+          lastFrameArrivalTs = Date.now();
+        } else {
+          triggerDriverWatchdogRecovery('Поток кадров с камеры завис — перезапуск...');
         }
       }
 
@@ -329,7 +319,8 @@
     }
     syncTimerUI();
   }
-    // --- 3. Эскалация напоминаний 20-20-20 ---
+
+  // --- 3. Эскалация напоминаний 20-20-20 ---
   let toastEl = null;
 
   function triggerBreakDue() {
@@ -428,7 +419,6 @@
     window.FlowHealthCore?.playSoftCue?.();
     syncTimerUI();
   }
-
   // --- 4. Компьютерное зрение: 16 точек на глаз + Blendshapes + защита от поворотов головы ---
   let faceLandmarker = null;
   let landmarkerInitPromise = null;
@@ -436,12 +426,6 @@
   let currentDelegate = 'CPU';
   let cvLoading = false;
   let cvActive = false;
-  let cvBusy = false;
-  let emaInferMs = 45;
-  let lastAdaptTs = 0;
-  let keepAliveCtx = null;
-  let keepAliveOsc = null;
-  let keepAliveGain = null;
   let watchdogRestarting = false;
   let mediaStream = null;
   let lastBgSuccessTs = 0;
@@ -609,7 +593,7 @@
   }
 
   async function acquireProgressiveCameraStream(preferredDeviceId = '') {
-    const baseVideo = { width: { ideal: 320 }, height: { ideal: 240 }, frameRate: { ideal: 15, max: 15 } };
+    const baseVideo = { width: { ideal: 480 }, height: { ideal: 360 }, frameRate: { ideal: 24 } };
     const attempts = [];
     if (preferredDeviceId) {
       attempts.push({ video: { ...baseVideo, deviceId: { exact: preferredDeviceId } }, audio: false });
@@ -658,37 +642,6 @@
       video.addEventListener('loadeddata', onReady);
       video.addEventListener('canplay', onReady);
     });
-  }
-
-  function startKeepAlive() {
-    if (keepAliveCtx) return;
-    try {
-      const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      if (!AudioCtx) return;
-      keepAliveCtx = new AudioCtx();
-      keepAliveGain = keepAliveCtx.createGain();
-      keepAliveGain.gain.value = 0.0001;
-      keepAliveOsc = keepAliveCtx.createOscillator();
-      keepAliveOsc.frequency.value = 1;
-      keepAliveOsc.connect(keepAliveGain).connect(keepAliveCtx.destination);
-      keepAliveOsc.start();
-      if (keepAliveCtx.state === 'suspended') {
-        keepAliveCtx.resume().catch(() => {});
-      }
-    } catch (e) {
-      keepAliveCtx = null;
-    }
-  }
-
-  function stopKeepAlive() {
-    try {
-      if (keepAliveOsc) { keepAliveOsc.stop(); keepAliveOsc.disconnect(); }
-      if (keepAliveGain) keepAliveGain.disconnect();
-      if (keepAliveCtx) keepAliveCtx.close();
-    } catch (e) {}
-    keepAliveCtx = null;
-    keepAliveOsc = null;
-    keepAliveGain = null;
   }
 
   async function initFaceLandmarker() {
@@ -744,7 +697,8 @@
 
     return landmarkerInitPromise;
   }
-    function scheduleModelMemoryCleanup() {
+
+  function scheduleModelMemoryCleanup() {
     clearTimeout(modelUnloadTimer);
     modelUnloadTimer = setTimeout(() => {
       if (!cvActive && faceLandmarker) {
@@ -985,7 +939,6 @@
     cvActiveSeconds = 0;
     facePresentSecInMinute = 0;
   }
-
   async function triggerDriverWatchdogRecovery(reasonMsg) {
     if (watchdogRestarting || !cvActive) return;
     watchdogRestarting = true;
@@ -1074,7 +1027,6 @@
 
       cvActive = true;
       cvLoading = false;
-      cvBusy = false;
       lastVideoTime = -1;
       closedFrameStreak = 0;
       blinkStartTs = 0;
@@ -1098,7 +1050,6 @@
       measuredFps = 0;
       resetUiCache();
       if (!sessionStartTs) sessionStartTs = Date.now();
-      startKeepAlive();
 
       renderPane();
       const video = paneEl?.querySelector('#fwe-video');
@@ -1112,7 +1063,7 @@
       startAutoCalibration(true);
       setCvMessage('', '');
       scheduleHardwareFrameLoop();
-      timerWorker?.postMessage({ cmd: 'cv_start', ms: Math.max(100, Math.min(250, Math.round(emaInferMs + 60))) });
+      timerWorker?.postMessage({ cmd: 'cv_start' });
     } catch (camErr) {
       cvLoading = false;
       cvActive = false;
@@ -1141,7 +1092,6 @@
   function stopCameraTracking() {
     flushPartialMinute();
     cvActive = false;
-    cvBusy = false;
     cvLoading = false;
     watchdogRestarting = false;
     calibSamples = [];
@@ -1163,7 +1113,6 @@
     darkFrameStreak = 0;
     lastFrameArrivalTs = 0;
     isCurrentlyBlinking = false;
-    stopKeepAlive();
     stopCameraTracks();
     timerWorker?.postMessage({ cmd: 'cv_stop' });
     scheduleModelMemoryCleanup();
@@ -1183,15 +1132,7 @@
     if (!canvasEl || !faceLandmarker) return;
     lastFrameArrivalTs = Date.now();
     trackFpsTick(tsNow);
-    const t0 = performance.now();
     const res = faceLandmarker.detectForVideo(canvasEl, tsNow);
-    const inferMs = performance.now() - t0;
-    emaInferMs = emaInferMs * 0.8 + inferMs * 0.2;
-    if (document.hidden && Date.now() - lastAdaptTs > 2000) {
-      lastAdaptTs = Date.now();
-      const target = Math.max(100, Math.min(250, Math.round(emaInferMs + 60)));
-      timerWorker?.postMessage({ cmd: 'cv_set_interval', ms: target });
-    }
     if (res?.faceLandmarks?.length > 0) {
       const bsCats = res.faceBlendshapes?.[0]?.categories || null;
       processDetectionResult(res.faceLandmarks[0], bsCats);
@@ -1230,11 +1171,9 @@
       const onVideoFrame = (nowMs) => {
         if (!cvActive) return;
         const inVoiceCall = Boolean(window.FlowVoiceNet?.getState?.().inCall);
-        const baseGap = Math.max(100, Math.min(250, Math.round(emaInferMs + 40)));
-        const minGap = inVoiceCall ? Math.max(150, baseGap) : baseGap;
-        if (!document.hidden && !fsModal && video.readyState >= 2 && (nowMs - lastInferMs >= minGap) && !cvBusy) {
+        const minGap = inVoiceCall ? 90 : 50;
+        if (!document.hidden && !fsModal && video.readyState >= 2 && (nowMs - lastInferMs >= minGap)) {
           lastInferMs = nowMs;
-          cvBusy = true;
           try {
             const shouldSampleLuma = calibSamples.length < CALIBRATION_TARGET_FRAMES || (frameCounter % 30 === 0);
             const prepared = prepareInputSource(video, shouldSampleLuma);
@@ -1242,9 +1181,7 @@
               runInferenceOnCanvas(prepared, nowMs);
               lastBgSuccessTs = Date.now();
             }
-          } catch (e) {} finally {
-            cvBusy = false;
-          }
+          } catch (e) {}
           updateLiveCvMetrics(false);
         }
         vfcId = video.requestVideoFrameCallback(onVideoFrame);
@@ -1256,12 +1193,10 @@
     const onAnimFrame = (nowMs) => {
       if (!cvActive) return;
       const inVoiceCall = Boolean(window.FlowVoiceNet?.getState?.().inCall);
-      const baseGap = Math.max(100, Math.min(250, Math.round(emaInferMs + 40)));
-      const minGap = inVoiceCall ? Math.max(150, baseGap) : baseGap;
-      if (!document.hidden && !fsModal && video && video.readyState >= 2 && video.currentTime !== lastVideoTime && (nowMs - lastInferMs >= minGap) && !cvBusy) {
+      const minGap = inVoiceCall ? 90 : 50;
+      if (!document.hidden && !fsModal && video && video.readyState >= 2 && video.currentTime !== lastVideoTime && (nowMs - lastInferMs >= minGap)) {
         lastVideoTime = video.currentTime;
         lastInferMs = nowMs;
-        cvBusy = true;
         try {
           const shouldSampleLuma = calibSamples.length < CALIBRATION_TARGET_FRAMES || (frameCounter % 30 === 0);
           const prepared = prepareInputSource(video, shouldSampleLuma);
@@ -1269,9 +1204,7 @@
             runInferenceOnCanvas(prepared, nowMs);
             lastBgSuccessTs = Date.now();
           }
-        } catch (e) {} finally {
-          cvBusy = false;
-        }
+        } catch (e) {}
         updateLiveCvMetrics(false);
       }
       rafId = requestAnimationFrame(onAnimFrame);
@@ -1349,7 +1282,8 @@
       }
     }
   }
-    function drawBlinkChart() {
+
+  function drawBlinkChart() {
     const canvas = paneEl?.querySelector('#fwe-chart');
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
@@ -1570,7 +1504,7 @@
       if (wave < 0.35) return 'Фокус ВДАЛЬ — всматривайтесь в далёкую точку в глубине';
       return 'Плавный переход фокусировки...';
     }
-    return 'Палминг: закройте глаза тёплыми ладонями и расслабьтесь 🤲';
+    return 'Пальминг: закройте глаза тёплыми ладонями и расслабьтесь 🤲';
   }
 
   function updateExerciseOverlayText() {
@@ -1802,19 +1736,7 @@
 
   navigator.mediaDevices?.addEventListener?.('devicechange', async () => { await refreshVideoDevices(mediaStream); if (paneEl && !document.hidden) renderPane(); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && (exerciseRunning || fsModal)) stopExercise(false); });
-  document.addEventListener('click', () => {
-    if (keepAliveCtx && keepAliveCtx.state === 'suspended') keepAliveCtx.resume().catch(() => {});
-  });
   document.addEventListener('visibilitychange', () => {
-    if (cvActive) {
-      if (document.hidden) {
-        startKeepAlive();
-      } else {
-        if (keepAliveCtx && keepAliveCtx.state === 'suspended') keepAliveCtx.resume().catch(() => {});
-        const vid = paneEl?.querySelector('#fwe-video');
-        if (vid && vid.paused) vid.play().catch(() => {});
-      }
-    }
     if (!document.hidden) {
       if (wasHiddenAtBreak && timerPhase === 'breaking') wasHiddenAtBreak = false;
       updateLiveCvMetrics(true); syncTimerUI(); drawBlinkChart(); redrawMiniCanvas();
@@ -1822,7 +1744,6 @@
   });
   window.addEventListener('beforeunload', () => {
     flushPartialMinute();
-    stopKeepAlive();
     stopCameraTracks();
     if (faceLandmarker) { try { faceLandmarker.close(); } catch (e) {} }
     if (timerWorker) { timerWorker.postMessage({ cmd: 'stop' }); timerWorker.terminate(); }
