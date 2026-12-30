@@ -194,8 +194,11 @@
       }
     });
 
-    if (dbgEl && debugOpen) {
+      if (dbgEl && debugOpen) {
+      const netSt = window.FlowVoiceNet?.getState?.();
+      const iceSummary = (netSt?.activePeers || []).map((p) => `${p.name}[${p.iceState}]`).join(', ') || 'нет';
       const lines = [
+        `Брокер: ${netSt?.brokerConnected ? 'WSS OK' : 'Локально/Поиск...'} · ICE: ${iceSummary}`,
         `DSP: ${t.profile} (активен: ${t.activeTier}) · Opus ${Math.round(t.bitrate / 1000)}kbps`,
         `OSD: говорящих=${t.activeSpeakersCount} · стерео=${t.overlapActive ? 'ON (±68%)' : 'CENTER'}`,
         ...t.peers.map((p) => `• ${p.name}: rms=${p.rms.toFixed(3)} vad=${p.speaking ? 1 : 0} pan=${p.pan}`)
@@ -211,7 +214,7 @@
       prefs: { userName: '', profile: 'standard', customWsUrl: '' },
       directory: [], activePeers: []
     };
-    const isOnline = net.status === 'online';
+    const isOnline = net.status === 'online' || net.status === 'connecting';
     const isConn = net.status === 'connecting';
     const inCall = Boolean(net.inCall);
 
