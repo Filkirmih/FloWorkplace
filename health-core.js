@@ -5,16 +5,18 @@
 
   const DEFAULT_PREFS = {
     activeTab: 'water',
-    deferDuringFocus: true,
+    deferDuringFocus: false,   // ← было true; теперь уведомления не откладываются по умолчанию
     soundEnabled: true,
     notifEnabled: true,
     disabledTabs: []
   };
 
+  const MAX_DEFER_MS = 5 * 60 * 1000; // если уведомление отложено дольше 5 минут — показать принудительно
+
   let prefs = loadPrefs();
   const tabs = new Map();
   const tabStatus = new Map();
-  const deferredQueue = new Map();
+  const deferredQueue = new Map(); // Map<tabId, { payload, ts }>
   let dom = {};
   let cfgOpen = false;
   let focusWatcherTimer = null;
@@ -26,10 +28,12 @@
       if (!raw || typeof raw !== 'object') return { ...DEFAULT_PREFS, disabledTabs: [] };
       return {
         activeTab: typeof raw.activeTab === 'string' ? raw.activeTab : 'water',
-        deferDuringFocus: raw.deferDuringFocus !== false,
+        deferDuringFocus: raw.deferDuringFocus === true, // явно true только если было true
         soundEnabled: raw.soundEnabled !== false,
         notifEnabled: raw.notifEnabled !== false,
-        disabledTabs: Array.isArray(raw.disabledTabs) ? raw.disabledTabs.filter(x => typeof x === 'string') : []
+        disabledTabs: Array.isArray(raw.disabledTabs)
+          ? raw.disabledTabs.filter(x => typeof x === 'string')
+          : []
       };
     } catch (e) {
       return { ...DEFAULT_PREFS, disabledTabs: [] };
@@ -111,13 +115,10 @@
 
   function makeHealthBanner(accentHex, bgHex, tagText, titleText, subText) {
     const c = document.createElement('canvas');
-    c.width = 360;
-    c.height = 180;
+    c.width = 360; c.height = 180;
     const x = c.getContext('2d');
-    x.fillStyle = bgHex;
-    x.fillRect(0, 0, 360, 180);
-    x.fillStyle = accentHex;
-    x.fillRect(0, 0, 8, 180);
+    x.fillStyle = bgHex; x.fillRect(0, 0, 360, 180);
+    x.fillStyle = accentHex; x.fillRect(0, 0, 8, 180);
     x.font = 'bold 11px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif';
     x.fillStyle = accentHex;
     x.fillText(tagText, 26, 40);
@@ -135,40 +136,46 @@
     if (!isTabEnabled(tabId)) return;
     setTabAlert(tabId, true);
     playSoftCue();
-
     if (prefs.notifEnabled && 'Notification' in window && Notification.permission === 'granted') {
       const image = makeHealthBanner(accent, bg, tagLabel, title, body);
       try {
         const n = new Notification(title, {
-          body,
-          icon: image,
-          image,
-          tag: `flow-health-${tabId}`,
-          renotify: true,
-          requireInteraction: true
+          body, icon: image, image, tag: `flow-health-${tabId}`,
+          renotify: true, requireInteraction: true
         });
-        n.onclick = () => {
-          window.focus();
-          switchTab(tabId);
-          n.close();
-        };
+        n.onclick = () => { window.focus(); switchTab(tabId); n.close(); };
       } catch (e) {}
     }
   }
 
   function notify(payload) {
     if (!payload || !payload.tabId || !isTabEnabled(payload.tabId)) return;
+
     if (prefs.deferDuringFocus && isUserInDeepFocus()) {
-      deferredQueue.set(payload.tabId, payload);
+      const now = Date.now();
+      const existing = deferredQueue.get(payload.tabId);
+      if (!existing) {
+        deferredQueue.set(payload.tabId, { payload, ts: now });
+      } else {
+        existing.payload = payload; // обновляем содержимое, но сохраняем время первого отложения
+      }
       setTabAlert(payload.tabId, true);
+
+      // Если уведомление отложено дольше MAX_DEFER_MS — показать принудительно
+      const queued = deferredQueue.get(payload.tabId);
+      if (queued && now - queued.ts > MAX_DEFER_MS) {
+        deferredQueue.delete(payload.tabId);
+        deliverReminder(payload);
+      }
       return;
     }
+
     deliverReminder(payload);
   }
 
   function flushDeferredQueue() {
     if (!deferredQueue.size) return;
-    const items = [...deferredQueue.values()];
+    const items = [...deferredQueue.values()].map(v => v.payload);
     deferredQueue.clear();
     items.forEach((item, idx) => {
       setTimeout(() => deliverReminder(item), idx * 600);
@@ -208,73 +215,49 @@
   function renderNav() {
     if (!dom.nav) return;
     const enabledTabs = getOrderedTabs().filter(t => isTabEnabled(t.id));
-
     if (!enabledTabs.length) {
-      dom.nav.innerHTML = `<button type="button" class="fw-h-tab active" id="fw-h-open-cfg">
-        <span class="fw-h-trow"><span>⚙️</span><span>Все активности отключены — нажмите, чтобы включить</span></span>
-      </button>`;
-      dom.nav.querySelector('#fw-h-open-cfg').onclick = () => {
-        cfgOpen = true;
-        renderTopBar();
-      };
+      dom.nav.innerHTML = `⚙️ Все активности отключены — нажмите, чтобы включить`;
+      dom.nav.querySelector('#fw-h-open-cfg').onclick = () => { cfgOpen = true; renderTopBar(); };
       return;
     }
-
     dom.nav.innerHTML = enabledTabs.map(t => {
       const st = tabStatus.get(t.id) || { sub: t.defaultSub || 'Готов', alert: false };
       const act = t.id === prefs.activeTab ? 'active' : '';
       const al = st.alert ? 'has-alert' : '';
-      return `<button type="button" class="fw-h-tab ${act} ${al}" data-htab="${t.id}" title="Клик — открыть вкладку · Двойной клик — раскрыть карточку">
-        <span class="fw-h-dot"></span>
-        <span class="fw-h-trow"><span>${t.icon}</span><span>${t.label}</span></span>
-        <span class="fw-h-tsub" data-hsub="${t.id}">${st.sub}</span>
-      </button>`;
+      return `
+        <button class="fw-h-tab ${act} ${al}" data-htab="${t.id}">
+          <span class="fw-h-trow">${t.icon}${t.label}</span>
+          <span class="fw-h-tsub" data-hsub="${t.id}">${st.sub}</span>
+          <span class="fw-h-dot"></span>
+        </button>`;
     }).join('');
-
     dom.nav.querySelectorAll('[data-htab]').forEach(btn => {
       btn.onclick = () => switchTab(btn.dataset.htab);
-      btn.ondblclick = e => {
-        e.stopPropagation();
-        switchTab(btn.dataset.htab);
-        window.FlowWorkspace?.expandWidget?.('health');
-      };
+      btn.ondblclick = e => { e.stopPropagation(); switchTab(btn.dataset.htab); window.FlowWorkspace?.expandWidget?.('health'); };
     });
   }
 
   function renderTopBar() {
     if (!dom.bar) return;
     dom.bar.innerHTML = `
-      <button type="button" class="fw-h-pill-btn ${cfgOpen ? 'on' : ''}" id="fw-h-cfg-btn" title="Включить или отключить отдельные активности">
-        ⚙ Активности
+      <button class="fw-h-pill-btn" id="fw-h-cfg-btn">⚙ Активности</button>
+      <button class="fw-h-pill-btn ${prefs.deferDuringFocus ? 'on' : ''}" id="fw-h-defer">
+        ${prefs.deferDuringFocus ? '⏸ Пауза в фокусе' : '⏰ Всегда вовремя'}
       </button>
-      <div style="display:flex;gap:5px;align-items:center">
-        <button type="button" class="fw-h-pill-btn ${prefs.deferDuringFocus ? 'on' : ''}" id="fw-h-defer" title="Откладывать напоминания, пока идёт сессия Потока или Помидоро">
-          ${prefs.deferDuringFocus ? '🛡 Пауза в фокусе' : '⏰ Всегда вовремя'}
-        </button>
-        <button type="button" class="fw-h-pill-btn ${prefs.soundEnabled ? 'on' : ''}" id="fw-h-snd" title="Звуковые сигналы здоровья">
-          ${prefs.soundEnabled ? '🔔' : '🔕'}
-        </button>
-      </div>
+      <button class="fw-h-pill-btn ${prefs.soundEnabled ? 'on' : ''}" id="fw-h-snd">${prefs.soundEnabled ? '🔊' : '🔇'}</button>
     `;
-
-    dom.bar.querySelector('#fw-h-cfg-btn').onclick = () => {
-      cfgOpen = !cfgOpen;
-      renderTopBar();
-    };
-
+    dom.bar.querySelector('#fw-h-cfg-btn').onclick = () => { cfgOpen = !cfgOpen; renderTopBar(); };
     dom.bar.querySelector('#fw-h-defer').onclick = () => {
       prefs.deferDuringFocus = !prefs.deferDuringFocus;
       savePrefs();
       renderTopBar();
       if (!prefs.deferDuringFocus) flushDeferredQueue();
     };
-
     dom.bar.querySelector('#fw-h-snd').onclick = () => {
       prefs.soundEnabled = !prefs.soundEnabled;
       savePrefs();
       renderTopBar();
     };
-
     if (dom.toggles) {
       if (!cfgOpen) {
         dom.toggles.style.display = 'none';
@@ -371,24 +354,21 @@
   function mount(container) {
     injectStyles();
     dom.container = container;
-
     container.innerHTML = `
       <div class="fw-h-shell">
         <div class="fw-h-nav" data-role="nav"></div>
         <div class="fw-h-bar" data-role="bar"></div>
         <div class="fw-h-toggles" data-role="toggles" style="display:none"></div>
-        <div class="fw-h-body" data-role="body">
-          <div class="fw-h-empty-all" data-role="empty" style="display:none">Все активности выключены.<br>Нажмите «⚙ Активности» выше, чтобы выбрать нужные.</div>
+        <div class="fw-h-body" data-role="body"></div>
+        <div class="fw-h-empty-all" data-role="empty" style="display:none">
+          Все активности выключены.<br>Нажмите «⚙ Активности» выше, чтобы выбрать нужные.
         </div>
-      </div>
-    `;
-
+      </div>`;
     dom.nav = container.querySelector('[data-role="nav"]');
     dom.bar = container.querySelector('[data-role="bar"]');
     dom.toggles = container.querySelector('[data-role="toggles"]');
     dom.body = container.querySelector('[data-role="body"]');
     dom.emptyMsg = container.querySelector('[data-role="empty"]');
-
     tabs.forEach(mountTabPane);
     if (!isTabEnabled(prefs.activeTab) || !tabs.has(prefs.activeTab)) {
       const firstOn = getOrderedTabs().find(t => isTabEnabled(t.id));
@@ -400,13 +380,9 @@
     if (isTabEnabled(prefs.activeTab)) {
       tabs.get(prefs.activeTab)?.onActivate?.();
     }
-
     if (!focusWatcherTimer) {
       focusWatcherTimer = setInterval(() => {
-        if (!deferredQueue.size) {
-          wasInFocus = isUserInDeepFocus();
-          return;
-        }
+        if (!deferredQueue.size) { wasInFocus = isUserInDeepFocus(); return; }
         const inFocus = isUserInDeepFocus();
         if (wasInFocus && !inFocus) {
           flushDeferredQueue();
@@ -415,6 +391,18 @@
       }, 2000);
     }
   }
+
+  // Запрос разрешения на уведомления при первом клике по странице
+  let notifPermissionRequested = false;
+  function requestNotificationPermissionOnce() {
+    if (notifPermissionRequested) return;
+    if (!('Notification' in window)) return;
+    if (Notification.permission === 'default') {
+      notifPermissionRequested = true;
+      Notification.requestPermission().catch(() => {});
+    }
+  }
+  document.addEventListener('click', requestNotificationPermissionOnce, { once: true });
 
   window.FlowWorkspace?.registerWidget({
     id: 'health',
@@ -426,14 +414,8 @@
   });
 
   window.FlowHealthCore = {
-    registerTab,
-    switchTab,
-    isTabEnabled,
-    setTabSub,
-    setTabAlert,
-    notify,
-    playSoftCue,
-    isUserInDeepFocus,
+    registerTab, switchTab, isTabEnabled, setTabSub, setTabAlert,
+    notify, playSoftCue, isUserInDeepFocus,
     getPrefs: () => ({ ...prefs })
   };
 })();
