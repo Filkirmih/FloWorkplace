@@ -45,7 +45,19 @@
 
   const directory = new Map();
   const activePeers = new Map();
+  const pendingIce = new Map();
+  let sigStats = { sdpTx: 0, sdpRx: 0, iceTx: 0, iceRx: 0 };
   let onStateChangeCb = null;
+
+  // Убираем лишние заголовки из SDP, чтобы пакет был компактным (< 1.2 КБ) для публичных MQTT-брокеров
+  function compactSdp(sdp) {
+    if (!sdp || typeof sdp !== 'string') return sdp;
+    return sdp
+      .split('\r\n')
+      .filter((l) => l && !l.startsWith('a=extmap:') && !l.startsWith('a=rtpmap:10') && !l.startsWith('a=rtpmap:11') && !l.startsWith('a=rtpmap:12') && !l.startsWith('a=rtpmap:13'))
+      .join('\r\n') + '\r\n';
+  }
+
 
   function loadPrefs() {
     try {
@@ -388,7 +400,11 @@
         const offer = await pc.createOffer();
         offer.sdp = window.FlowVoiceDSP?.transformOpusSdp?.(offer.sdp, getAdaptiveBitrate()) || offer.sdp;
         await pc.setLocalDescription(offer);
-        sendSignal(remoteId, { kind: 'desc', description: pc.localDescription });
+        sigStats.sdpTx += 1;
+        sendSignal(remoteId, {
+          kind: 'desc',
+          description: { type: pc.localDescription.type, sdp: compactSdp(pc.localDescription.sdp) }
+        });
       } catch (e) {
       } finally {
         rec.makingOffer = false;
@@ -396,7 +412,10 @@
     };
 
     pc.onicecandidate = ({ candidate }) => {
-      if (candidate) sendSignal(remoteId, { kind: 'ice', candidate });
+      if (candidate) {
+        sigStats.iceTx += 1;
+        sendSignal(remoteId, { kind: 'ice', candidate });
+      }
     };
 
     pc.ontrack = (ev) => {
@@ -441,6 +460,7 @@
     try { rec.pc?.close(); } catch (e) {}
     window.FlowVoiceDSP?.detachRemoteStream?.(remoteId);
     activePeers.delete(remoteId);
+    pendingIce.delete(remoteId);
 
     // Если в разговоре больше никого не осталось — закрываем звонок и выключаем микрофон
     if (activePeers.size === 0 && activeCallId) {
@@ -530,6 +550,7 @@
 
     if (msg.kind === 'desc' && msg.description) {
       if (!activeCallId) return;
+      sigStats.sdpRx += 1;
       const rec = await getOrCreateActivePeer(remoteId, remoteName);
       if (!rec) return;
       const pc = rec.pc;
@@ -543,21 +564,41 @@
       }
       await pc.setRemoteDescription(desc);
 
+      // Применяем все ICE-кандидаты, которые прилетели до создания соединения
+      const queued = pendingIce.get(remoteId);
+      if (queued && queued.length) {
+        pendingIce.delete(remoteId);
+        for (const cand of queued) {
+          try { await pc.addIceCandidate(cand); } catch (e) {}
+        }
+      }
+
       if (desc.type === 'offer') {
         const answer = await pc.createAnswer();
         answer.sdp = window.FlowVoiceDSP?.transformOpusSdp?.(answer.sdp, getAdaptiveBitrate()) || answer.sdp;
         await pc.setLocalDescription(answer);
-        sendSignal(remoteId, { kind: 'desc', description: pc.localDescription });
+        sigStats.sdpTx += 1;
+        sendSignal(remoteId, {
+          kind: 'desc',
+          description: { type: pc.localDescription.type, sdp: compactSdp(pc.localDescription.sdp) }
+        });
       }
+      emitState();
     } else if (msg.kind === 'ice' && msg.candidate) {
+      sigStats.iceRx += 1;
       const rec = activePeers.get(remoteId);
-      if (rec) {
+      if (rec && rec.pc.remoteDescription) {
         try {
           await rec.pc.addIceCandidate(msg.candidate);
         } catch (err) {
           if (!rec.ignoreOffer) throw err;
         }
+      } else {
+        const list = pendingIce.get(remoteId) || [];
+        list.push(msg.candidate);
+        pendingIce.set(remoteId, list);
       }
+      emitState();
     }
   }
 
@@ -632,6 +673,7 @@
       window.FlowVoiceDSP?.detachRemoteStream?.(id);
     });
     activePeers.clear();
+    pendingIce.clear();
     activeCallId = '';
     callStartedAt = 0;
     releaseLocalMic();
@@ -678,6 +720,7 @@
     return {
       status,
       brokerConnected,
+      sigStats: { ...sigStats },
       errorText,
       myPeerId,
       activeCallId,
