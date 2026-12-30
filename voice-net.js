@@ -10,10 +10,10 @@
   const MAX_ACTIVE_CALL_PEERS = 20;
   const LOBBY_TOPIC = 'flow-workplace/global-lobby/v3';
 
-  // Надёжные публичные MQTT WSS-брокеры (работают без CORS и не режут размер SDP)
+    // Надёжные публичные MQTT WSS-брокеры (работают без CORS и не режут размер SDP)
   const MQTT_BROKERS = [
-    'wss://' + 'broker.emqx.io:8084/mqtt',
-    'wss://' + 'hivemq.com'
+    'wss://broker.emqx.io:8084/mqtt',
+    'wss://broker.hivemq.com:8884/mqtt'
   ];
 
   // Российские и международные STUN-серверы для быстрого прохождения NAT внутри РФ
@@ -21,9 +21,9 @@
     {
       urls: [
         'stun:stun.sipnet.ru:3478',
-        'stun:zadarma.com',
-        'stun:google.com',
-        'stun:google.com'
+        'stun:stun.zadarma.com:3478',
+        'stun:stun.l.google.com:19302',
+        'stun:stun1.l.google.com:19302'
       ]
     }
   ];
