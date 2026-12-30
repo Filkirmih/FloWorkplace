@@ -77,7 +77,7 @@
     if (rtpmapIdx !== -1) {
       if (!hasNack) out.splice(rtpmapIdx + 1, 0, nackLine);
       if (!hasFmtp) {
-        out.splice(rtpmapIdx + 1, 0, `${fmtpPrefix}minptime=10;useinbandfec=1;stereo=1;sprop-stereo=1;maxaveragebitrate=${targetBitrate};usedtx=0`);
+        out.splice(rtpmapIdx + 1, 0, `${fmtpPrefix}minptime=10;useinbandfec=1;stereo=0;sprop-stereo=0;maxaveragebitrate=${targetBitrate};usedtx=0`);
       }
     }
     return out.join('\r\n');
