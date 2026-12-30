@@ -251,12 +251,14 @@
     detachRemoteStream(peerId);
     const ctx = ensureContext();
 
-    // Всегда muted: звук идёт строго через StereoPannerNode в WebAudio без двоения и эха
+    // Держим muted=false, чтобы Chromium декодировал WebRTC-поток, а громкость убираем в 0, когда проснётся WebAudio
     const audioEl = document.createElement('audio');
     audioEl.srcObject = stream;
     audioEl.autoplay = true;
-    audioEl.muted = true;
+    audioEl.muted = false;
+    audioEl.volume = ctx.state === 'running' ? 0 : 1;
     audioEl.play().catch(() => {});
+    ctx.resume().then(() => { audioEl.volume = 0; }).catch(() => {});
 
     const source = ctx.createMediaStreamSource(stream);
 
