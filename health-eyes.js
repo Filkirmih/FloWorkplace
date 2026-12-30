@@ -179,7 +179,12 @@
     let lastWorkerTs = Date.now();
     timerWorker.onmessage = (e) => {
       if (e.data?.type === 'cv_tick') {
-        if (document.hidden && cvActive) detectBackgroundFrame();
+        if (document.hidden && cvActive) {
+          const nowTs = performance.now();
+          if (nowTs - lastBgCvEndTs < 20) return;
+          detectBackgroundFrame();
+          lastBgCvEndTs = performance.now();
+        }
         return;
       }
       if (e.data?.type !== 'tick') return;
@@ -244,10 +249,12 @@
 
       const trackLive = mediaStream?.getVideoTracks?.()[0]?.readyState === 'live';
       if (lastFrameArrivalTs > 0 && Date.now() - lastFrameArrivalTs > 14000 && !cvLoading && !watchdogRestarting) {
-        if (trackLive && !document.hidden) {
-          lastFrameArrivalTs = Date.now();
-        } else {
-          triggerDriverWatchdogRecovery('Поток кадров с камеры завис — перезапуск...');
+        if (!document.hidden) {
+          if (trackLive) {
+            lastFrameArrivalTs = Date.now();
+          } else {
+            triggerDriverWatchdogRecovery('Поток кадров с камеры завис — перезапуск...');
+          }
         }
       }
 
@@ -319,8 +326,7 @@
     }
     syncTimerUI();
   }
-
-  // --- 3. Эскалация напоминаний 20-20-20 ---
+    // --- 3. Эскалация напоминаний 20-20-20 ---
   let toastEl = null;
 
   function triggerBreakDue() {
@@ -419,6 +425,7 @@
     window.FlowHealthCore?.playSoftCue?.();
     syncTimerUI();
   }
+
   // --- 4. Компьютерное зрение: 16 точек на глаз + Blendshapes + защита от поворотов головы ---
   let faceLandmarker = null;
   let landmarkerInitPromise = null;
@@ -426,6 +433,10 @@
   let currentDelegate = 'CPU';
   let cvLoading = false;
   let cvActive = false;
+  let lastBgCvEndTs = 0;
+  let keepAliveCtx = null;
+  let keepAliveOsc = null;
+  let keepAliveGain = null;
   let watchdogRestarting = false;
   let mediaStream = null;
   let lastBgSuccessTs = 0;
@@ -644,6 +655,37 @@
     });
   }
 
+  function startKeepAlive() {
+    if (keepAliveCtx) return;
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      keepAliveCtx = new AudioCtx();
+      keepAliveGain = keepAliveCtx.createGain();
+      keepAliveGain.gain.value = 0.0001;
+      keepAliveOsc = keepAliveCtx.createOscillator();
+      keepAliveOsc.frequency.value = 1;
+      keepAliveOsc.connect(keepAliveGain).connect(keepAliveCtx.destination);
+      keepAliveOsc.start();
+      if (keepAliveCtx.state === 'suspended') {
+        keepAliveCtx.resume().catch(() => {});
+      }
+    } catch (e) {
+      keepAliveCtx = null;
+    }
+  }
+
+  function stopKeepAlive() {
+    try {
+      if (keepAliveOsc) { keepAliveOsc.stop(); keepAliveOsc.disconnect(); }
+      if (keepAliveGain) keepAliveGain.disconnect();
+      if (keepAliveCtx) keepAliveCtx.close();
+    } catch (e) {}
+    keepAliveCtx = null;
+    keepAliveOsc = null;
+    keepAliveGain = null;
+  }
+
   async function initFaceLandmarker() {
     clearTimeout(modelUnloadTimer);
     if (faceLandmarker) return faceLandmarker;
@@ -697,8 +739,7 @@
 
     return landmarkerInitPromise;
   }
-
-  function scheduleModelMemoryCleanup() {
+    function scheduleModelMemoryCleanup() {
     clearTimeout(modelUnloadTimer);
     modelUnloadTimer = setTimeout(() => {
       if (!cvActive && faceLandmarker) {
@@ -939,6 +980,7 @@
     cvActiveSeconds = 0;
     facePresentSecInMinute = 0;
   }
+
   async function triggerDriverWatchdogRecovery(reasonMsg) {
     if (watchdogRestarting || !cvActive) return;
     watchdogRestarting = true;
@@ -1027,6 +1069,7 @@
 
       cvActive = true;
       cvLoading = false;
+      lastBgCvEndTs = 0;
       lastVideoTime = -1;
       closedFrameStreak = 0;
       blinkStartTs = 0;
@@ -1050,6 +1093,7 @@
       measuredFps = 0;
       resetUiCache();
       if (!sessionStartTs) sessionStartTs = Date.now();
+      startKeepAlive();
 
       renderPane();
       const video = paneEl?.querySelector('#fwe-video');
@@ -1112,7 +1156,9 @@
     downLookStartTs = 0;
     darkFrameStreak = 0;
     lastFrameArrivalTs = 0;
+    lastBgCvEndTs = 0;
     isCurrentlyBlinking = false;
+    stopKeepAlive();
     stopCameraTracks();
     timerWorker?.postMessage({ cmd: 'cv_stop' });
     scheduleModelMemoryCleanup();
@@ -1282,8 +1328,7 @@
       }
     }
   }
-
-  function drawBlinkChart() {
+    function drawBlinkChart() {
     const canvas = paneEl?.querySelector('#fwe-chart');
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
@@ -1504,7 +1549,7 @@
       if (wave < 0.35) return 'Фокус ВДАЛЬ — всматривайтесь в далёкую точку в глубине';
       return 'Плавный переход фокусировки...';
     }
-    return 'Пальминг: закройте глаза тёплыми ладонями и расслабьтесь 🤲';
+    return 'Палминг: закройте глаза тёплыми ладонями и расслабьтесь 🤲';
   }
 
   function updateExerciseOverlayText() {
@@ -1736,7 +1781,19 @@
 
   navigator.mediaDevices?.addEventListener?.('devicechange', async () => { await refreshVideoDevices(mediaStream); if (paneEl && !document.hidden) renderPane(); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && (exerciseRunning || fsModal)) stopExercise(false); });
+  document.addEventListener('click', () => {
+    if (keepAliveCtx && keepAliveCtx.state === 'suspended') keepAliveCtx.resume().catch(() => {});
+  });
   document.addEventListener('visibilitychange', () => {
+    if (cvActive) {
+      if (document.hidden) {
+        startKeepAlive();
+      } else {
+        if (keepAliveCtx && keepAliveCtx.state === 'suspended') keepAliveCtx.resume().catch(() => {});
+        const vid = paneEl?.querySelector('#fwe-video');
+        if (vid && vid.paused) vid.play().catch(() => {});
+      }
+    }
     if (!document.hidden) {
       if (wasHiddenAtBreak && timerPhase === 'breaking') wasHiddenAtBreak = false;
       updateLiveCvMetrics(true); syncTimerUI(); drawBlinkChart(); redrawMiniCanvas();
@@ -1744,6 +1801,7 @@
   });
   window.addEventListener('beforeunload', () => {
     flushPartialMinute();
+    stopKeepAlive();
     stopCameraTracks();
     if (faceLandmarker) { try { faceLandmarker.close(); } catch (e) {} }
     if (timerWorker) { timerWorker.postMessage({ cmd: 'stop' }); timerWorker.terminate(); }
