@@ -163,7 +163,7 @@
         sampleRate: 48000,
         echoCancellation: true,
         // В Standard и Max отключаем агрессивный браузерный NS, чтобы сохранить грудной низ голоса
-        noiseSuppression: activeProfile === 'eco',
+        noiseSuppression: profile === 'eco',
         autoGainControl: false
       },
       video: false
@@ -191,20 +191,46 @@
     destNode.channelCount = 2;
 
     micSourceNode.connect(hpFilter);
-    hpFilter.connect(workletNode);
 
-    // Подключаем автопилот тёплого и близкого звука (voice-aqc.js)
-    const aqcSession = window.FlowVoiceAQC?.createChain?.(ctx, micSourceNode, activeProfile);
-    if (aqcSession) {
-      workletNode.connect(aqcSession.inputNode);
-      aqcSession.outputNode.connect(compNode);
-    } else {
-      workletNode.connect(compNode);
-    }
-    compNode.connect(destNode);
-        workletNode.connect(postGainNode);
+    // Этап 2: Подключаем AudioWorklet + автопилот тёплого звука (voice-aqc.js)
+    const aqcSession = window.FlowVoiceAQC?.createChain?.(ctx, micSourceNode, profile);
+
+    if (await ensureAudioWorklet(ctx)) {
+      try {
+        workletNode = new AudioWorkletNode(ctx, 'aware-denoiser-processor');
+        workletNode.port.postMessage({ mode: profile === 'eco' ? 'bypass' : profile });
+        hpFilter.connect(workletNode);
+        if (aqcSession) {
+          workletNode.connect(aqcSession.inputNode);
+          aqcSession.outputNode.connect(postGainNode);
+        } else {
+          workletNode.connect(postGainNode);
+        }
         activeTier = profile;
       } catch (e) {
+        if (aqcSession) {
+          hpFilter.connect(aqcSession.inputNode);
+          aqcSession.outputNode.connect(postGainNode);
+        } else {
+          hpFilter.connect(postGainNode);
+        }
+        activeTier = 'eco';
+      }
+    } else {
+      if (aqcSession) {
+        hpFilter.connect(aqcSession.inputNode);
+        aqcSession.outputNode.connect(postGainNode);
+      } else {
+        hpFilter.connect(postGainNode);
+      }
+      activeTier = 'eco';
+    }
+
+    postGainNode.connect(limiter);
+    limiter.connect(destNode);
+    processedStream = destNode.stream;
+    return processedStream;
+  } catch (e) {
         // Fallback на браузерный контур
         hpFilter.connect(postGainNode);
         activeTier = 'eco';
@@ -467,6 +493,7 @@
     playKnockKnock,
     onTelemetry: (fn) => { onTelemetryCb = fn; },
     getDiagnostics: () => ({
+      overlapActive: remotePeers.size === 2 && [...remotePeers.values()].filter((p) => p.speaking).length === 2,
       profile,
       activeTier,
       micMuted,
