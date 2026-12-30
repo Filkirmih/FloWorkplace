@@ -486,12 +486,14 @@
     defaultSpan: 1,
     defaultVisible: true,
     minHeight: 140,
-    mount(container, card, foot) {
-      injectStyles();
-      bodyEl = container;
-      footEl = foot || null;
-      render();
-    },
+ mount(container, card, foot) {
+   injectStyles();
+   bodyEl = container;
+   footEl = foot || null;
+   window.FlowVoiceNet?.onStateChange?.(() => render());
+   window.FlowVoiceDSP?.onTelemetry?.((t) => { latestTelemetry = t; updateLivePanUI(); });
+   render();
+ },
     onToggle(isVisible) {
       if (!isVisible) window.FlowVoiceNet?.goOffline?.();
     }
