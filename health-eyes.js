@@ -444,6 +444,7 @@
   let videoDevices = [];
   let rafId = 0;
   let vfcId = 0;
+  let vfcVideo = null;
   let lastVideoTime = -1;
   let measuredFps = 0;
   let fpsFrameCounter = 0;
@@ -1162,14 +1163,9 @@
     }
   }
 
-  function stopCameraTracks() {
-    cancelAnimationFrame(rafId);
-    rafId = 0;
+    function stopCameraTracks() {
+    stopHardwareFrameLoop();
     const video = paneEl?.querySelector('#fwe-video');
-    if (video && vfcId && typeof video.cancelVideoFrameCallback === 'function') {
-      try { video.cancelVideoFrameCallback(vfcId); } catch (e) {}
-    }
-    vfcId = 0;
     if (mediaStream) {
       mediaStream.getTracks().forEach((t) => { t.onended = null; t.stop(); });
       mediaStream = null;
@@ -1252,12 +1248,23 @@
     }
   }
 
+    function stopHardwareFrameLoop() {
+    if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+    if (vfcVideo && vfcId && typeof vfcVideo.cancelVideoFrameCallback === 'function') {
+      try { vfcVideo.cancelVideoFrameCallback(vfcId); } catch (e) {}
+    }
+    vfcId = 0;
+    vfcVideo = null;
+  }
+
   function scheduleHardwareFrameLoop() {
     if (!cvActive) return;
+    stopHardwareFrameLoop();
     const video = paneEl?.querySelector('#fwe-video');
     let lastInferMs = 0;
 
     if (video && typeof video.requestVideoFrameCallback === 'function') {
+      vfcVideo = video;
       const onVideoFrame = (nowMs) => {
         if (!cvActive) return;
         const inVoiceCall = Boolean(window.FlowVoiceNet?.getState?.().inCall);
@@ -1793,9 +1800,14 @@
     miniCtx = miniCanvas ? miniCanvas.getContext('2d') : null;
     updateExerciseOverlayText();
     requestAnimationFrame(redrawMiniCanvas);
-    if (cvActive && mediaStream) {
+        if (cvActive && mediaStream) {
       const vid = paneEl.querySelector('#fwe-video');
-      if (vid && vid.srcObject !== mediaStream) { vid.srcObject = mediaStream; vid.play().catch(() => {}); }
+      if (vid) {
+        if (vid.srcObject !== mediaStream) vid.srcObject = mediaStream;
+        vid.play().catch(() => {});
+        lastVideoTime = -1;
+        scheduleHardwareFrameLoop();
+      }
     }
     const camSel = paneEl.querySelector('#fwe-cam-select');
     if (camSel) camSel.onchange = (e) => { state.selectedDeviceId = e.target.value; saveState(); startCameraTracking(state.selectedDeviceId); };
