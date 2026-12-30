@@ -61,8 +61,8 @@
           const [k, v] = p.split('=');
           if (k) map.set(k.toLowerCase(), v ?? '');
         });
-        map.set('stereo', '1');
-        map.set('sprop-stereo', '1');
+        map.set('stereo', '0');
+        map.set('sprop-stereo', '0');
         map.set('maxaveragebitrate', String(targetBitrate));
         map.set('usedtx', '0');
         map.set('cbr', '0');
@@ -229,6 +229,9 @@
       rawMicStream = null;
     }
     processedStream = null;
+    if (ac && ac.state === 'running' && remotePeers.size === 0) {
+      ac.suspend().catch(() => {});
+    }
   }
 
   function setMicMuted(muted) {
