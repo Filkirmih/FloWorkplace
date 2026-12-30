@@ -1414,16 +1414,7 @@
     }
   }
 
-  function stopHardwareFrameLoop() {
-    if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
-    if (vfcVideo && vfcId && typeof vfcVideo.cancelVideoFrameCallback === 'function') {
-      try { vfcVideo.cancelVideoFrameCallback(vfcId); } catch (e) {}
-    }
-    vfcId = 0;
-    vfcVideo = null;
-  }
-
-    let cvLoopTimer = 0;
+  let cvLoopTimer = 0;
 
   function stopHardwareFrameLoop() {
     if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
@@ -1946,6 +1937,15 @@
         <div class="fwe-kpi"><span class="fwe-kpi-val" data-role="bpm-val">${getAverageBpm()}/м</span><span class="fwe-kpi-lbl">Частота</span></div>
         <div class="fwe-kpi"><span class="fwe-kpi-val" data-role="2020-val" style="color:#8ce0b3">${fmtMinSec(workRemainingSec)}</span><span class="fwe-kpi-lbl">До 20-20-20</span></div>
       </div>
+            <div class="fwe-norm-bar">
+        <button type="button" class="fw-h-pill-btn ${isAutoNorm ? 'on' : ''}" id="fwe-norm-mode">${isAutoNorm ? '🎯 От своей нормы' : '📏 Фикс. порог'}</button>
+        <div class="fwe-step-grp">
+          <span>${hasPersonal ? `Норма ~${Math.round(state.personalBaselineBpm)} →` : isAutoNorm ? `Сбор (${state.personalSamplesCount}/2м) ·` : 'Порог:'}</span>
+          <button type="button" class="fwe-step-btn" id="fwe-norm-dec">−</button>
+          <strong style="color:var(--text);min-width:32px;text-align:center">${activeThresh}/м</strong>
+          <button type="button" class="fwe-step-btn" id="fwe-norm-inc">+</button>
+        </div>
+      </div>
       <div class="fwe-norm-bar">
         <span>Чувствительность век (EAR):</span>
         <div class="fwe-step-grp">
@@ -1953,6 +1953,7 @@
           <strong style="color:var(--text);min-width:40px;text-align:center">${Math.round((state.sensitivity || 0.91) * 100)}%</strong>
           <button type="button" class="fwe-step-btn" id="fwe-sens-inc" title="Более чувствительно (ловит даже быстрые/неполные моргания)">+</button>
         </div>
+      </div>
       </div>
       </div>
       <div class="fwe-chart-box"><div class="fwe-chart-hdr"><span>Частота моргания (порог: ${activeThresh}/мин)</span><span>Перерывов: ${state.breaksCompleted}</span></div><canvas id="fwe-chart"></canvas></div>
