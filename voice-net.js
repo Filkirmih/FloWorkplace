@@ -16,10 +16,11 @@
     {
       urls: [
         'stun:62.84.119.117:3478',
+        'turn:62.84.119.117:3478?transport=udp',
         'turn:62.84.119.117:443?transport=tcp',
-        'turn:62.84.119.117:3478?transport=tcp',
-        'turn:62.84.119.117:3478?transport=udp'
+        'turn:62.84.119.117:3478?transport=tcp'
       ],
+      
       username: 'flowuser',
       credential: 'FlowTurn2026'
     }
