@@ -16,14 +16,24 @@
     'wss://broker.hivemq.com:8884/mqtt'
   ];
 
-  // Российские STUN + открытые TURN (порты 80/443 TCP для пробития строгого NAT и мобильных сетей в РФ)
+  // Российские STUN + пул публичных TURN-серверов (порты 80/443 TCP для обхода ограничений NAT)
   const DEFAULT_ICE_SERVERS = [
     {
       urls: [
         'stun:stun.sipnet.ru:3478',
         'stun:stun.zadarma.com:3478',
-        'stun:stun.l.google.com:19302'
+        'stun:stun.l.google.com:19302',
+        'stun:freestun.net:3478'
       ]
+    },
+    {
+      urls: [
+        'turn:freestun.net:3478',
+        'turn:freestun.net:3478?transport=tcp',
+        'turn:freestun.net:443?transport=tcp'
+      ],
+      username: 'free',
+      credential: 'free'
     },
     {
       urls: [
@@ -356,7 +366,7 @@
 
     const pc = new RTCPeerConnection({
       iceServers: DEFAULT_ICE_SERVERS,
-      iceCandidatePoolSize: 2
+      iceCandidatePoolSize: 4
     });
 
     const polite = myPeerId.localeCompare(remoteId) < 0;
