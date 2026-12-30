@@ -163,7 +163,7 @@
           secId = setInterval(() => { self.postMessage({ type: 'tick', now: Date.now() }); }, 1000);
         } else if (cmd === 'cv_start') {
           if (cvId) clearInterval(cvId);
-          cvId = setInterval(() => { self.postMessage({ type: 'cv_tick' }); }, 100);
+          cvId = setInterval(() => { self.postMessage({ type: 'cv_tick' }); }, 80);
         } else if (cmd === 'cv_stop') {
           if (cvId) { clearInterval(cvId); cvId = null; }
         } else if (cmd === 'stop') {
