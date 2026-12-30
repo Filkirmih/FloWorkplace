@@ -162,8 +162,9 @@
         channelCount: 1,
         sampleRate: 48000,
         echoCancellation: true,
-        noiseSuppression: profile === 'eco',
-        autoGainControl: !useCustomPost
+        // В Standard и Max отключаем агрессивный браузерный NS, чтобы сохранить грудной низ голоса
+        noiseSuppression: activeProfile === 'eco',
+        autoGainControl: false
       },
       video: false
     });
@@ -190,13 +191,17 @@
     destNode.channelCount = 2;
 
     micSourceNode.connect(hpFilter);
+    hpFilter.connect(workletNode);
 
-    const canWorklet = useCustomPost && (await ensureAudioWorklet(ctx));
-    if (canWorklet) {
-      try {
-        workletNode = new AudioWorkletNode(ctx, 'aware-denoiser-processor');
-        workletNode.port.postMessage({ mode: profile });
-        hpFilter.connect(workletNode);
+    // Подключаем автопилот тёплого и близкого звука (voice-aqc.js)
+    const aqcSession = window.FlowVoiceAQC?.createChain?.(ctx, micSourceNode, activeProfile);
+    if (aqcSession) {
+      workletNode.connect(aqcSession.inputNode);
+      aqcSession.outputNode.connect(compNode);
+    } else {
+      workletNode.connect(compNode);
+    }
+    compNode.connect(destNode);
         workletNode.connect(postGainNode);
         activeTier = profile;
       } catch (e) {
@@ -216,6 +221,7 @@
   }
 
   function stopLocalMic() {
+  window.FlowVoiceAQC?.dispose?.();
     if (workletNode) {
       try { workletNode.disconnect(); } catch (e) {}
       workletNode = null;
