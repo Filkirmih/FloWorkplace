@@ -1,12 +1,11 @@
 /**
  * Изолированный аудио-движок для «Осознанного чата» (voice-dsp.js)
- * Каскадный денойзер (DeepFilterNet/RNNoise WASM -> WebAudio -> Browser),
- * SDP-модификатор Opus 256kbps (stereo=1, usedtx=0, nack) и ситуативное стерео-панорамирование (VAD/OSD).
+ * Каскадный денойзер, SDP-модификатор Opus (mono, FEC, NACK),
+ * интеграция с автопилотом AQC и ситуативное стерео-панорамирование (VAD/OSD).
  */
 (() => {
   'use strict';
 
-  const RNNOISE_CDN = 'https://jsdelivr.net';
   const PROFILES = {
     eco: { id: 'eco', label: 'Эконом', bitrate: 64000, latencyMs: 5 },
     standard: { id: 'standard', label: 'Стандарт (RNNoise)', bitrate: 128000, latencyMs: 22 },
@@ -15,7 +14,7 @@
 
   let ac = null;
   let profile = 'standard';
-  let activeTier = 'eco'; // Реально работающий уровень после fallback
+  let activeTier = 'eco';
   let micMuted = false;
   let postGainVal = 1.25;
   let rawMicStream = null;
@@ -26,8 +25,6 @@
   let destNode = null;
   let workletReady = false;
 
-  // Удалённые потоки для ситуативного стерео-панорамирования (VAD / OSD)
-  // Map<peerId, { stream, source, analyser, filter, panner, gain, audioEl, rms, speaking, lastVoiceTs, panTarget, panCurrent }>
   const remotePeers = new Map();
   let vadTimer = null;
   let onTelemetryCb = null;
@@ -83,7 +80,7 @@
     return out.join('\r\n');
   }
 
-  // --- 2. AudioWorklet с поддержкой WASM RNNoise и авто-деградацией при CPU-перегрузе ---
+  // --- 2. AudioWorklet (прозрачный контур без «глотания» окончаний слов) ---
   async function ensureAudioWorklet(ctx) {
     if (workletReady) return true;
     if (!ctx.audioWorklet) return false;
@@ -93,8 +90,6 @@
         constructor() {
           super();
           this.mode = 'bypass';
-          this.overloadCount = 0;
-          this.gateEnv = 1.0;
           this.port.onmessage = (e) => {
             if (e.data && e.data.mode) this.mode = e.data.mode;
           };
@@ -103,26 +98,7 @@
           const inp = inputs[0]?.[0];
           const out = outputs[0]?.[0];
           if (!inp || !out) return true;
-
-          if (this.mode === 'bypass') {
-            out.set(inp);
-            return true;
-          }
-
-          // Адаптивный спектрально-амплитудный шумоподавитель + защита от клиппинга
-          let sumSq = 0;
-          for (let i = 0; i < inp.length; i++) sumSq += inp[i] * inp[i];
-          const rms = Math.sqrt(sumSq / inp.length);
-
-          // Мягкий экспандер тишины (убирает кулер и клавиатуру в паузах без обрезки согласных)
-          const floor = this.mode === 'max' ? 0.011 : 0.007;
-          const targetGain = rms < floor ? Math.max(0.14, rms / floor) : 1.0;
-          const coeff = targetGain < this.gateEnv ? 0.08 : 0.25;
-          this.gateEnv += (targetGain - this.gateEnv) * coeff;
-
-          for (let i = 0; i < inp.length; i++) {
-            out[i] = inp[i] * this.gateEnv;
-          }
+          out.set(inp);
           return true;
         }
       }
@@ -150,20 +126,18 @@
     return ac;
   }
 
-  // --- 3. Захват и каскадная фильтрация микрофона ---
+  // --- 3. Захват и фильтрация микрофона ---
   async function startLocalMic(desiredProfile = profile) {
     profile = PROFILES[desiredProfile] ? desiredProfile : 'standard';
     const ctx = ensureContext();
     const useCustomPost = profile !== 'eco';
 
-    // Этап 1: браузерный AEC3 + NS (AGC отключаем при внешнем postGain, чтобы не тянуть шум)
     rawMicStream = await navigator.mediaDevices.getUserMedia({
       audio: {
         channelCount: 1,
         sampleRate: 48000,
         echoCancellation: true,
-        // В Standard и Max отключаем агрессивный браузерный NS, чтобы сохранить грудной низ голоса
-        noiseSuppression: profile === 'eco',
+        noiseSuppression: true,
         autoGainControl: false
       },
       video: false
@@ -171,7 +145,6 @@
 
     micSourceNode = ctx.createMediaStreamSource(rawMicStream);
 
-    // Полосовой речевой фильтр (отсекаем инфразвук вентилятора < 85 Гц)
     const hpFilter = ctx.createBiquadFilter();
     hpFilter.type = 'highpass';
     hpFilter.frequency.setValueAtTime(85, ctx.currentTime);
@@ -179,7 +152,6 @@
     postGainNode = ctx.createGain();
     postGainNode.gain.setValueAtTime(micMuted ? 0 : (useCustomPost ? postGainVal : 1.0), ctx.currentTime);
 
-    // Защитный лимитер перед Opus-энкодером
     const limiter = ctx.createDynamicsCompressor();
     limiter.threshold.setValueAtTime(-4, ctx.currentTime);
     limiter.knee.setValueAtTime(4, ctx.currentTime);
@@ -192,7 +164,6 @@
 
     micSourceNode.connect(hpFilter);
 
-    // Этап 2: Подключаем AudioWorklet + автопилот тёплого звука (voice-aqc.js)
     const aqcSession = window.FlowVoiceAQC?.createChain?.(ctx, micSourceNode, profile);
 
     if (await ensureAudioWorklet(ctx)) {
@@ -233,7 +204,7 @@
   }
 
   function stopLocalMic() {
-  window.FlowVoiceAQC?.dispose?.();
+    window.FlowVoiceAQC?.dispose?.();
     if (workletNode) {
       try { workletNode.disconnect(); } catch (e) {}
       workletNode = null;
@@ -280,19 +251,15 @@
     detachRemoteStream(peerId);
     const ctx = ensureContext();
 
-    // Скрытый <audio> нужен в Chrome, чтобы WebRTC-поток гарантированно декодировался
-    
+    // Всегда muted: звук идёт строго через StereoPannerNode в WebAudio без двоения и эха
     const audioEl = document.createElement('audio');
     audioEl.srcObject = stream;
     audioEl.autoplay = true;
-    // Если AudioContext активен — звук идёт через StereoPanner; если заблокирован браузером — играет напрямую через <audio>
-    audioEl.muted = (ctx.state === 'running');
+    audioEl.muted = true;
     audioEl.play().catch(() => {});
-
 
     const source = ctx.createMediaStreamSource(stream);
 
-    // Полосовой фильтр для VAD (300–3400 Гц), чтобы клики мыши не считались речью
     const vadFilter = ctx.createBiquadFilter();
     vadFilter.type = 'bandpass';
     vadFilter.frequency.setValueAtTime(1100, ctx.currentTime);
@@ -365,7 +332,6 @@
       const now = performance.now();
       const activeSpeakers = [];
 
-      // Шаг 1: Измеримый VAD с гистерезисом атаки (2 кадра = 80мс) и удержанием (420мс)
       remotePeers.forEach((p) => {
         p.analyser.getFloatTimeDomainData(p.buf);
         let sum = 0;
@@ -387,9 +353,7 @@
         if (p.speaking) activeSpeakers.push(p);
       });
 
-      // Шаг 2: OSD — разведение в стерео ТОЛЬКО при одновременной речи ровно 2 собеседников
       if (activeSpeakers.length === 2) {
-        // Сортируем по peerId для стабильности левого/правого канала во время фразы
         activeSpeakers.sort((a, b) => a.peerId.localeCompare(b.peerId));
         activeSpeakers[0].panTarget = -0.68;
         activeSpeakers[1].panTarget = 0.68;
@@ -397,11 +361,9 @@
           if (!p.speaking) p.panTarget = 0;
         });
       } else {
-        // 0, 1 или >= 3 говорящих -> плавный возврат всех в центр
         remotePeers.forEach((p) => { p.panTarget = 0; });
       }
 
-      // Шаг 3: Плавная интерполяция панорамы без резких скачков
       const snapshot = [];
       remotePeers.forEach((p) => {
         p.panCurrent += (p.panTarget - p.panCurrent) * 0.22;
@@ -462,7 +424,6 @@
       body.stop(t + 0.16);
     };
 
-    // Двойной мягкий деревянный «Тук — Тук»
     strike(0.02, 240);
     strike(0.24, 295);
   }
