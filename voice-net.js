@@ -1,7 +1,7 @@
 /**
- * Сетевой модуль «Осознанного чата» (voice-net.js) — Часть 1/2
- * Прямая сигнализация через собственный WSS-сервер в Москве (wss://62-84-119-117.sslip.io:8443/ws)
- * + локальный BroadcastChannel + московский TURN 62.84.119.117 + буфер ранних ICE-кандидатов.
+ * Сетевой модуль «Осознанного чата» (voice-net.js)
+ * Прямая сигнализация через WSS-сервер в Москве (wss://62-84-119-117.sslip.io:8443/ws),
+ * приоритет быстрого UDP TURN 62.84.119.117, авто-восстановление при скачках сети (restartIce, макс. 2 попытки).
  */
 (() => {
   'use strict';
@@ -11,7 +11,6 @@
   const LOBBY_ROOM = 'flow-workplace-lobby';
   const DEFAULT_SIGNAL_WSS = 'wss://' + '62-84-119-117.sslip.io:8443/ws';
 
-  // Собственный TURN/STUN-сервер в Москве (Yandex Cloud)
   const DEFAULT_ICE_SERVERS = [
     {
       urls: [
@@ -20,14 +19,13 @@
         'turn:62.84.119.117:443?transport=tcp',
         'turn:62.84.119.117:3478?transport=tcp'
       ],
-      
       username: 'flowuser',
       credential: 'FlowTurn2026'
     }
   ];
 
   let prefs = loadPrefs();
-  let status = 'offline'; // 'offline' | 'connecting' | 'online' | 'error'
+  let status = 'offline';
   let errorText = '';
   let myPeerId = 'fw_' + Math.random().toString(36).slice(2, 10);
   let activeCallId = '';
@@ -48,10 +46,6 @@
   const pendingIce = new Map();
   let sigStats = { sdpTx: 0, sdpRx: 0, iceTx: 0, iceRx: 0 };
   let onStateChangeCb = null;
-
-  function compactSdp(sdp) {
-    return sdp;
-  }
 
   function loadPrefs() {
     try {
@@ -85,7 +79,7 @@
     return Math.min(base, 40000);
   }
 
-  // --- 1. Шина присутствия и сигнализации через собственный WSS в Москве ---
+  // --- 1. Шина присутствия и сигнализации ---
   function sendSignal(targetId, payload) {
     const msg = {
       v: 4,
@@ -104,7 +98,6 @@
 
     if (sigWs && sigWs.readyState === WebSocket.OPEN && sigReady) {
       try {
-        // Оборачиваем в формат ретранслятора /opt/flow-signal/server.js
         sigWs.send(JSON.stringify({
           type: 'message',
           room: LOBBY_ROOM,
@@ -127,7 +120,6 @@
 
       ws.onopen = () => {
         sigRetryMs = 1500;
-        // Входим в комнату лобби на сервере сигнализации
         ws.send(JSON.stringify({ type: 'join', room: LOBBY_ROOM, peerId: myPeerId }));
         sigReady = true;
         if (status === 'connecting') {
@@ -148,7 +140,6 @@
         if (typeof ev.data !== 'string') return;
         try {
           const pkt = JSON.parse(ev.data);
-          // Сервер может прислать либо обёртку { type: 'message', data: {...} }, либо напрямую наш объект
           const inner = (pkt && pkt.data && typeof pkt.data === 'object') ? pkt.data : pkt;
           if (inner && inner.lobby === LOBBY_ROOM) {
             handleIncomingSignal(inner);
@@ -197,7 +188,7 @@
       let changed = false;
 
       directory.forEach((user, id) => {
-        if (now - user.lastSeen > 18000) {
+        if (now - user.lastSeen > 22000) {
           directory.delete(id);
           removeActivePeer(id);
           changed = true;
@@ -214,7 +205,7 @@
 
       if (changed) emitState();
       sendSignal('*', { kind: 'presence' });
-    }, 4000);
+    }, 4500);
   }
 
   function stopSignaling() {
@@ -260,7 +251,8 @@
     window.FlowVoiceDSP?.stopLocalMic?.();
     localStream = null;
   }
-  // --- 3. WebRTC P2P Mesh через московский TURN ---
+
+  // --- 3. WebRTC P2P Mesh с мягким авто-переподключением ---
   async function getOrCreateActivePeer(remoteId, remoteName) {
     if (activePeers.has(remoteId)) {
       const ex = activePeers.get(remoteId);
@@ -291,7 +283,9 @@
       iceState: 'checking',
       polite,
       makingOffer: false,
-      ignoreOffer: false
+      ignoreOffer: false,
+      reconnectAttempts: 0,
+      restartTimer: null
     };
     activePeers.set(remoteId, rec);
 
@@ -308,22 +302,24 @@
       pc.ondatachannel = (ev) => bindDataChannel(rec, ev.channel);
     }
 
-    pc.onnegotiationneeded = async () => {
+    const triggerOffer = async (iceRestart = false) => {
       try {
         rec.makingOffer = true;
-        const offer = await pc.createOffer();
+        const offer = await pc.createOffer(iceRestart ? { iceRestart: true } : undefined);
         offer.sdp = window.FlowVoiceDSP?.transformOpusSdp?.(offer.sdp, getAdaptiveBitrate()) || offer.sdp;
         await pc.setLocalDescription(offer);
         sigStats.sdpTx += 1;
         sendSignal(remoteId, {
           kind: 'desc',
-          description: { type: pc.localDescription.type, sdp: compactSdp(pc.localDescription.sdp) }
+          description: { type: pc.localDescription.type, sdp: pc.localDescription.sdp }
         });
       } catch (e) {
       } finally {
         rec.makingOffer = false;
       }
     };
+
+    pc.onnegotiationneeded = () => triggerOffer(false);
 
     pc.onicecandidate = ({ candidate }) => {
       if (candidate) {
@@ -339,19 +335,49 @@
     };
 
     pc.oniceconnectionstatechange = () => {
-      rec.iceState = pc.iceConnectionState;
-      if (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') {
+      const st = pc.iceConnectionState;
+      rec.iceState = st;
+
+      if (st === 'connected' || st === 'completed') {
+        clearTimeout(rec.restartTimer);
+        rec.restartTimer = null;
+        rec.reconnectAttempts = 0;
         errorText = '';
+        emitState();
+        return;
       }
-      emitState();
-      if (pc.iceConnectionState === 'failed' || pc.iceConnectionState === 'closed') {
-        if (pc.iceConnectionState === 'failed') {
-          errorText = `Сбой канала до ${rec.name}. Нажмите на имя для повторного подключения.`;
+
+      if (st === 'disconnected') {
+        // Если сеть просела более чем на 2 секунды — мягко перезапускаем ICE (макс. 2 попытки)
+        clearTimeout(rec.restartTimer);
+        rec.restartTimer = setTimeout(() => {
+          if (activePeers.has(remoteId) && pc.iceConnectionState === 'disconnected' && rec.reconnectAttempts < 2) {
+            rec.reconnectAttempts += 1;
+            if (!polite) triggerOffer(true);
+            else sendSignal(remoteId, { kind: 'need_restart' });
+          }
+        }, 2000);
+        emitState();
+        return;
+      }
+
+      if (st === 'failed' || st === 'closed') {
+        clearTimeout(rec.restartTimer);
+        if (st === 'failed' && rec.reconnectAttempts < 2) {
+          rec.reconnectAttempts += 1;
+          if (!polite) triggerOffer(true);
+          else sendSignal(remoteId, { kind: 'need_restart' });
+          emitState();
+          return;
+        }
+        if (st === 'failed') {
+          errorText = `Связь с ${rec.name} прервана. Нажмите на имя для повторного вызова.`;
         }
         removeActivePeer(remoteId);
       }
     };
 
+    rec.triggerOffer = triggerOffer;
     syncAllBitrates();
     emitState();
     return rec;
@@ -370,6 +396,7 @@
   function removeActivePeer(remoteId) {
     const rec = activePeers.get(remoteId);
     if (!rec) return;
+    clearTimeout(rec.restartTimer);
     try { rec.dc?.close(); } catch (e) {}
     try { rec.pc?.close(); } catch (e) {}
     window.FlowVoiceDSP?.detachRemoteStream?.(remoteId);
@@ -430,6 +457,12 @@
       sendSignal(remoteId, { kind: 'presence' });
     }
     emitState();
+
+    if (msg.kind === 'need_restart') {
+      const rec = activePeers.get(remoteId);
+      if (rec && !rec.polite && rec.triggerOffer) rec.triggerOffer(true);
+      return;
+    }
 
     if (msg.kind === 'knock_join' && msg.callId) {
       const isForMe = msg.to === myPeerId;
@@ -492,7 +525,7 @@
         sigStats.sdpTx += 1;
         sendSignal(remoteId, {
           kind: 'desc',
-          description: { type: pc.localDescription.type, sdp: compactSdp(pc.localDescription.sdp) }
+          description: { type: pc.localDescription.type, sdp: pc.localDescription.sdp }
         });
       }
       emitState();
@@ -547,11 +580,7 @@
     try {
       await ensureLocalMic();
     } catch (err) {
-      errorText = err?.name === 'NotAllowedError'
-        ? 'Разрешите доступ к микрофону в браузере для голосового вызова.'
-        : (err?.message || 'Не удалось включить микрофон.');
-      emitState();
-      return;
+      errorText = 'Микрофон не найден или заблокирован — подключено в режиме прослушивания.';
     }
 
     if (!activeCallId) {
@@ -579,6 +608,7 @@
     sendSignal('*', { kind: 'hangup', callId: activeCallId });
     [...activePeers.keys()].forEach((id) => {
       const rec = activePeers.get(id);
+      clearTimeout(rec?.restartTimer);
       try { rec?.dc?.close(); } catch (e) {}
       try { rec?.pc?.close(); } catch (e) {}
       window.FlowVoiceDSP?.detachRemoteStream?.(id);
