@@ -194,11 +194,16 @@
       }
     });
 
-      if (dbgEl && debugOpen) {
+    if (dbgEl && debugOpen) {
       const netSt = window.FlowVoiceNet?.getState?.();
+      const aqc = window.FlowVoiceAQC?.getTelemetry?.();
       const iceSummary = (netSt?.activePeers || []).map((p) => `${p.name}[${p.iceState}]`).join(', ') || 'нет';
+      const aqcLine = aqc?.active
+        ? `AQC: ${aqc.modeLabel} · Тепло ${aqc.lowGainDb >= 0 ? '+' : ''}${aqc.lowGainDb}дБ · SNR ${aqc.snrDb}дБ`
+        : 'AQC: ожидание микрофона';
       const lines = [
-        `Брокер: ${netSt?.brokerConnected ? 'WSS OK' : 'Поиск...'} (SDP ${netSt?.sigStats?.sdpTx || 0}/${netSt?.sigStats?.sdpRx || 0}, ICE ${netSt?.sigStats?.iceTx || 0}/${netSt?.sigStats?.iceRx || 0}) · ICE: ${iceSummary}`,
+        `Брокер: ${netSt?.brokerConnected ? 'WSS OK' : 'Поиск...'} · ICE: ${iceSummary}`,
+        aqcLine,
         `DSP: ${t.profile} (активен: ${t.activeTier}) · Opus ${Math.round(t.bitrate / 1000)}kbps`,
         `OSD: говорящих=${t.activeSpeakersCount} · стерео=${t.overlapActive ? 'ON (±68%)' : 'CENTER'}`,
         ...t.peers.map((p) => `• ${p.name}: rms=${p.rms.toFixed(3)} vad=${p.speaking ? 1 : 0} pan=${p.pan}`)
