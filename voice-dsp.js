@@ -1,7 +1,7 @@
 /**
  * Изолированный аудио-движок для «Осознанного чата» (voice-dsp.js)
  * Каскадный денойзер, SDP-модификатор Opus (mono, FEC, NACK),
- * интеграция с автопилотом AQC и ситуативное стерео-панорамирование (VAD/OSD).
+ * интеграция с автопилотом AQC и ситуативное стерео-панорамирование (VAD/OSD) без DOM-элементов.
  */
 (() => {
   'use strict';
@@ -246,19 +246,10 @@
     }
   }
 
-  // --- 4. «Осознанный чат»: VAD / OSD и ситуативное стерео-панорамирование ---
+  // --- 4. «Осознанный чат»: прямой Web Audio приём без <audio> и утечек памяти ---
   function attachRemoteStream(peerId, stream, meta = {}) {
     detachRemoteStream(peerId);
     const ctx = ensureContext();
-
-    // Держим muted=false, чтобы Chromium декодировал WebRTC-поток, а громкость убираем в 0, когда проснётся WebAudio
-    const audioEl = document.createElement('audio');
-    audioEl.srcObject = stream;
-    audioEl.autoplay = true;
-    audioEl.muted = false;
-    audioEl.volume = ctx.state === 'running' ? 0 : 1;
-    audioEl.play().catch(() => {});
-    ctx.resume().then(() => { audioEl.volume = 0; }).catch(() => {});
 
     const source = ctx.createMediaStreamSource(stream);
 
@@ -287,7 +278,6 @@
       peerId,
       name: meta.name || peerId.slice(-4),
       stream,
-      audioEl,
       source,
       vadFilter,
       analyser,
@@ -313,10 +303,8 @@
     try { p.analyser.disconnect(); } catch (e) {}
     try { p.panner.disconnect(); } catch (e) {}
     try { p.gain.disconnect(); } catch (e) {}
-    if (p.audioEl) {
-      p.audioEl.pause();
-      p.audioEl.srcObject = null;
-    }
+    p.stream = null;
+    p.buf = null;
     remotePeers.delete(peerId);
     if (!remotePeers.size && vadTimer) {
       clearInterval(vadTimer);
@@ -331,6 +319,9 @@
 
     vadTimer = setInterval(() => {
       if (!remotePeers.size || !ac) return;
+      if (ac.state === 'suspended') {
+        ac.resume().catch(() => {});
+      }
       const now = performance.now();
       const activeSpeakers = [];
 
