@@ -482,8 +482,8 @@
   let ambientLuma = 128;
   let frameCounter = 0;
 
-  const PROC_W = 224;
-  const PROC_H = 168;
+  const PROC_W = 320;
+  const PROC_H = 240;
   const procCanvas = document.createElement('canvas');
   procCanvas.width = PROC_W;
   procCanvas.height = PROC_H;
@@ -508,13 +508,20 @@
     earRingCount = 0;
   }
 
-  function prepareInputSource(source, sampleBrightness = false) {
+    function prepareInputSource(source, sampleBrightness = false) {
     if (!procCtx || !source) return null;
     try {
       procCtx.drawImage(source, 0, 0, PROC_W, PROC_H);
+
       if (sampleBrightness) {
-        const leftData = procCtx.getImageData(4, 12, 40, 140).data;
-        const rightData = procCtx.getImageData(180, 12, 40, 140).data;
+        // Пропорциональные зоны (были привязаны к 224×168)
+        const sxL = Math.round(PROC_W * 0.02);
+        const syT = Math.round(PROC_H * 0.07);
+        const sw = Math.round(PROC_W * 0.18);
+        const sh = Math.round(PROC_H * 0.83);
+        const sxR = Math.round(PROC_W * 0.80);
+        const leftData = procCtx.getImageData(sxL, syT, sw, sh).data;
+        const rightData = procCtx.getImageData(sxR, syT, sw, sh).data;
         let sum = 0;
         let count = 0;
         for (let i = 0; i < leftData.length; i += 16) {
@@ -536,6 +543,27 @@
           }
         }
       }
+
+      // Компенсация теней: если кадр тёмный — поднимаем тени гамма-коррекцией
+      // Помогает модели видеть веко/зрачок в глазнице, не пересвечивая лоб и щёки
+      if (ambientLuma < 100) {
+        try {
+          const img = procCtx.getImageData(0, 0, PROC_W, PROC_H);
+          const data = img.data;
+          const gamma = ambientLuma < 50 ? 0.55 : (ambientLuma < 75 ? 0.70 : 0.85);
+          const lut = new Uint8Array(256);
+          for (let i = 0; i < 256; i++) {
+            lut[i] = Math.min(255, Math.round(255 * Math.pow(i / 255, gamma)));
+          }
+          for (let i = 0; i < data.length; i += 4) {
+            data[i] = lut[data[i]];
+            data[i + 1] = lut[data[i + 1]];
+            data[i + 2] = lut[data[i + 2]];
+          }
+          procCtx.putImageData(img, 0, 0);
+        } catch (e) {}
+      }
+
       return procCanvas;
     } catch (e) {
       return null;
@@ -604,7 +632,7 @@
   }
 
   async function acquireProgressiveCameraStream(preferredDeviceId = '') {
-    const baseVideo = { width: { ideal: 480 }, height: { ideal: 360 }, frameRate: { ideal: 24 } };
+    const baseVideo = { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 24 } };
     const attempts = [];
     if (preferredDeviceId) {
       attempts.push({ video: { ...baseVideo, deviceId: { exact: preferredDeviceId } }, audio: false });
@@ -1026,7 +1054,22 @@
       watchdogRestarting = false;
     }
   }
-
+  async function tryBoostExposure(stream) {
+    try {
+      const track = stream?.getVideoTracks?.()[0];
+      if (!track || typeof track.getCapabilities !== 'function') return;
+      const caps = track.getCapabilities();
+      const advanced = [];
+      if (caps.exposureCompensation) {
+        const maxEv = caps.exposureCompensation.max ?? 1;
+        const target = Math.min(maxEv, 0.75);
+        if (target > 0) advanced.push({ exposureCompensation: target });
+      }
+      if (advanced.length) {
+        await track.applyConstraints({ advanced }).catch(() => {});
+      }
+    } catch (e) {}
+  }
   async function startCameraTracking(overrideDeviceId = null) {
     if (cvLoading) return;
     if (cvActive) stopCameraTracking();
@@ -1056,6 +1099,7 @@
     try {
       mediaStream = await acquireProgressiveCameraStream(targetDevId);
       await refreshVideoDevices(mediaStream);
+      await tryBoostExposure(mediaStream);
 
       const videoTrack = mediaStream.getVideoTracks()[0];
       if (videoTrack) {
