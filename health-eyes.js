@@ -1738,7 +1738,7 @@
     if (tEl) tEl.textContent = timerPhase === 'breaking' ? `${breakRemainingSec}с` : timerPhase === 'break_due' ? 'Пора!' : fmtMinSec(workRemainingSec);
   }
 
-  function renderPane() {
+    function renderPane() {
     if (!paneEl) return;
     injectStyles(); resetUiCache();
     const curEx = EXERCISES.find((x) => x.id === activeExerciseId) || EXERCISES[0];
@@ -1747,6 +1747,10 @@
     const isAutoNorm = state.blinkAlertMode === 'auto';
     const activeThresh = getActiveBlinkThreshold();
     const hasPersonal = isAutoNorm && state.personalSamplesCount >= 2 && state.personalBaselineBpm >= 8;
+
+    // Сохраняем живой <video> ДО того, как innerHTML его уничтожит.
+    // Иначе создаётся новый элемент, и requestVideoFrameCallback на нём не срабатывает.
+    const oldVideo = (cvActive && mediaStream) ? paneEl.querySelector('#fwe-video') : null;
 
     const camSelectHtml = videoDevices.length > 1
       ? `<select class="fwe-cam-sel" id="fwe-cam-select">${videoDevices.map((d) => `<option value="${escHtml(d.deviceId)}" ${d.deviceId === state.selectedDeviceId ? 'selected' : ''}>📷 ${escHtml(d.label)}</option>`).join('')}</select>`
@@ -1800,15 +1804,22 @@
     miniCtx = miniCanvas ? miniCanvas.getContext('2d') : null;
     updateExerciseOverlayText();
     requestAnimationFrame(redrawMiniCanvas);
-        if (cvActive && mediaStream) {
+
+    // Восстанавливаем живой <video> в новом DOM (не пересоздаём элемент).
+    if (cvActive && mediaStream) {
+      const newVideo = paneEl.querySelector('#fwe-video');
+      if (oldVideo && newVideo && oldVideo !== newVideo && newVideo.parentNode) {
+        try { newVideo.parentNode.replaceChild(oldVideo, newVideo); } catch (e) {}
+      }
       const vid = paneEl.querySelector('#fwe-video');
       if (vid) {
         if (vid.srcObject !== mediaStream) vid.srcObject = mediaStream;
-        vid.play().catch(() => {});
+        if (vid.paused) vid.play().catch(() => {});
         lastVideoTime = -1;
         scheduleHardwareFrameLoop();
       }
     }
+
     const camSel = paneEl.querySelector('#fwe-cam-select');
     if (camSel) camSel.onchange = (e) => { state.selectedDeviceId = e.target.value; saveState(); startCameraTracking(state.selectedDeviceId); };
     paneEl.querySelector('#fwe-cam-toggle').onclick = () => { if (!cvLoading) cvActive ? stopCameraTracking() : startCameraTracking(); };
