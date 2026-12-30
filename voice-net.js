@@ -1,56 +1,47 @@
 /**
  * Сетевой модуль «Осознанного чата» (voice-net.js)
- * Единое лобби пользователей онлайн (без комнат), мгновенный вход в разговор по клику,
- * сигнал «Тук-Тук» и масштабирование до 20 участников.
+ * Сигнализация через встроенный MQTT 3.1.1 over WSS + BroadcastChannel,
+ * российские STUN-серверы, авто-сброс зависших звонков и масштабирование до 20 участников.
  */
 (() => {
   'use strict';
 
   const STORAGE_KEY = 'flow_voice_net_v2';
   const MAX_ACTIVE_CALL_PEERS = 20;
-  const LOBBY_CHANNEL = 'fw-workplace-global-lobby-v2';
+  const LOBBY_TOPIC = 'flow-workplace/global-lobby/v3';
 
-  const WSS_TRACKERS = [
-    'wss://' + 'tracker.' + 'openwebtorrent.com',
-    'wss://' + 'tracker.' + 'btorrent.xyz',
-    'wss://' + 'tracker.' + 'files.fm:7073/announce',
-    'wss://' + 'tracker.' + 'webtorrent.dev'
+  // Надёжные публичные MQTT WSS-брокеры (работают без CORS и не режут размер SDP)
+  const MQTT_BROKERS = [
+    'wss://' + 'broker.emqx.io:8084/mqtt',
+    'wss://' + 'hivemq.com'
   ];
 
+  // Российские и международные STUN-серверы для быстрого прохождения NAT внутри РФ
   const DEFAULT_ICE_SERVERS = [
     {
       urls: [
-        'stun:' + 'stun.l.' + 'google.com:19302',
-        'stun:' + 'stun1.l.' + 'google.com:19302'
+        'stun:stun.sipnet.ru:3478',
+        'stun:zadarma.com',
+        'stun:google.com',
+        'stun:google.com'
       ]
-    },
-    {
-      urls: [
-        'turn:' + 'turn.evan-brass' + '.net',
-        'turn:' + 'turn.evan-brass' + '.net?transport=tcp',
-        'turns:' + 'turn.evan-brass' + '.net:443?transport=tcp'
-      ],
-      username: 'user',
-      credential: 'password'
     }
   ];
 
   let prefs = loadPrefs();
-  let status = 'offline'; // 'offline' | 'online' | 'error'
+  let status = 'offline'; // 'offline' | 'connecting' | 'online' | 'error'
   let errorText = '';
   let myPeerId = 'fw_' + Math.random().toString(36).slice(2, 10);
   let activeCallId = '';
+  let callStartedAt = 0;
   let localStream = null;
   let micPromise = null;
 
   let bc = null;
-  const sockets = new Map();
+  const brokers = new Map();
   let heartbeatTimer = null;
-  const lobbyInfoHash = makeSyncHash20(LOBBY_CHANNEL);
 
-  // Список людей в сети: Map<peerId, { peerId, name, callId, muted, lastSeen }>
   const directory = new Map();
-  // Активные WebRTC-соединения: Map<peerId, { peerId, name, pc, dc, iceState, polite, makingOffer, ignoreOffer }>
   const activePeers = new Map();
   let onStateChangeCb = null;
 
@@ -77,18 +68,6 @@
     }
   }
 
-  // Синхронный 20-байтный хеш (работает и по HTTPS, и при открытии index.html локально с диска)
-  function makeSyncHash20(str) {
-    const out = new Uint8Array(20);
-    for (let i = 0; i < str.length; i++) {
-      const c = str.charCodeAt(i);
-      out[i % 20] = (out[i % 20] * 31 + c + i) & 0xff;
-    }
-    let bin = '';
-    for (let i = 0; i < 20; i++) bin += String.fromCharCode(out[i]);
-    return bin;
-  }
-
   function getAdaptiveBitrate() {
     const base = window.FlowVoiceDSP?.PROFILES?.[prefs.profile]?.bitrate || 128000;
     const count = activePeers.size;
@@ -97,11 +76,83 @@
     return Math.min(base, 80000);
   }
 
-  // --- 1. Шина присутствия и сигнализации ---
+  // --- 1. Минималистичный бинарный кодек MQTT 3.1.1 (CONNECT / SUBSCRIBE / PUBLISH / PING) ---
+  const textEnc = new TextEncoder();
+  const textDec = new TextDecoder();
+
+  function encodeMqttVarInt(len) {
+    const bytes = [];
+    do {
+      let digit = len % 128;
+      len = Math.floor(len / 128);
+      if (len > 0) digit |= 0x80;
+      bytes.push(digit);
+    } while (len > 0);
+    return bytes;
+  }
+
+  function encodeMqttStr(str) {
+    const b = textEnc.encode(str);
+    return [(b.length >> 8) & 0xff, b.length & 0xff, ...b];
+  }
+
+  function buildMqttConnect(clientId) {
+    const payload = encodeMqttStr(clientId);
+    const vh = [0x00, 0x04, 0x4d, 0x51, 0x54, 0x54, 0x04, 0x02, 0x00, 0x3c]; // MQTT 3.1.1, CleanSession, KeepAlive=60s
+    const body = [...vh, ...payload];
+    return new Uint8Array([0x10, ...encodeMqttVarInt(body.length), ...body]);
+  }
+
+  function buildMqttSubscribe(packetId, topic) {
+    const body = [(packetId >> 8) & 0xff, packetId & 0xff, ...encodeMqttStr(topic), 0x00];
+    return new Uint8Array([0x82, ...encodeMqttVarInt(body.length), ...body]);
+  }
+
+  function buildMqttPublish(topic, jsonStr) {
+    const tBytes = encodeMqttStr(topic);
+    const pBytes = textEnc.encode(jsonStr);
+    const remLen = tBytes.length + pBytes.length;
+    const hdr = [0x30, ...encodeMqttVarInt(remLen)];
+    const out = new Uint8Array(hdr.length + remLen);
+    out.set(hdr, 0);
+    out.set(tBytes, hdr.length);
+    out.set(pBytes, hdr.length + tBytes.length);
+    return out;
+  }
+
+  function parseMqttPublishPayloads(arrayBuf) {
+    const u8 = new Uint8Array(arrayBuf);
+    const messages = [];
+    let pos = 0;
+    while (pos < u8.length) {
+      const type = u8[pos] & 0xf0;
+      pos += 1;
+      let mult = 1, remLen = 0, b = 0;
+      do {
+        if (pos >= u8.length) return messages;
+        b = u8[pos++];
+        remLen += (b & 0x7f) * mult;
+        mult *= 128;
+      } while ((b & 0x80) !== 0);
+
+      if (pos + remLen > u8.length) break;
+      if (type === 0x30 && remLen > 2) {
+        const topicLen = (u8[pos] << 8) | u8[pos + 1];
+        const payloadStart = pos + 2 + topicLen;
+        if (payloadStart < pos + remLen) {
+          messages.push(textDec.decode(u8.subarray(payloadStart, pos + remLen)));
+        }
+      }
+      pos += remLen;
+    }
+    return messages;
+  }
+
+  // --- 2. Шина присутствия и сигнализации ---
   function sendSignal(targetId, payload) {
     const msg = {
-      v: 2,
-      lobby: LOBBY_CHANNEL,
+      v: 3,
+      lobby: LOBBY_TOPIC,
       from: myPeerId,
       to: targetId || '*',
       name: prefs.userName,
@@ -115,55 +166,68 @@
     }
 
     const jsonStr = JSON.stringify(msg);
-    sockets.forEach((entry) => {
-      if (entry.ws && entry.ws.readyState === WebSocket.OPEN) {
-        try {
-          entry.ws.send(JSON.stringify({
-            action: 'announce',
-            info_hash: lobbyInfoHash,
-            peer_id: myPeerId.padEnd(20, '0').slice(0, 20),
-            numwant: MAX_ACTIVE_CALL_PEERS,
-            uploaded: 0,
-            downloaded: 0,
-            left: 1,
-            offers: [{
-              offer_id: myPeerId + '_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5),
-              offer: { type: 'offer', sdp: jsonStr }
-            }]
-          }));
-        } catch (e) {}
+    const pkt = buildMqttPublish(LOBBY_TOPIC, jsonStr);
+    brokers.forEach((entry) => {
+      if (entry.ws && entry.ws.readyState === WebSocket.OPEN && entry.ready) {
+        try { entry.ws.send(pkt); } catch (e) {}
       }
     });
   }
 
-  function connectWssTracker(url) {
-    if (sockets.has(url)) return;
-    const entry = { ws: null, timer: null };
-    sockets.set(url, entry);
+  function connectBroker(url) {
+    if (brokers.has(url)) return;
+    const entry = { ws: null, timer: null, pingTimer: null, ready: false, retryMs: 2500 };
+    brokers.set(url, entry);
 
     const openWs = () => {
       if (status === 'offline') return;
+      entry.ready = false;
       try {
-        const ws = new WebSocket(url);
+        const ws = new WebSocket(url, 'mqtt');
+        ws.binaryType = 'arraybuffer';
         entry.ws = ws;
 
         ws.onopen = () => {
-          sendSignal('*', { kind: 'presence' });
+          entry.retryMs = 2500;
+          ws.send(buildMqttConnect('fw_' + myPeerId + '_' + Math.random().toString(36).slice(2, 5)));
         };
 
         ws.onmessage = (ev) => {
-          try {
-            const pkt = JSON.parse(ev.data);
-            const rawSdp = pkt?.offer?.sdp;
-            if (typeof rawSdp === 'string' && rawSdp.startsWith('{')) {
-              handleIncomingSignal(JSON.parse(rawSdp));
+          if (!(ev.data instanceof ArrayBuffer)) return;
+          const u8 = new Uint8Array(ev.data);
+          // CONNACK (0x20) -> подписываемся на лобби и объявляем себя
+          if ((u8[0] & 0xf0) === 0x20) {
+            entry.ready = true;
+            ws.send(buildMqttSubscribe(1, LOBBY_TOPIC));
+            if (status === 'connecting') {
+              status = 'online';
+              errorText = '';
+              emitState();
             }
-          } catch (e) {}
+            sendSignal('*', { kind: 'presence' });
+            clearInterval(entry.pingTimer);
+            entry.pingTimer = setInterval(() => {
+              if (ws.readyState === WebSocket.OPEN) {
+                try { ws.send(new Uint8Array([0xc0, 0x00])); } catch (e) {}
+              }
+            }, 25000);
+            return;
+          }
+
+          const jsons = parseMqttPublishPayloads(ev.data);
+          jsons.forEach((str) => {
+            if (str.startsWith('{')) {
+              try { handleIncomingSignal(JSON.parse(str)); } catch (e) {}
+            }
+          });
         };
 
         ws.onclose = () => {
+          entry.ready = false;
+          clearInterval(entry.pingTimer);
           if (status !== 'offline') {
-            entry.timer = setTimeout(openWs, 3000);
+            entry.timer = setTimeout(openWs, entry.retryMs);
+            entry.retryMs = Math.min(20000, Math.round(entry.retryMs * 1.6));
           }
         };
 
@@ -180,30 +244,49 @@
     stopSignaling();
 
     if ('BroadcastChannel' in window) {
-      bc = new BroadcastChannel(LOBBY_CHANNEL);
+      bc = new BroadcastChannel(LOBBY_TOPIC);
       bc.onmessage = (e) => handleIncomingSignal(e.data);
     }
 
-    const urls = prefs.customWsUrl ? [prefs.customWsUrl] : WSS_TRACKERS;
-    urls.forEach(connectWssTracker);
+    const urls = prefs.customWsUrl ? [prefs.customWsUrl] : MQTT_BROKERS;
+    urls.forEach(connectBroker);
 
-    // Мгновенно рассылаем приветствие в локальные вкладки
+    // Через 1.2 сек переводим в online даже если внешние брокеры ещё подключаются (для локальных вкладок)
+    setTimeout(() => {
+      if (status === 'connecting') {
+        status = 'online';
+        emitState();
+      }
+    }, 1200);
+
     sendSignal('*', { kind: 'presence' });
 
     heartbeatTimer = setInterval(() => {
       if (status === 'offline') return;
       const now = Date.now();
       let changed = false;
+
+      // Удаляем из списка только если от человека нет пинга больше 30 секунд
       directory.forEach((user, id) => {
-        if (now - user.lastSeen > 15000) {
+        if (now - user.lastSeen > 30000) {
           directory.delete(id);
           removeActivePeer(id);
           changed = true;
         }
       });
+
+      // Авто-сброс зависшего звонка, если за 14 секунд ни один собеседник не подключился
+      if (activeCallId && activePeers.size === 0 && callStartedAt > 0 && (now - callStartedAt > 14000)) {
+        activeCallId = '';
+        callStartedAt = 0;
+        releaseLocalMic();
+        errorText = 'Не удалось установить прямое P2P-соединение (возможен строгий NAT/VPN). Попробуйте ещё раз.';
+        changed = true;
+      }
+
       if (changed) emitState();
       sendSignal('*', { kind: 'presence' });
-    }, 3500);
+    }, 5000);
   }
 
   function stopSignaling() {
@@ -213,19 +296,20 @@
       try { bc.close(); } catch (e) {}
       bc = null;
     }
-    sockets.forEach((entry) => {
+    brokers.forEach((entry) => {
       clearTimeout(entry.timer);
+      clearInterval(entry.pingTimer);
       try { entry.ws?.close(); } catch (e) {}
     });
-    sockets.clear();
+    brokers.clear();
   }
 
-  // --- 2. Захват микрофона (включается только при старте разговора) ---
+  // --- 3. Захват микрофона ---
   async function ensureLocalMic() {
     if (localStream) return localStream;
     if (micPromise) return micPromise;
     if (!window.FlowVoiceDSP) {
-      throw new Error('Аудио-движок voice-dsp.js не загружен. Проверьте теги script в index.html.');
+      throw new Error('Аудио-движок voice-dsp.js не загружен.');
     }
     micPromise = window.FlowVoiceDSP.startLocalMic(prefs.profile)
       .then((s) => {
@@ -246,7 +330,7 @@
     localStream = null;
   }
 
-  // --- 3. WebRTC P2P Mesh (до 20 участников) ---
+  // --- 4. WebRTC P2P Mesh ---
   async function getOrCreateActivePeer(remoteId, remoteName) {
     if (activePeers.has(remoteId)) {
       const ex = activePeers.get(remoteId);
@@ -258,7 +342,7 @@
     const stream = await ensureLocalMic();
     const pc = new RTCPeerConnection({
       iceServers: DEFAULT_ICE_SERVERS,
-      iceCandidatePoolSize: 4
+      iceCandidatePoolSize: 2
     });
 
     const polite = myPeerId.localeCompare(remoteId) < 0;
@@ -267,7 +351,7 @@
       name: remoteName || directory.get(remoteId)?.name || `Коллега #${remoteId.slice(-3)}`,
       pc,
       dc: null,
-      iceState: 'new',
+      iceState: 'checking',
       polite,
       makingOffer: false,
       ignoreOffer: false
@@ -308,8 +392,14 @@
 
     pc.oniceconnectionstatechange = () => {
       rec.iceState = pc.iceConnectionState;
+      if (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') {
+        errorText = '';
+      }
       emitState();
       if (pc.iceConnectionState === 'failed' || pc.iceConnectionState === 'closed') {
+        if (pc.iceConnectionState === 'failed') {
+          errorText = `Не удалось пробить NAT до ${rec.name} (проверьте, выключен ли VPN).`;
+        }
         removeActivePeer(remoteId);
       }
     };
@@ -336,7 +426,16 @@
     try { rec.pc?.close(); } catch (e) {}
     window.FlowVoiceDSP?.detachRemoteStream?.(remoteId);
     activePeers.delete(remoteId);
-    syncAllBitrates();
+
+    // Если в разговоре больше никого не осталось — закрываем звонок и выключаем микрофон
+    if (activePeers.size === 0 && activeCallId) {
+      activeCallId = '';
+      callStartedAt = 0;
+      releaseLocalMic();
+      sendSignal('*', { kind: 'presence' });
+    } else {
+      syncAllBitrates();
+    }
     emitState();
   }
 
@@ -355,9 +454,9 @@
     });
   }
 
-  // --- 4. Обработка сигналов ---
+  // --- 5. Обработка сигналов ---
   async function handleIncomingSignal(msg) {
-    if (!msg || msg.lobby !== LOBBY_CHANNEL || !msg.from || msg.from === myPeerId) return;
+    if (!msg || msg.lobby !== LOBBY_TOPIC || !msg.from || msg.from === myPeerId) return;
     if (msg.to !== '*' && msg.to !== myPeerId) return;
     if (status === 'offline') return;
 
@@ -390,6 +489,7 @@
 
       if (isForMe && !activeCallId) {
         activeCallId = msg.callId;
+        callStartedAt = Date.now();
         errorText = '';
         window.FlowVoiceDSP?.playKnockKnock?.();
         emitState();
@@ -446,7 +546,7 @@
     }
   }
 
-  // --- 5. Публичный API ---
+  // --- 6. Публичный API ---
   function goOnline(userNameInput) {
     const name = String(userNameInput || prefs.userName || '').trim().slice(0, 24);
     if (!name) {
@@ -458,14 +558,14 @@
 
     prefs.userName = name;
     savePrefs();
-    status = 'online';
+    status = 'connecting';
     errorText = '';
     emitState();
     startSignaling();
   }
 
   async function connectToUser(targetPeerId) {
-    if (status !== 'online') return;
+    if (status === 'offline') return;
     const target = directory.get(targetPeerId);
     if (!target) return;
 
@@ -482,6 +582,7 @@
 
     if (!activeCallId) {
       activeCallId = target.callId || ('call_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6));
+      callStartedAt = Date.now();
     }
 
     window.FlowVoiceDSP?.playKnockKnock?.();
@@ -502,8 +603,15 @@
   function hangupCall() {
     if (!activeCallId) return;
     sendSignal('*', { kind: 'hangup', callId: activeCallId });
-    [...activePeers.keys()].forEach(removeActivePeer);
+    [...activePeers.keys()].forEach((id) => {
+      const rec = activePeers.get(id);
+      try { rec?.dc?.close(); } catch (e) {}
+      try { rec?.pc?.close(); } catch (e) {}
+      window.FlowVoiceDSP?.detachRemoteStream?.(id);
+    });
+    activePeers.clear();
     activeCallId = '';
+    callStartedAt = 0;
     releaseLocalMic();
     sendSignal('*', { kind: 'presence' });
     emitState();
@@ -531,7 +639,7 @@
   }
 
   function broadcastMuteState(muted) {
-    if (status === 'online') sendSignal('*', { kind: 'presence', muted: Boolean(muted) });
+    if (status !== 'offline') sendSignal('*', { kind: 'presence', muted: Boolean(muted) });
   }
 
   function setQualityProfile(nextProfile) {
@@ -544,8 +652,10 @@
   }
 
   function getState() {
+    const brokerConnected = [...brokers.values()].some((b) => b.ready);
     return {
       status,
+      brokerConnected,
       errorText,
       myPeerId,
       activeCallId,
