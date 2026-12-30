@@ -7,7 +7,7 @@
   'use strict';
 
   const STORAGE_KEY = 'flow_voice_net_v2';
-  const MAX_ACTIVE_CALL_PEERS = 20;
+  const MAX_ACTIVE_CALL_PEERS = 32;
   const LOBBY_ROOM = 'flow-workplace-lobby';
   const DEFAULT_SIGNAL_WSS = 'wss://' + '62-84-119-117.sslip.io:8443/ws';
 
@@ -80,7 +80,8 @@
     const count = activePeers.size;
     if (count <= 3) return base;
     if (count <= 7) return Math.min(base, 128000);
-    return Math.min(base, 80000);
+    if (count <= 14) return Math.min(base, 64000);
+    return Math.min(base, 40000);
   }
 
   // --- 1. Шина присутствия и сигнализации через собственный WSS в Москве ---
