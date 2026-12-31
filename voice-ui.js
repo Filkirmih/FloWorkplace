@@ -1,7 +1,7 @@
 /**
  * Интерфейс виджета «Осознанный голосовой чат» (voice-ui.js)
  * Список пользователей онлайн без комнат, мгновенное подключение по клику на человека,
- * тестовый пульт A/B-сравнения звука (Чистый / Авто AQC / Ручной) и живая стерео-сцена (VAD/OSD).
+ * режим Pure Fullband 48 кГц (наушники), пульт A/B-сравнения звука и живая стерео-сцена (VAD/OSD).
  */
 
 (() => {
@@ -15,7 +15,8 @@
   let serverCfgOpen = false;
   let latestTelemetry = {
     profile: 'standard',
-    activeTier: 'eco',
+    activeTier: 'pure-48k',
+    headphonesMode: false,
     bitrate: 128000,
     overlapActive: false,
     activeSpeakersCount: 0,
@@ -70,6 +71,18 @@
       .fv-pbtn.active {
         background: linear-gradient(180deg, rgba(91, 155, 213, .34), rgba(91, 155, 213, .18));
         border-color: rgba(91, 155, 213, .62); color: #eef5fc; font-weight: 600;
+      }
+
+      .fv-hp-toggle {
+        display: flex; align-items: center; justify-content: space-between; gap: 6px;
+        padding: 5px 8px; border-radius: 8px; background: rgba(255, 255, 255, .03);
+        border: 1px solid rgba(255, 255, 255, .07); font-size: 10.5px; color: var(--muted);
+        cursor: pointer; user-select: none; flex-shrink: 0; transition: all .15s;
+      }
+      .fv-hp-toggle.active {
+        background: rgba(104, 184, 142, .14);
+        border-color: rgba(104, 184, 142, .45);
+        color: #d7f5e5;
       }
 
       .fv-tuner {
@@ -210,11 +223,11 @@
       const iceSummary = (netSt?.activePeers || []).map((p) => `${p.name}[${p.iceState}]`).join(', ') || 'нет';
       const aqcLine = aqc?.active
         ? `AQC: ${aqc.modeLabel} · Тепло ${aqc.lowGainDb >= 0 ? '+' : ''}${aqc.lowGainDb}дБ · SNR ${aqc.snrDb}дБ`
-        : `AQC (${aqc?.controlMode || 'auto'}): ожидание микрофона`;
+        : `AQC: Pure Bypass (48 кГц полный спектр)`;
       const lines = [
         `Брокер: ${netSt?.brokerConnected ? 'WSS OK' : 'Поиск...'} (SDP ${netSt?.sigStats?.sdpTx || 0}/${netSt?.sigStats?.sdpRx || 0}, ICE ${netSt?.sigStats?.iceTx || 0}/${netSt?.sigStats?.iceRx || 0}) · ICE: ${iceSummary}`,
         aqcLine,
-        `DSP: ${t.profile} (активен: ${t.activeTier}) · Opus ${Math.round(t.bitrate / 1000)}kbps`,
+        `DSP: ${t.profile} (${t.activeTier}) · Opus ${Math.round(t.bitrate / 1000)}kbps 48kHz`,
         `OSD: говорящих=${t.activeSpeakersCount} · стерео=${t.overlapActive ? 'ON (±68%)' : 'CENTER'}`,
         ...t.peers.map((p) => `• ${p.name}: rms=${p.rms.toFixed(3)} vad=${p.speaking ? 1 : 0} pan=${p.pan}`)
       ];
@@ -232,6 +245,7 @@
     const isOnline = net.status === 'online' || net.status === 'connecting';
     const isConn = net.status === 'connecting';
     const inCall = Boolean(net.inCall);
+    const hpOn = Boolean(window.FlowVoiceDSP?.isHeadphonesMode?.());
 
     const miniHtml = `
       <div class="fv-mini">
@@ -255,10 +269,14 @@
     `;
 
     const profilesHtml = `
-      <div class="fv-prof-grp" title="Профиль шумоподавления и кодека Opus">
-        <button type="button" class="fv-pbtn ${net.prefs.profile === 'eco' ? 'active' : ''}" data-prof="eco">Эконом</button>
-        <button type="button" class="fv-pbtn ${net.prefs.profile === 'standard' ? 'active' : ''}" data-prof="standard">Стандарт</button>
-        <button type="button" class="fv-pbtn ${net.prefs.profile === 'max' ? 'active' : ''}" data-prof="max">HD 256k</button>
+      <div class="fv-prof-grp" title="Профиль полосы пропускания кодека Opus 48 кГц">
+        <button type="button" class="fv-pbtn ${net.prefs.profile === 'eco' ? 'active' : ''}" data-prof="eco">Эконом 64k</button>
+        <button type="button" class="fv-pbtn ${net.prefs.profile === 'standard' ? 'active' : ''}" data-prof="standard">Стандарт 128k</button>
+        <button type="button" class="fv-pbtn ${net.prefs.profile === 'max' ? 'active' : ''}" data-prof="max">HD Pure 192k</button>
+      </div>
+      <div class="fv-hp-toggle ${hpOn ? 'active' : ''}" data-act="toggle-hp" title="Отключает встроенный шумодав и АРУ браузера, сохраняя полный спектр частот 20 Гц – 20 кГц">
+        <span>🎧 В наушниках (чистый 48 кГц без шумодава)</span>
+        <strong>${hpOn ? 'ВКЛ' : 'ВЫКЛ'}</strong>
       </div>
     `;
 
@@ -433,6 +451,11 @@
       };
     });
 
+    bodyEl.querySelector('[data-act="toggle-hp"]')?.addEventListener('click', async () => {
+      await window.FlowVoiceDSP?.setHeadphonesMode?.(!hpOn);
+      render();
+    });
+
     bodyEl.querySelector('[data-act="knock"]')?.addEventListener('click', () => window.FlowVoiceNet?.sendKnockToCall?.());
     bodyEl.querySelector('[data-act="toggle-tuner"]')?.addEventListener('click', () => {
       tunerOpen = !tunerOpen;
@@ -486,14 +509,14 @@
     defaultSpan: 1,
     defaultVisible: true,
     minHeight: 140,
- mount(container, card, foot) {
-   injectStyles();
-   bodyEl = container;
-   footEl = foot || null;
-   window.FlowVoiceNet?.onStateChange?.(() => render());
-   window.FlowVoiceDSP?.onTelemetry?.((t) => { latestTelemetry = t; updateLivePanUI(); });
-   render();
- },
+    mount(container, card, foot) {
+      injectStyles();
+      bodyEl = container;
+      footEl = foot || null;
+      window.FlowVoiceNet?.onStateChange?.(() => render());
+      window.FlowVoiceDSP?.onTelemetry?.((t) => { latestTelemetry = t; updateLivePanUI(); });
+      render();
+    },
     onToggle(isVisible) {
       if (!isVisible) window.FlowVoiceNet?.goOffline?.();
     }
