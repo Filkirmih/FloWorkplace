@@ -1167,6 +1167,12 @@
     state.events.forEach((ev) => {
       pushMilestone(ev.id, ev.time, ev.title, '📌', ev.desc || 'Запланированное событие рабочего дня', false, false);
     });
+
+    // Автоматические столбы из модуля задач (tasks.js) на сегодняшний день
+    const todayTasks = window.FlowTasks?.getTodayScheduleItems?.() || [];
+    todayTasks.forEach((tsk) => {
+      pushMilestone('tsk_' + tsk.id, tsk.time, tsk.title, '🗒', tsk.desc, true, false);
+    });
     pushMilestone('sys_end', state.end, 'Финиш · Дом', '🏁', 'Окончание рабочего дня. Вы отлично поработали!', true, true);
 
     milestones.sort((a, b) => a.pos - b.pos);
