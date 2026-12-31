@@ -1,8 +1,8 @@
 /**
  * Сетевой модуль «Осознанного чата» (voice-net.js)
  * Прямая сигнализация через WSS-сервер в Москве (wss://62-84-119-117.sslip.io:8443/ws),
- * приоритет быстрого UDP TURN 62.84.119.117, защита от гонок SDP (Perfect Negotiation)
- * и авто-восстановление при скачках сети (restartIce, макс. 2 попытки).
+ * приоритет быстрого UDP TURN 62.84.119.117, защита от гонок SDP (Perfect Negotiation),
+ * плавная подмена аудиотрека на лету (replaceAudioTrack) и авто-восстановление при скачках сети.
  */
 (() => {
   'use strict';
@@ -228,7 +228,7 @@
     }
   }
 
-  // --- 2. Захват микрофона ---
+  // --- 2. Захват микрофона и подмена трека на лету ---
   async function ensureLocalMic() {
     if (localStream) return localStream;
     if (micPromise) return micPromise;
@@ -252,6 +252,18 @@
     micPromise = null;
     window.FlowVoiceDSP?.stopLocalMic?.();
     localStream = null;
+  }
+
+  async function replaceAudioTrack(nextStream) {
+    localStream = nextStream;
+    const newTrack = nextStream?.getAudioTracks?.()[0];
+    if (!newTrack) return;
+    for (const rec of activePeers.values()) {
+      const sender = rec.pc?.getSenders?.().find((s) => s.track?.kind === 'audio');
+      if (sender && sender.replaceTrack) {
+        try { await sender.replaceTrack(newTrack); } catch (e) {}
+      }
+    }
   }
 
   // --- 3. WebRTC P2P Mesh с защитой от дублирования пиров и мягким авто-переподключением ---
@@ -724,6 +736,7 @@
     sendKnockToCall,
     broadcastMuteState,
     setQualityProfile,
+    replaceAudioTrack,
     updatePrefs: (patch) => {
       Object.assign(prefs, patch);
       savePrefs();
