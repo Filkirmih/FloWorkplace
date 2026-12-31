@@ -2,7 +2,8 @@
  * Сетевой модуль «Осознанного чата» (voice-net.js)
  * Прямая сигнализация через WSS-сервер в Москве (wss://62-84-119-117.sslip.io:8443/ws),
  * разделённые STUN/TURN для быстрого прямого P2P, минимальный джиттер-буфер (playoutDelayHint = 20 мс),
- * защита от гонок SDP (Perfect Negotiation) и плавная подмена аудиотрека на лету (replaceAudioTrack).
+ * сбор статистики WebRTC (RTT, P2P/TURN, джиттер-буфер), защита от гонок SDP (Perfect Negotiation)
+ * и плавная подмена аудиотрека на лету (replaceAudioTrack).
  */
 (() => {
   'use strict';
@@ -45,6 +46,7 @@
   let sigRetryMs = 1500;
   let heartbeatTimer = null;
   let dcKeepAliveTimer = null;
+  let rtcStatsTimer = null;
 
   const directory = new Map();
   const activePeers = new Map();
@@ -85,7 +87,68 @@
     return Math.min(base, 40000);
   }
 
-  // --- 1. Шина присутствия и сигнализации ---
+  // --- 1. Сбор статистики качества WebRTC (RTT, P2P/TURN, Jitter Buffer) ---
+  async function collectRtcStats() {
+    if (activePeers.size === 0) return;
+    let updated = false;
+
+    for (const rec of activePeers.values()) {
+      if (!rec.pc || rec.pc.connectionState === 'closed') continue;
+      try {
+        const stats = await rec.pc.getStats();
+        let selectedPair = null;
+        const candidates = new Map();
+        let jitterBufMs = null;
+
+        stats.forEach((report) => {
+          if (report.type === 'local-candidate' || report.type === 'remote-candidate') {
+            candidates.set(report.id, report);
+          } else if (report.type === 'transport' && report.selectedCandidatePairId) {
+            selectedPair = stats.get(report.selectedCandidatePairId) || selectedPair;
+          } else if (report.type === 'candidate-pair' && (report.nominated || report.selected) && report.state === 'succeeded') {
+            if (!selectedPair) selectedPair = report;
+          } else if (report.type === 'inbound-rtp' && report.kind === 'audio') {
+            if (report.jitterBufferEmittedCount > 0 && Number.isFinite(report.jitterBufferDelay)) {
+              jitterBufMs = Math.round((report.jitterBufferDelay / report.jitterBufferEmittedCount) * 1000);
+            }
+          }
+        });
+
+        if (selectedPair) {
+          const localCand = candidates.get(selectedPair.localCandidateId);
+          const remoteCand = candidates.get(selectedPair.remoteCandidateId);
+          const isTurn = localCand?.candidateType === 'relay' || remoteCand?.candidateType === 'relay';
+          const routeType = isTurn ? 'TURN' : 'P2P';
+          const rttMs = Number.isFinite(selectedPair.currentRoundTripTime)
+            ? Math.round(selectedPair.currentRoundTripTime * 1000)
+            : null;
+
+          if (rec.routeType !== routeType || rec.rttMs !== rttMs || rec.jitterBufMs !== jitterBufMs) {
+            rec.routeType = routeType;
+            rec.rttMs = rttMs;
+            rec.jitterBufMs = jitterBufMs;
+            updated = true;
+          }
+        }
+      } catch (e) {}
+    }
+
+    if (updated) emitState();
+  }
+
+  function startRtcStatsLoop() {
+    if (rtcStatsTimer) return;
+    rtcStatsTimer = setInterval(collectRtcStats, 1500);
+  }
+
+  function stopRtcStatsLoopIfIdle() {
+    if (activePeers.size === 0 && rtcStatsTimer) {
+      clearInterval(rtcStatsTimer);
+      rtcStatsTimer = null;
+    }
+  }
+
+  // --- 2. Шина присутствия и сигнализации ---
   function sendSignal(targetId, payload) {
     const msg = {
       v: 4,
@@ -255,7 +318,7 @@
     }
   }
 
-  // --- 2. Захват микрофона и подмена трека на лету ---
+  // --- 3. Захват микрофона и подмена трека на лету ---
   async function ensureLocalMic() {
     if (localStream) return localStream;
     if (micPromise) return micPromise;
@@ -293,7 +356,7 @@
     }
   }
 
-  // --- 3. WebRTC P2P Mesh с защитой от дублирования пиров и мягким авто-переподключением ---
+  // --- 4. WebRTC P2P Mesh с защитой от дублирования пиров и мягким авто-переподключением ---
   async function getOrCreateActivePeer(remoteId, remoteName) {
     if (activePeers.has(remoteId)) {
       const ex = activePeers.get(remoteId);
@@ -328,6 +391,9 @@
         pc,
         dc: null,
         iceState: 'checking',
+        routeType: '...',
+        rttMs: null,
+        jitterBufMs: null,
         polite,
         makingOffer: false,
         ignoreOffer: false,
@@ -336,6 +402,7 @@
         restartTimer: null
       };
       activePeers.set(remoteId, rec);
+      startRtcStatsLoop();
 
       if (stream) {
         stream.getTracks().forEach((track) => pc.addTrack(track, stream));
@@ -383,12 +450,12 @@
       };
 
       pc.ontrack = (ev) => {
-        // Ограничиваем джиттер-буфер до 20 мс, чтобы убрать задержку накопления пакетов
         if (ev.receiver && 'playoutDelayHint' in ev.receiver) {
           try { ev.receiver.playoutDelayHint = 0.02; } catch (e) {}
         }
         const rStream = ev.streams?.[0] || new MediaStream([ev.track]);
         window.FlowVoiceDSP?.attachRemoteStream?.(remoteId, rStream, { name: rec.name });
+        collectRtcStats();
         emitState();
       };
 
@@ -403,6 +470,7 @@
           errorText = '';
           const dirUser = directory.get(remoteId);
           if (dirUser) dirUser.lastSeen = Date.now();
+          collectRtcStats();
           emitState();
           return;
         }
@@ -471,6 +539,7 @@
     window.FlowVoiceDSP?.detachRemoteStream?.(remoteId);
     activePeers.delete(remoteId);
     pendingIce.delete(remoteId);
+    stopRtcStatsLoopIfIdle();
 
     if (activePeers.size === 0 && activeCallId) {
       activeCallId = '';
@@ -498,7 +567,7 @@
     });
   }
 
-  // --- 4. Обработка входящих сигналов ---
+  // --- 5. Обработка входящих сигналов ---
   async function handleIncomingSignal(msg) {
     if (!msg || msg.lobby !== LOBBY_ROOM || !msg.from || msg.from === myPeerId) return;
     if (msg.to !== '*' && msg.to !== myPeerId) return;
@@ -628,7 +697,7 @@
     }
   }
 
-  // --- 5. Публичный API ---
+  // --- 6. Публичный API ---
   async function goOnline(userNameInput) {
     const name = String(userNameInput || prefs.userName || '').trim().slice(0, 24);
     if (!name) {
@@ -697,6 +766,7 @@
     activePeers.clear();
     pendingPeers.clear();
     pendingIce.clear();
+    stopRtcStatsLoopIfIdle();
     activeCallId = '';
     callStartedAt = 0;
     releaseLocalMic();
@@ -752,7 +822,10 @@
       activePeers: [...activePeers.values()].map((p) => ({
         peerId: p.peerId,
         name: p.name,
-        iceState: p.iceState
+        iceState: p.iceState,
+        routeType: p.routeType || '...',
+        rttMs: p.rttMs,
+        jitterBufMs: p.jitterBufMs
       }))
     };
   }
