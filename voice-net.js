@@ -2,7 +2,7 @@
  * Сетевой модуль «Осознанного чата» (voice-net.js)
  * Прямая сигнализация через WSS-сервер в Москве (wss://62-84-119-117.sslip.io:8443/ws),
  * приоритет быстрого UDP TURN 62.84.119.117, защита от гонок SDP (Perfect Negotiation),
- * плавная подмена аудиотрека на лету (replaceAudioTrack) и авто-восстановление при скачках сети.
+ * плавная подмена аудиотрека на лету (replaceAudioTrack) и защита звонка от засыпания в фоне.
  */
 (() => {
   'use strict';
@@ -41,6 +41,7 @@
   let sigPingTimer = null;
   let sigRetryMs = 1500;
   let heartbeatTimer = null;
+  let dcKeepAliveTimer = null;
 
   const directory = new Map();
   const activePeers = new Map();
@@ -131,11 +132,12 @@
         }
         sendSignal('*', { kind: 'presence' });
 
+        // Пинг каждые 12 сек не даёт NAT и прокси рвать тихий WSS-канал
         sigPingTimer = setInterval(() => {
           if (ws.readyState === WebSocket.OPEN) {
             try { ws.send(JSON.stringify({ type: 'ping' })); } catch (e) {}
           }
-        }, 20000);
+        }, 12000);
       };
 
       ws.onmessage = (ev) => {
@@ -157,7 +159,7 @@
         if (status !== 'offline') {
           emitState();
           sigReconnectTimer = setTimeout(connectSignalServer, sigRetryMs);
-          sigRetryMs = Math.min(10000, Math.round(sigRetryMs * 1.5));
+          sigRetryMs = Math.min(8000, Math.round(sigRetryMs * 1.4));
         }
       };
 
@@ -189,30 +191,56 @@
       const now = Date.now();
       let changed = false;
 
+      // Проверяем реконнект WSS, если он отвалился в фоне
+      if ((!sigWs || sigWs.readyState === WebSocket.CLOSED) && !sigReconnectTimer) {
+        connectSignalServer();
+      }
+
       directory.forEach((user, id) => {
-        if (now - user.lastSeen > 22000) {
+        const rec = activePeers.get(id);
+        const hasLiveRtc = rec && (rec.iceState === 'connected' || rec.iceState === 'completed' || rec.iceState === 'checking');
+
+        // Если активен живой WebRTC-канал, не даём фоновому троттлингу разорвать звонок
+        if (hasLiveRtc) {
+          user.lastSeen = now;
+          return;
+        }
+
+        // 75 секунд защищает список от ложного удаления при троттлинге фоновых вкладок браузера
+        if (now - user.lastSeen > 75000) {
           directory.delete(id);
           removeActivePeer(id);
           changed = true;
         }
       });
 
-      if (activeCallId && activePeers.size === 0 && callStartedAt > 0 && (now - callStartedAt > 14000)) {
+      if (activeCallId && activePeers.size === 0 && callStartedAt > 0 && (now - callStartedAt > 18000)) {
         activeCallId = '';
         callStartedAt = 0;
         releaseLocalMic();
-        errorText = 'Не удалось установить соединение за 14 сек. Попробуйте ещё раз.';
+        errorText = 'Не удалось установить соединение за 18 сек. Попробуйте ещё раз.';
         changed = true;
       }
 
       if (changed) emitState();
       sendSignal('*', { kind: 'presence' });
     }, 4500);
+
+    // Прямой keepalive по WebRTC DataChannel, чтобы NAT не закрывал UDP/TCP порты при паузах в речи
+    dcKeepAliveTimer = setInterval(() => {
+      activePeers.forEach((rec) => {
+        if (rec.dc && rec.dc.readyState === 'open') {
+          try { rec.dc.send(JSON.stringify({ type: 'keepalive', ts: Date.now() })); } catch (e) {}
+        }
+      });
+    }, 8000);
   }
 
   function stopSignaling() {
     clearInterval(heartbeatTimer);
     heartbeatTimer = null;
+    clearInterval(dcKeepAliveTimer);
+    dcKeepAliveTimer = null;
     clearTimeout(sigReconnectTimer);
     sigReconnectTimer = null;
     clearInterval(sigPingTimer);
@@ -370,6 +398,8 @@
           rec.restartTimer = null;
           rec.reconnectAttempts = 0;
           errorText = '';
+          const dirUser = directory.get(remoteId);
+          if (dirUser) dirUser.lastSeen = Date.now();
           emitState();
           return;
         }
@@ -377,7 +407,7 @@
         if (st === 'disconnected') {
           clearTimeout(rec.restartTimer);
           rec.restartTimer = setTimeout(() => {
-            if (activePeers.has(remoteId) && pc.iceConnectionState === 'disconnected' && rec.reconnectAttempts < 2) {
+            if (activePeers.has(remoteId) && pc.iceConnectionState === 'disconnected' && rec.reconnectAttempts < 3) {
               rec.reconnectAttempts += 1;
               if (!polite) triggerOffer(true);
               else sendSignal(remoteId, { kind: 'need_restart' });
@@ -389,7 +419,7 @@
 
         if (st === 'failed' || st === 'closed') {
           clearTimeout(rec.restartTimer);
-          if (st === 'failed' && rec.reconnectAttempts < 2) {
+          if (st === 'failed' && rec.reconnectAttempts < 3) {
             rec.reconnectAttempts += 1;
             if (!polite) triggerOffer(true);
             else sendSignal(remoteId, { kind: 'need_restart' });
@@ -420,6 +450,8 @@
   function bindDataChannel(rec, dc) {
     rec.dc = dc;
     dc.onmessage = (ev) => {
+      const dirUser = directory.get(rec.peerId);
+      if (dirUser) dirUser.lastSeen = Date.now();
       try {
         const msg = JSON.parse(ev.data);
         if (msg.type === 'knock') window.FlowVoiceDSP?.playKnockKnock?.();
@@ -583,11 +615,7 @@
       if (rec && rec.pc.remoteDescription) {
         try {
           await rec.pc.addIceCandidate(msg.candidate);
-        } catch (err) {
-          if (!rec.ignoreOffer) {
-            // Игнорируем устаревшие кандидаты после рестарта ICE
-          }
-        }
+        } catch (err) {}
       } else {
         const list = pendingIce.get(remoteId) || [];
         list.push(msg.candidate);
@@ -725,6 +753,15 @@
       }))
     };
   }
+
+  document.addEventListener('visibilitychange', () => {
+    if (status === 'offline' || document.hidden) return;
+    if (!sigWs || sigWs.readyState !== WebSocket.OPEN) {
+      connectSignalServer();
+    } else {
+      sendSignal('*', { kind: 'presence' });
+    }
+  });
 
   window.addEventListener('beforeunload', () => goOffline());
 
