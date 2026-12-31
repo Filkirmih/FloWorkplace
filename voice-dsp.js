@@ -1,9 +1,9 @@
 /**
  * Базовый аудио-движок «Осознанного чата» (voice-dsp.js)
  * По умолчанию — эталонный прямой WebRTC-тракт браузера (0 задержки).
- * По кнопке «AQC» подключает автопилот voice-aqc.js с подменой трека на лету.
- * Включает физическое стерео-панорамирование (StereoPannerNode) с закреплением стороны
- * за каждым собеседником и безопасным фолбэком при блокировке AudioContext.
+ * В разговоре 1 на 1 выводит голос собеседника напрямую через <audio> (0 задержки Web Audio),
+ * а при подключении 2+ собеседников бесшовно включает физическое стерео-панорамирование
+ * (StereoPannerNode) с закреплением стороны за каждым участником.
  */
 (() => {
   'use strict';
@@ -65,6 +65,10 @@
           if (k) map.set(k.toLowerCase(), v ?? '');
         });
         map.set('useinbandfec', '1');
+        map.set('minptime', '10');
+        map.set('ptime', '20');
+        map.set('stereo', '0');
+        map.set('sprop-stereo', '0');
         map.set('maxaveragebitrate', String(targetBitrate));
         return fmtpPrefix + [...map.entries()].map(([k, v]) => (v !== '' ? `${k}=${v}` : k)).join(';');
       }
@@ -93,13 +97,21 @@
 
   function syncRemoteRoutingMode() {
     const webAudioRunning = Boolean(ac && ac.state === 'running');
+    // В разговоре 1 на 1 (1 собеседник) всегда используем прямой <audio> без задержки Web Audio
+    const useStereoGraph = webAudioRunning && remotePeers.size >= 2;
+
     remotePeers.forEach((p) => {
+      if (p.gainNode && ac) {
+        const targetGain = useStereoGraph ? 1.0 : 0.0;
+        if (Math.abs(p.gainNode.gain.value - targetGain) > 0.01) {
+          p.gainNode.gain.setValueAtTime(targetGain, ac.currentTime);
+        }
+      }
       if (p.audioEl) {
         if (p.audioEl.paused) {
           p.audioEl.play().catch(() => {});
         }
-        // Глушим <audio> ТОЛЬКО когда Web Audio запущен и панорама активна (иначе — безопасный фолбэк)
-        p.audioEl.muted = Boolean(webAudioRunning && p.panner);
+        p.audioEl.muted = Boolean(useStereoGraph && p.panner);
       }
     });
   }
@@ -344,7 +356,8 @@
       panner.pan.setValueAtTime(0, ctx.currentTime);
 
       gainNode = ctx.createGain();
-      gainNode.gain.setValueAtTime(1.0, ctx.currentTime);
+      // В 1x1 (пока это единственный собеседник) gainNode = 0, звук идёт напрямую через <audio>
+      gainNode.gain.setValueAtTime(0.0, ctx.currentTime);
 
       srcNode.connect(analyser);
       analyser.connect(panner);
@@ -361,7 +374,7 @@
     audioEl.srcObject = stream;
     audioEl.autoplay = true;
     audioEl.playsInline = true;
-    audioEl.muted = Boolean(ac && ac.state === 'running' && panner);
+    audioEl.muted = false;
     audioEl.volume = 1.0;
     audioEl.style.cssText = 'position:fixed;width:1px;height:1px;opacity:0.01;pointer-events:none;';
     document.body.appendChild(audioEl);
@@ -383,6 +396,7 @@
       holdFrames: 0
     });
 
+    syncRemoteRoutingMode();
     startTelemetryLoop();
     emitTelemetry();
   }
@@ -408,6 +422,7 @@
       p.audioEl.remove();
     }
     remotePeers.delete(peerId);
+    syncRemoteRoutingMode();
     stopTelemetryLoopIfIdle();
     emitTelemetry();
   }
