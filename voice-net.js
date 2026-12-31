@@ -1,9 +1,10 @@
 /**
  * Сетевой модуль «Осознанного чата» (voice-net.js)
- * Прямая сигнализация через WSS-сервер в Москве (wss://62-84-119-117.sslip.io:8443/ws),
- * разделённые STUN/TURN для быстрого прямого P2P, минимальный джиттер-буфер (playoutDelayHint = 20 мс),
- * сбор статистики WebRTC (RTT, P2P/TURN, джиттер-буфер), защита от гонок SDP (Perfect Negotiation)
- * и плавная подмена аудиотрека на лету (replaceAudioTrack).
+ * - Автоматический выбор маршрута P2P / TURN по реальному RTT (переход на TURN при >220 мс,
+ *   возврат на P2P, если разница <60 мс, с защитой от повторных переключений).
+ * - Адаптивный битрейт на лету: сброс до 64 kbps при высокой задержке и плавный ступенчатый
+ *   возврат (64k -> 98k -> 128k -> 192k) при нормализации канала.
+ * - Жёсткое ограничение джиттер-буфера: jitterBufferTarget = 30 мс + playoutDelayHint = 20 мс.
  */
 (() => {
   'use strict';
@@ -13,7 +14,6 @@
   const LOBBY_ROOM = 'flow-workplace-lobby';
   const DEFAULT_SIGNAL_WSS = 'wss://' + '62-84-119-117.sslip.io:8443/ws';
 
-  // Разделённые STUN и TURN: браузер сначала быстро собирает прямые P2P-кандидаты (host / srflx)
   const DEFAULT_ICE_SERVERS = [
     {
       urls: 'stun:62.84.119.117:3478'
@@ -28,6 +28,11 @@
       credential: 'FlowTurn2026'
     }
   ];
+
+  // Пороги авто-переключения маршрута и битрейта
+  const P2P_HIGH_RTT_MS = 220;
+  const TURN_MIN_GAIN_MS = 60;
+  const BITRATE_STEPS = [64000, 98000, 128000, 192000];
 
   let prefs = loadPrefs();
   let status = 'offline';
@@ -52,6 +57,9 @@
   const activePeers = new Map();
   const pendingPeers = new Map();
   const pendingIce = new Map();
+  // Запоминает предпочтительный транспорт ('all' или 'relay') и флаг завершённой проверки для каждого пира в текущем звонке
+  const peerTransportPref = new Map();
+
   let sigStats = { sdpTx: 0, sdpRx: 0, iceTx: 0, iceRx: 0 };
   let onStateChangeCb = null;
 
@@ -60,7 +68,7 @@
       const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
       return {
         userName: typeof raw?.userName === 'string' && raw.userName.trim() ? raw.userName.trim() : '',
-        profile: ['eco', 'standard', 'max'].includes(raw?.profile) ? raw.profile : 'standard',
+        profile: ['eco', 'standard', 'max', 'ultra'].includes(raw?.profile) ? raw.profile : 'standard',
         customWsUrl: typeof raw?.customWsUrl === 'string' ? raw.customWsUrl.trim() : ''
       };
     } catch (e) {
@@ -78,8 +86,8 @@
     }
   }
 
-  function getAdaptiveBitrate() {
-    const base = window.FlowVoiceDSP?.PROFILES?.[prefs.profile]?.bitrate || 128000;
+  function getCeilingBitrate() {
+    const base = window.FlowVoiceDSP?.PROFILES?.[prefs.profile]?.bitrate || 98000;
     const count = activePeers.size;
     if (count <= 3) return base;
     if (count <= 7) return Math.min(base, 128000);
@@ -87,13 +95,28 @@
     return Math.min(base, 40000);
   }
 
-  // --- 1. Сбор статистики качества WebRTC (RTT, P2P/TURN, Jitter Buffer) ---
+  function applyReceiverLowLatency(receiver) {
+    if (!receiver) return;
+    if ('jitterBufferTarget' in receiver) {
+      try { receiver.jitterBufferTarget = 30; } catch (e) {}
+    }
+    if ('playoutDelayHint' in receiver) {
+      try { receiver.playoutDelayHint = 0.02; } catch (e) {}
+    }
+  }
+
+  // --- 1. Сбор статистики WebRTC, авто-битрейт и авто-переключение P2P / TURN ---
   async function collectRtcStats() {
     if (activePeers.size === 0) return;
     let updated = false;
+    const ceiling = getCeilingBitrate();
 
-    for (const rec of activePeers.values()) {
+    for (const [remoteId, rec] of [...activePeers.entries()]) {
       if (!rec.pc || rec.pc.connectionState === 'closed') continue;
+
+      // Удерживаем жёсткий лимит джиттер-буфера 30 мс на всех приёмниках
+      rec.pc.getReceivers?.().forEach(applyReceiverLowLatency);
+
       try {
         const stats = await rec.pc.getStats();
         let selectedPair = null;
@@ -129,11 +152,86 @@
             rec.jitterBufMs = jitterBufMs;
             updated = true;
           }
+
+          // --- Адаптивный битрейт (64k при задержке -> плавный подъём до 98k / 128k / 192k) ---
+          const isCongested = (rttMs !== null && rttMs > 180) || (jitterBufMs !== null && jitterBufMs > 120);
+          const isHealthy = (rttMs === null || rttMs < 130) && (jitterBufMs === null || jitterBufMs < 80);
+
+          if (isCongested) {
+            rec.goodTicks = 0;
+            if (rec.effectiveBitrate !== 64000) {
+              rec.effectiveBitrate = 64000;
+              updated = true;
+            }
+          } else if (isHealthy) {
+            rec.goodTicks = (rec.goodTicks || 0) + 1;
+            if (rec.goodTicks >= 2 && rec.effectiveBitrate < ceiling) {
+              rec.goodTicks = 0;
+              const nextStep = BITRATE_STEPS.find((b) => b > rec.effectiveBitrate && b <= ceiling) || ceiling;
+              if (nextStep !== rec.effectiveBitrate) {
+                rec.effectiveBitrate = nextStep;
+                updated = true;
+              }
+            }
+          }
+
+          // --- Автоматический выбор маршрута P2P <-> TURN ---
+          const tPref = peerTransportPref.get(remoteId) || { policy: 'all', testedTurn: false, p2pRtt: null };
+          if (!tPref.testedTurn && rttMs !== null && (rec.iceState === 'connected' || rec.iceState === 'completed')) {
+            if (tPref.policy === 'all' && routeType === 'P2P') {
+              if (rttMs > P2P_HIGH_RTT_MS) {
+                rec.highRttStreak = (rec.highRttStreak || 0) + 1;
+                if (rec.highRttStreak >= 2) {
+                  // Фиксируем плохой RTT на P2P и пробуем маршрут через TURN
+                  peerTransportPref.set(remoteId, { policy: 'relay', testedTurn: false, p2pRtt: rttMs });
+                  switchPeerTransportPolicy(remoteId, rec.name, 'relay');
+                  return;
+                }
+              } else {
+                rec.highRttStreak = 0;
+              }
+            } else if (tPref.policy === 'relay' && routeType === 'TURN' && typeof tPref.p2pRtt === 'number') {
+              rec.turnProbeTicks = (rec.turnProbeTicks || 0) + 1;
+              if (rec.turnProbeTicks >= 2) {
+                const gainMs = tPref.p2pRtt - rttMs;
+                if (gainMs >= TURN_MIN_GAIN_MS) {
+                  // TURN дал ощутимый выигрыш — закрепляем TURN
+                  peerTransportPref.set(remoteId, { policy: 'relay', testedTurn: true, p2pRtt: tPref.p2pRtt });
+                  updated = true;
+                } else {
+                  // Разница незначительная — возвращаем прямой P2P
+                  peerTransportPref.set(remoteId, { policy: 'all', testedTurn: true, p2pRtt: tPref.p2pRtt });
+                  switchPeerTransportPolicy(remoteId, rec.name, 'all');
+                  return;
+                }
+              }
+            }
+          }
         }
       } catch (e) {}
     }
 
+    syncAllBitrates();
     if (updated) emitState();
+  }
+
+  async function switchPeerTransportPolicy(remoteId, remoteName, nextPolicy) {
+    if (!activeCallId || status === 'offline') return;
+    const oldRec = activePeers.get(remoteId);
+    if (oldRec) {
+      clearTimeout(oldRec.restartTimer);
+      try { oldRec.dc?.close(); } catch (e) {}
+      try { oldRec.pc?.close(); } catch (e) {}
+      activePeers.delete(remoteId);
+      pendingIce.delete(remoteId);
+    }
+    const newRec = await getOrCreateActivePeer(remoteId, remoteName, nextPolicy);
+    if (newRec && !newRec.polite && newRec.triggerOffer) {
+      newRec.triggerOffer(true);
+    } else {
+      sendSignal(remoteId, { kind: 'need_restart' });
+    }
+    emitState();
   }
 
   function startRtcStatsLoop() {
@@ -198,7 +296,6 @@
         }
         sendSignal('*', { kind: 'presence' });
 
-        // Пинг каждые 12 сек не даёт NAT и прокси рвать тихий WSS-канал
         sigPingTimer = setInterval(() => {
           if (ws.readyState === WebSocket.OPEN) {
             try { ws.send(JSON.stringify({ type: 'ping' })); } catch (e) {}
@@ -280,6 +377,7 @@
       if (activeCallId && activePeers.size === 0 && callStartedAt > 0 && (now - callStartedAt > 18000)) {
         activeCallId = '';
         callStartedAt = 0;
+        peerTransportPref.clear();
         releaseLocalMic();
         errorText = 'Не удалось установить соединение за 18 сек. Попробуйте ещё раз.';
         changed = true;
@@ -356,8 +454,8 @@
     }
   }
 
-  // --- 4. WebRTC P2P Mesh с защитой от дублирования пиров и мягким авто-переподключением ---
-  async function getOrCreateActivePeer(remoteId, remoteName) {
+  // --- 4. WebRTC P2P Mesh с авто-транспортом и мягким переподключением ---
+  async function getOrCreateActivePeer(remoteId, remoteName, forcedPolicy = null) {
     if (activePeers.has(remoteId)) {
       const ex = activePeers.get(remoteId);
       if (remoteName) ex.name = remoteName;
@@ -378,22 +476,31 @@
 
       if (!activeCallId) return null;
 
+      const tPref = peerTransportPref.get(remoteId);
+      const transportPolicy = forcedPolicy || tPref?.policy || 'all';
+
       const pc = new RTCPeerConnection({
         iceServers: DEFAULT_ICE_SERVERS,
-        iceTransportPolicy: 'all',
+        iceTransportPolicy: transportPolicy,
         iceCandidatePoolSize: 1
       });
 
       const polite = myPeerId.localeCompare(remoteId) < 0;
+      const ceiling = getCeilingBitrate();
       const rec = {
         peerId: remoteId,
         name: remoteName || directory.get(remoteId)?.name || `Коллега #${remoteId.slice(-3)}`,
         pc,
         dc: null,
         iceState: 'checking',
-        routeType: '...',
+        transportPolicy,
+        routeType: transportPolicy === 'relay' ? 'TURN...' : '...',
         rttMs: null,
         jitterBufMs: null,
+        effectiveBitrate: ceiling,
+        highRttStreak: 0,
+        turnProbeTicks: 0,
+        goodTicks: 0,
         polite,
         makingOffer: false,
         ignoreOffer: false,
@@ -423,7 +530,7 @@
           rec.makingOffer = true;
           const offer = await pc.createOffer(iceRestart ? { iceRestart: true } : undefined);
           if (pc.signalingState !== 'stable') return;
-          offer.sdp = window.FlowVoiceDSP?.transformOpusSdp?.(offer.sdp, getAdaptiveBitrate()) || offer.sdp;
+          offer.sdp = window.FlowVoiceDSP?.transformOpusSdp?.(offer.sdp, rec.effectiveBitrate) || offer.sdp;
           await pc.setLocalDescription(offer);
           sigStats.sdpTx += 1;
           sendSignal(remoteId, {
@@ -450,9 +557,7 @@
       };
 
       pc.ontrack = (ev) => {
-        if (ev.receiver && 'playoutDelayHint' in ev.receiver) {
-          try { ev.receiver.playoutDelayHint = 0.02; } catch (e) {}
-        }
+        applyReceiverLowLatency(ev.receiver);
         const rStream = ev.streams?.[0] || new MediaStream([ev.track]);
         window.FlowVoiceDSP?.attachRemoteStream?.(remoteId, rStream, { name: rec.name });
         collectRtcStats();
@@ -539,6 +644,7 @@
     window.FlowVoiceDSP?.detachRemoteStream?.(remoteId);
     activePeers.delete(remoteId);
     pendingIce.delete(remoteId);
+    peerTransportPref.delete(remoteId);
     stopRtcStatsLoopIfIdle();
 
     if (activePeers.size === 0 && activeCallId) {
@@ -553,15 +659,23 @@
   }
 
   function syncAllBitrates() {
-    const targetBitrate = getAdaptiveBitrate();
+    const ceiling = getCeilingBitrate();
     activePeers.forEach((rec) => {
+      if (rec.effectiveBitrate > ceiling) {
+        rec.effectiveBitrate = ceiling;
+      }
+      const targetBitrate = rec.effectiveBitrate || ceiling;
+      if (rec.appliedBitrate === targetBitrate) return;
+
       const sender = rec.pc?.getSenders?.().find((s) => s.track?.kind === 'audio');
       if (sender && sender.getParameters) {
         try {
           const params = sender.getParameters();
           if (!params.encodings || !params.encodings.length) params.encodings = [{}];
           params.encodings[0].maxBitrate = targetBitrate;
-          sender.setParameters(params).catch(() => {});
+          sender.setParameters(params)
+            .then(() => { rec.appliedBitrate = targetBitrate; })
+            .catch(() => {});
         } catch (e) {}
       }
     });
@@ -652,7 +766,7 @@
         }
 
         if (desc.sdp) {
-          desc.sdp = window.FlowVoiceDSP?.transformOpusSdp?.(desc.sdp, getAdaptiveBitrate()) || desc.sdp;
+          desc.sdp = window.FlowVoiceDSP?.transformOpusSdp?.(desc.sdp, rec.effectiveBitrate) || desc.sdp;
         }
 
         rec.isSettingRemoteAnswerPending = desc.type === 'answer';
@@ -669,7 +783,7 @@
 
         if (desc.type === 'offer') {
           const answer = await pc.createAnswer();
-          answer.sdp = window.FlowVoiceDSP?.transformOpusSdp?.(answer.sdp, getAdaptiveBitrate()) || answer.sdp;
+          answer.sdp = window.FlowVoiceDSP?.transformOpusSdp?.(answer.sdp, rec.effectiveBitrate) || answer.sdp;
           await pc.setLocalDescription(answer);
           sigStats.sdpTx += 1;
           sendSignal(remoteId, {
@@ -766,6 +880,7 @@
     activePeers.clear();
     pendingPeers.clear();
     pendingIce.clear();
+    peerTransportPref.clear();
     stopRtcStatsLoopIfIdle();
     activeCallId = '';
     callStartedAt = 0;
@@ -800,10 +915,15 @@
   }
 
   function setQualityProfile(nextProfile) {
-    if (!['eco', 'standard', 'max'].includes(nextProfile)) return;
+    if (!['eco', 'standard', 'max', 'ultra'].includes(nextProfile)) return;
     prefs.profile = nextProfile;
     savePrefs();
     window.FlowVoiceDSP?.setProfile?.(nextProfile);
+    const ceiling = getCeilingBitrate();
+    activePeers.forEach((rec) => {
+      rec.effectiveBitrate = ceiling;
+      rec.appliedBitrate = 0;
+    });
     syncAllBitrates();
     emitState();
   }
@@ -825,7 +945,8 @@
         iceState: p.iceState,
         routeType: p.routeType || '...',
         rttMs: p.rttMs,
-        jitterBufMs: p.jitterBufMs
+        jitterBufMs: p.jitterBufMs,
+        effectiveBitrate: p.effectiveBitrate || getCeilingBitrate()
       }))
     };
   }
