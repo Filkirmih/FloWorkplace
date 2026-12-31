@@ -1,6 +1,6 @@
 /**
  * Базовый аудио-движок «Осознанного чата» (voice-dsp.js)
- * По умолчанию — эталонный прямой WebRTC-тракт браузера (0 задержки).
+ * Профили: Эконом (64k), Стандарт (98k), Максимум (128k), Ультра (192k).
  * В разговоре 1 на 1 выводит голос собеседника напрямую через <audio> (0 задержки Web Audio),
  * а при подключении 2+ собеседников бесшовно включает физическое стерео-панорамирование
  * (StereoPannerNode) с закреплением стороны за каждым участником.
@@ -12,8 +12,9 @@
 
   const PROFILES = {
     eco: { id: 'eco', label: 'Эконом', bitrate: 64000, latencyMs: 10 },
-    standard: { id: 'standard', label: 'Стандарт', bitrate: 128000, latencyMs: 15 },
-    max: { id: 'max', label: 'Максимум (HD)', bitrate: 192000, latencyMs: 20 }
+    standard: { id: 'standard', label: 'Стандарт', bitrate: 98000, latencyMs: 15 },
+    max: { id: 'max', label: 'Максимум', bitrate: 128000, latencyMs: 15 },
+    ultra: { id: 'ultra', label: 'Ультра', bitrate: 192000, latencyMs: 20 }
   };
 
   let ac = null;
@@ -35,7 +36,7 @@
     try {
       return localStorage.getItem(AQC_PREF_KEY) === '1';
     } catch (e) {
-      return false; // По умолчанию ВЫКЛ (чистая стартовая точка)
+      return false;
     }
   }
 
@@ -45,7 +46,7 @@
     } catch (e) {}
   }
 
-  function transformOpusSdp(sdp, targetBitrate = 128000) {
+  function transformOpusSdp(sdp, targetBitrate = 98000) {
     if (!sdp || typeof sdp !== 'string') return sdp;
     const lines = sdp.split('\r\n');
     let opusPt = null;
@@ -97,7 +98,6 @@
 
   function syncRemoteRoutingMode() {
     const webAudioRunning = Boolean(ac && ac.state === 'running');
-    // В разговоре 1 на 1 (1 собеседник) всегда используем прямой <audio> без задержки Web Audio
     const useStereoGraph = webAudioRunning && remotePeers.size >= 2;
 
     remotePeers.forEach((p) => {
@@ -149,7 +149,6 @@
     profile = PROFILES[desiredProfile] ? desiredProfile : 'standard';
     stopLocalMic();
 
-    // Если AQC включён — отключаем только браузерный autoGainControl, чтобы не было конфликта двух AGC
     rawMicStream = await navigator.mediaDevices.getUserMedia({
       audio: {
         echoCancellation: true,
@@ -161,7 +160,6 @@
 
     rawMicStream.getAudioTracks().forEach((t) => { t.enabled = !micMuted; });
 
-    // По умолчанию (AQC выключен) отдаём прямой поток без AudioContext (0 задержки)
     if (!aqcEnabled || !window.FlowVoiceAQC) {
       activeTier = 'webrtc-native-3a';
       return rawMicStream;
@@ -206,7 +204,6 @@
     aqcEnabled = Boolean(enabled);
     saveAqcPref(aqcEnabled);
 
-    // Если звонок активен — переключаем поток на лету без разрыва связи
     if (rawMicStream && window.FlowVoiceNet?.replaceAudioTrack) {
       try {
         const nextStream = await startLocalMic(profile);
@@ -248,8 +245,8 @@
   function assignStableSlot() {
     const used = new Set();
     remotePeers.forEach((p) => used.add(p.slotIndex));
-    if (!used.has(0)) return 0; // Левый канал (-0.68)
-    if (!used.has(1)) return 1; // Правый канал (+0.68)
+    if (!used.has(0)) return 0;
+    if (!used.has(1)) return 1;
     return nextSlotCounter++;
   }
 
@@ -296,7 +293,6 @@
 
     const overlapActive = speakingPeers.length === 2;
     if (overlapActive) {
-      // Закрепляем постоянную сторону за каждым собеседником по его slotIndex
       speakingPeers.sort((a, b) => a.slotIndex - b.slotIndex);
       speakingPeers[0].pan = -0.68;
       speakingPeers[1].pan = 0.68;
@@ -356,7 +352,6 @@
       panner.pan.setValueAtTime(0, ctx.currentTime);
 
       gainNode = ctx.createGain();
-      // В 1x1 (пока это единственный собеседник) gainNode = 0, звук идёт напрямую через <audio>
       gainNode.gain.setValueAtTime(0.0, ctx.currentTime);
 
       srcNode.connect(analyser);
