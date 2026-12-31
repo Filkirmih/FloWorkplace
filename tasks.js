@@ -1,7 +1,7 @@
 /**
- * Универсальный модуль задач Flow Workplace (tasks.js) — Финальная сборка (Фрагмент 1/3)
- * Парковка мыслей -> Сегментированное круговое меню -> Умная дата/время с графиком работы
- * -> Матрица Эйзенхауэра + Канбан (Drag-and-Drop + история статусов) -> Фокус 1-3-5.
+ * Универсальный модуль задач Flow Workplace (tasks.js) — Фрагмент 1/3
+ * Концентрическое колесо (6 цветовых клиньев x 4 кольца: Без / Старт / Конец / Старт+Конец)
+ * -> Умная дата/время (включая интервал Старт+Конец) -> Матрица + Канбан + Фокус 1-3-5.
  */
 (() => {
   'use strict';
@@ -9,19 +9,20 @@
   const STORAGE_KEY = 'flow_tasks_hub_v1';
 
   const COLORS = [
-    { id: 'blue',   label: 'Поток',    hex: '#5b9bd5', bg: 'rgba(91, 155, 213, .18)',  brd: 'rgba(91, 155, 213, .55)' },
-    { id: 'mint',   label: 'Мята',     hex: '#68b88e', bg: 'rgba(104, 184, 142, .18)', brd: 'rgba(104, 184, 142, .55)' },
-    { id: 'amber',  label: 'Янтарь',   hex: '#e5c05b', bg: 'rgba(229, 192, 91, .18)',  brd: 'rgba(229, 192, 91, .55)' },
-    { id: 'orange', label: 'Терракот', hex: '#e09f5a', bg: 'rgba(224, 159, 90, .18)',  brd: 'rgba(224, 159, 90, .55)' },
-    { id: 'coral',  label: 'Коралл',   hex: '#e06c75', bg: 'rgba(224, 108, 117, .18)', brd: 'rgba(224, 108, 117, .55)' },
-    { id: 'violet', label: 'Фиолет',   hex: '#a78bfa', bg: 'rgba(167, 139, 250, .18)', brd: 'rgba(167, 139, 250, .55)' }
+    { id: 'blue',   label: 'Поток',    hex: '#5b9bd5', rgb: '91, 155, 213',  bg: 'rgba(91, 155, 213, .18)',  brd: 'rgba(91, 155, 213, .55)' },
+    { id: 'mint',   label: 'Мята',     hex: '#68b88e', rgb: '104, 184, 142', bg: 'rgba(104, 184, 142, .18)', brd: 'rgba(104, 184, 142, .55)' },
+    { id: 'amber',  label: 'Янтарь',   hex: '#e5c05b', rgb: '229, 192, 91',  bg: 'rgba(229, 192, 91, .18)',  brd: 'rgba(229, 192, 91, .55)' },
+    { id: 'orange', label: 'Терракот', hex: '#e09f5a', rgb: '224, 159, 90',  bg: 'rgba(224, 159, 90, .18)',  brd: 'rgba(224, 159, 90, .55)' },
+    { id: 'coral',  label: 'Коралл',   hex: '#e06c75', rgb: '224, 108, 117', bg: 'rgba(224, 108, 117, .18)', brd: 'rgba(224, 108, 117, .55)' },
+    { id: 'violet', label: 'Фиолет',   hex: '#a78bfa', rgb: '167, 139, 250', bg: 'rgba(167, 139, 250, .18)', brd: 'rgba(167, 139, 250, .55)' }
   ];
 
-  const ALERT_MODES = [
-    { id: 'remind',    label: 'Напоминание' },
-    { id: 'countdown', label: 'Таймер' },
-    { id: 'both',      label: 'Оба сигнала' },
-    { id: 'none',      label: 'Без сигнала' }
+  // 4 концентрических кольца от центра к краю
+  const WHEEL_RINGS = [
+    { id: 'none',  short: 'Без',         full: 'Без отметок',           rIn: 36,  rOut: 66,  alpha: 0.14 },
+    { id: 'start', short: 'Старт',       full: 'Начало задачи',         rIn: 66,  rOut: 98,  alpha: 0.22 },
+    { id: 'end',   short: 'Конец',       full: 'Конец задачи',          rIn: 98,  rOut: 130, alpha: 0.30 },
+    { id: 'both',  short: 'Старт+Конец', full: 'Начало и Конец задачи', rIn: 130, rOut: 164, alpha: 0.38 }
   ];
 
   const QUADRANTS = [
@@ -75,19 +76,35 @@
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   }
 
-  function fmtStamp(ts) {
-    const d = new Date(ts || Date.now());
-    return `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  function fmtTimeOnly(ts) {
+    const d = new Date(ts);
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
   }
 
-  function fmtDueShort(ts) {
-    if (!ts) return '';
-    const d = new Date(ts);
-    const now = new Date();
-    const hh = String(d.getHours()).padStart(2, '0');
-    const mm = String(d.getMinutes()).padStart(2, '0');
-    if (d.toDateString() === now.toDateString()) return `Сегодня ${hh}:${mm}`;
-    return fmtStamp(ts);
+  function fmtStamp(ts) {
+    const d = new Date(ts || Date.now());
+    return `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')} ${fmtTimeOnly(d)}`;
+  }
+
+  function fmtTaskTiming(t) {
+    const mode = t.alertMode || 'none';
+    if (mode === 'none') return '';
+    if (mode === 'start' && t.startAt) {
+      const isToday = new Date(t.startAt).toDateString() === new Date().toDateString();
+      return '🟢 Старт: ' + (isToday ? fmtTimeOnly(t.startAt) : fmtStamp(t.startAt));
+    }
+    if (mode === 'end' && t.dueAt) {
+      const isToday = new Date(t.dueAt).toDateString() === new Date().toDateString();
+      return '🏁 Конец: ' + (isToday ? fmtTimeOnly(t.dueAt) : fmtStamp(t.dueAt));
+    }
+    if (mode === 'both' && t.startAt && t.dueAt) {
+      const d1 = new Date(t.startAt);
+      const isToday = d1.toDateString() === new Date().toDateString();
+      const prefix = isToday ? '' : `${String(d1.getDate()).padStart(2, '0')}.${String(d1.getMonth() + 1).padStart(2, '0')} `;
+      return `🕒 ${prefix}${fmtTimeOnly(t.startAt)}–${fmtTimeOnly(t.dueAt)}`;
+    }
+    if (t.dueAt) return '🔔 ' + fmtStamp(t.dueAt);
+    return '';
   }
 
   function fmtCountdown(ts) {
@@ -103,7 +120,6 @@
     return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
   }
 
-  // Чтение рабочего графика из shift-walk.js для умных пресетов
   function getWorkScheduleCfg() {
     const sw = window.FlowShiftWalk?.getState?.();
     const startStr = typeof sw?.start === 'string' && sw.start.includes(':') ? sw.start : '09:00';
@@ -121,25 +137,19 @@
       base.setHours(base.getHours() + 1);
       return base;
     }
-
     if (presetKey === 'tomorrow') {
       base.setDate(base.getDate() + 1);
       base.setHours(startH, startM, 0, 0);
       return base;
     }
-
     if (presetKey === 'week_end') {
-      // Последний рабочий день текущей недели (или ближайший следующий, если неделя уже закончилась)
       let found = null;
       for (let offset = 0; offset <= 7; offset++) {
         const probe = new Date(base);
         probe.setDate(base.getDate() + offset);
-        const dow = probe.getDay();
         const nextProbe = new Date(probe);
         nextProbe.setDate(probe.getDate() + 1);
-        const isWork = workDays.includes(dow);
-        const nextIsOff = !workDays.includes(nextProbe.getDay());
-        if (isWork && nextIsOff) {
+        if (workDays.includes(probe.getDay()) && !workDays.includes(nextProbe.getDay())) {
           found = probe;
           break;
         }
@@ -148,26 +158,19 @@
       res.setHours(startH, startM, 0, 0);
       return res;
     }
-
     if (presetKey === 'next_week') {
-      // Первый рабочий день после ближайших выходных
       let sawOffDay = false;
       let found = null;
       for (let offset = 1; offset <= 10; offset++) {
         const probe = new Date(base);
         probe.setDate(base.getDate() + offset);
-        const isWork = workDays.includes(probe.getDay());
-        if (!isWork) sawOffDay = true;
-        else if (sawOffDay) {
-          found = probe;
-          break;
-        }
+        if (!workDays.includes(probe.getDay())) sawOffDay = true;
+        else if (sawOffDay) { found = probe; break; }
       }
       const res = found || new Date(base.getTime() + 3 * 86400000);
       res.setHours(startH, startM, 0, 0);
       return res;
     }
-
     return base;
   }
 
@@ -322,21 +325,21 @@
       /* Модальный мастер в едином стиле с виджетом таймера */
       .ft-wiz-bg { position: fixed; inset: 0; z-index: 98000; background: rgba(6, 9, 15, .76); backdrop-filter: blur(8px); display: flex; align-items: center; justify-content: center; padding: 14px; }
       .ft-wiz-card {
-        width: 100%; max-width: 430px; background: var(--card); backdrop-filter: blur(22px) saturate(140%);
+        width: 100%; max-width: 440px; background: var(--card); backdrop-filter: blur(22px) saturate(140%);
         border: 1px solid var(--brd); border-radius: 22px; padding: 16px;
         box-shadow: 0 24px 60px rgba(0, 0, 0, .85), inset 0 1px 0 rgba(255, 255, 255, .1);
         display: flex; flex-direction: column; gap: 10px; color: var(--text); text-align: center;
       }
       .ft-wiz-hdr { display: flex; justify-content: space-between; align-items: center; padding-bottom: 6px; border-bottom: 1px solid rgba(255, 255, 255, .06); }
       .ft-wiz-task-pill { padding: 6px 12px; border-radius: 12px; background: rgba(10, 14, 22, .52); border: 1px solid var(--brd); font-size: 12.5px; font-weight: 600; }
-      .ft-wheel-box { width: 310px; height: 310px; margin: 0 auto; user-select: none; }
+
+      /* Концентрическое колесо 6 секторов x 4 кольца */
+      .ft-wheel-box { width: 356px; height: 356px; margin: 0 auto; user-select: none; }
       .ft-wheel-svg { width: 100%; height: 100%; overflow: visible; }
-      .ft-seg-color { cursor: pointer; transition: transform .18s ease, filter .18s ease; }
-      .ft-seg-color:hover { filter: brightness(1.18); }
-      .ft-seg-alert { cursor: pointer; transition: filter .15s ease; }
-      .ft-seg-alert:hover { filter: brightness(1.28); }
-      .ft-wheel-lbl { pointer-events: none; font-size: 10.5px; font-weight: 600; fill: #f4f7fb; text-anchor: middle; dominant-baseline: central; }
-      .ft-wheel-sub { pointer-events: none; font-size: 9px; font-weight: 500; fill: #9aa1b0; text-anchor: middle; dominant-baseline: central; }
+      .ft-cell-arc { cursor: pointer; transition: filter .14s ease, stroke-width .14s ease; }
+      .ft-cell-arc:hover { filter: brightness(1.38); stroke: #ffffff; stroke-width: 1.8; }
+      .ft-cell-lbl { pointer-events: none; font-size: 8.2px; font-weight: 600; fill: #eef4fc; text-anchor: middle; dominant-baseline: central; }
+      .ft-rim-lbl { pointer-events: none; font-size: 10.5px; font-weight: 700; text-anchor: middle; dominant-baseline: central; }
 
       .ft-presets-row { display: flex; flex-wrap: wrap; gap: 5px; justify-content: center; }
       .ft-day-agenda {
@@ -368,6 +371,7 @@
       isThought: true,
       color: 'blue',
       alertMode: 'none',
+      startAt: null,
       dueAt: null,
       notified: false,
       eisenhower: 'do',
@@ -402,14 +406,15 @@
   function getTodayScheduleItems() {
     const todayStr = new Date().toDateString();
     return state.items
-      .filter((it) => !it.isThought && it.kanban !== 'done' && it.dueAt)
-      .filter((it) => new Date(it.dueAt).toDateString() === todayStr)
+      .filter((it) => !it.isThought && it.kanban !== 'done' && (it.startAt || it.dueAt))
+      .filter((it) => new Date(it.startAt || it.dueAt).toDateString() === todayStr)
       .map((it) => {
-        const d = new Date(it.dueAt);
-        const time = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+        const primaryTs = it.startAt || it.dueAt;
+        const time = fmtTimeOnly(primaryTs);
         const qTitle = QUADRANTS.find((q) => q.id === it.eisenhower)?.title || '';
         const kLabel = KANBAN_COLS.find((k) => k.id === it.kanban)?.label || '';
-        return { id: it.id, time, title: it.text, desc: `Задача из модуля (${qTitle} · ${kLabel})` };
+        const rangeInfo = (it.startAt && it.dueAt) ? ` (${fmtTimeOnly(it.startAt)}–${fmtTimeOnly(it.dueAt)})` : '';
+        return { id: it.id, time, title: it.text, desc: `Задача${rangeInfo} · ${qTitle} · ${kLabel}` };
       });
   }
 
@@ -417,13 +422,14 @@
     const now = Date.now();
     let changed = false;
     state.items.forEach((it) => {
-      if (it.isThought || it.kanban === 'done' || !it.dueAt || it.notified) return;
-      if ((it.alertMode === 'remind' || it.alertMode === 'both') && now >= it.dueAt) {
+      if (it.isThought || it.kanban === 'done' || it.notified) return;
+      const triggerTs = it.alertMode === 'start' ? it.startAt : (it.dueAt || it.startAt);
+      if (triggerTs && it.alertMode !== 'none' && now >= triggerTs) {
         it.notified = true;
         changed = true;
         window.FlowTimerCore?.playSignal?.();
         if ('Notification' in window && Notification.permission === 'granted') {
-          try { new Notification('📌 Напоминание по задаче', { body: it.text }); } catch (e) {}
+          try { new Notification('📌 Время задачи', { body: it.text }); } catch (e) {}
         }
       }
     });
@@ -435,7 +441,7 @@
       });
     }
   }
-  // --- 3. Трёхшаговый мастер (Финальный: колесо + умный циферблат + матрица) ---
+  // --- 3. Трёхшаговый мастер (6 клиньев x 4 кольца -> Дата/Время -> Матрица) ---
   function closeWizard() {
     if (wizardEl) {
       wizardEl.remove();
@@ -448,11 +454,15 @@
     if (!item) return;
     closeWizard();
 
+    const defaultStart = item.startAt || (Date.now() + 3600000);
+    const defaultEnd = item.dueAt || (defaultStart + 3600000);
     const draft = {
       step: 1,
       color: item.color || 'blue',
       alertMode: item.alertMode || 'none',
-      dueAt: item.dueAt || (Date.now() + 3600000),
+      startAt: defaultStart,
+      dueAt: defaultEnd,
+      rangeTarget: 'start',
       clockMode: 'h'
     };
 
@@ -466,83 +476,111 @@
       const colObj = getColorObj(draft.color);
 
       if (draft.step === 1) {
-        const cx = 155, cy = 155;
-        const colorSectors = COLORS.map((c, idx) => {
-          const a0 = idx * 60 + 1.5;
-          const a1 = (idx + 1) * 60 - 1.5;
-          const aMid = (a0 + a1) * 0.5;
-          const active = c.id === draft.color;
-          const shift = active ? polarPoint(0, 0, 5, aMid) : { x: 0, y: 0 };
-          const lblPt = polarPoint(cx + shift.x, cy + shift.y, 70, aMid);
-          const d = sectorArcPath(cx, cy, 44, 94, a0, a1);
-          return `
-            <g class="ft-seg-color" data-wcol="${c.id}" style="transform:translate(${shift.x.toFixed(1)}px,${shift.y.toFixed(1)}px)">
-              <path d="${d}" fill="${c.bg}" stroke="${active ? '#ffffff' : c.brd}" stroke-width="${active ? 2 : 1.2}"></path>
-              <text x="${lblPt.x.toFixed(1)}" y="${lblPt.y.toFixed(1)}" class="ft-wheel-lbl" style="fill:${active ? '#ffffff' : c.hex}">${c.label}</text>
-            </g>
-          `;
-        }).join('');
+        const cx = 188, cy = 188;
+        let sectorsSvg = '';
+        let rimLabelsSvg = '';
 
-        const alertSectors = ALERT_MODES.map((m, idx) => {
-          const a0 = idx * 90 + 1.5;
-          const a1 = (idx + 1) * 90 - 1.5;
+        COLORS.forEach((c, cIdx) => {
+          const a0 = cIdx * 60 + 1.2;
+          const a1 = (cIdx + 1) * 60 - 1.2;
           const aMid = (a0 + a1) * 0.5;
-          const lblPt = polarPoint(cx, cy, 124, aMid);
-          const d = sectorArcPath(cx, cy, 99, 148, a0, a1);
-          const isNone = m.id === 'none';
-          return `
-            <g class="ft-seg-alert" data-walert="${m.id}">
-              <path d="${d}" fill="${isNone ? 'rgba(255,255,255,.06)' : colObj.bg}" stroke="${isNone ? 'rgba(255,255,255,.2)' : colObj.brd}" stroke-width="1.3"></path>
-              <text x="${lblPt.x.toFixed(1)}" y="${lblPt.y.toFixed(1)}" class="ft-wheel-lbl">${m.label}</text>
-            </g>
-          `;
-        }).join('');
+          const rimPt = polarPoint(cx, cy, 178, aMid);
+          rimLabelsSvg += `<text x="${rimPt.x.toFixed(1)}" y="${rimPt.y.toFixed(1)}" class="ft-rim-lbl" style="fill:${c.hex}">${c.label}</text>`;
+
+          WHEEL_RINGS.forEach((ring) => {
+            const d = sectorArcPath(cx, cy, ring.rIn, ring.rOut, a0, a1);
+            const rMid = (ring.rIn + ring.rOut) * 0.5;
+            const lblPt = polarPoint(cx, cy, rMid, aMid);
+            let rot = aMid - 90;
+            if (aMid > 180) rot += 180;
+            const isSel = c.id === draft.color && ring.id === draft.alertMode;
+
+            sectorsSvg += `
+              <g data-pick-col="${c.id}" data-pick-ring="${ring.id}" data-ring-full="${ring.full}">
+                <path class="ft-cell-arc" d="${d}"
+                  fill="rgba(${c.rgb}, ${ring.alpha})"
+                  stroke="${isSel ? '#ffffff' : `rgba(${c.rgb}, 0.55)`}"
+                  stroke-width="${isSel ? 2 : 1.1}"></path>
+                <text x="${lblPt.x.toFixed(1)}" y="${lblPt.y.toFixed(1)}" class="ft-cell-lbl"
+                  transform="rotate(${rot.toFixed(1)} ${lblPt.x.toFixed(1)} ${lblPt.y.toFixed(1)})">${ring.short}</text>
+              </g>
+            `;
+          });
+        });
+
+        const curRingObj = WHEEL_RINGS.find((r) => r.id === draft.alertMode) || WHEEL_RINGS[0];
 
         wizardEl.innerHTML = `
-          <div class="ft-wiz-card">
+          <div class="ft-wiz-card" style="max-width:450px">
             <div class="ft-wiz-hdr">
-              <span class="fw-badge" style="background:rgba(91,155,213,.16);color:#9ac6ee">Шаг 1/3 · Сектор цвета и сигнал</span>
+              <span class="fw-badge" style="background:rgba(91,155,213,.16);color:#9ac6ee">Шаг 1/3 · Сектор цвета и отметки</span>
               <button type="button" class="fw-w-icon-btn" id="ft-w-close">✕</button>
             </div>
             <div class="ft-wiz-task-pill" style="border-color:${colObj.brd};color:${colObj.hex}">${esc(item.text)}</div>
-            <div class="ft-wheel-box">
-              <svg class="ft-wheel-svg" viewBox="0 0 310 310">
-                ${alertSectors}
-                ${colorSectors}
-                <circle cx="${cx}" cy="${cy}" r="38" fill="rgba(10,14,22,.92)" stroke="${colObj.brd}" stroke-width="1.5"></circle>
-                <text x="${cx}" y="${cy - 6}" class="ft-wheel-lbl" style="fill:${colObj.hex}">${colObj.label}</text>
-                <text x="${cx}" y="${cy + 9}" class="ft-wheel-sub">Выберите</text>
+            <div class="ft-wheel-box" style="width:376px;height:376px">
+              <svg class="ft-wheel-svg" viewBox="0 0 376 376">
+                ${sectorsSvg}
+                ${rimLabelsSvg}
+                <circle cx="${cx}" cy="${cy}" r="33" fill="rgba(10,14,22,.94)" stroke="${colObj.brd}" stroke-width="1.5"></circle>
+                <text id="ft-c-col" x="${cx}" y="${cy - 6}" class="ft-cell-lbl" style="font-size:10px;fill:${colObj.hex}">${colObj.label}</text>
+                <text id="ft-c-mod" x="${cx}" y="${cy + 7}" class="ft-cell-lbl" style="font-size:8px;fill:#9aa1b0">${curRingObj.short}</text>
               </svg>
             </div>
-            <div style="font-size:11px;color:var(--muted)">Наведите на внутренний цветной сектор и нажмите нужный режим на внешнем кольце</div>
+            <div id="ft-wheel-hint" style="font-size:11px;color:var(--muted)">
+              Выбрано: <strong style="color:${colObj.hex}">${colObj.label}</strong> · ${curRingObj.full}
+            </div>
           </div>
         `;
 
         wizardEl.querySelector('#ft-w-close').onclick = closeWizard;
-        wizardEl.querySelectorAll('[data-wcol]').forEach((seg) => {
-          const pick = () => { if (draft.color !== seg.dataset.wcol) { draft.color = seg.dataset.wcol; renderStep(); } };
-          seg.onmouseenter = pick;
-          seg.onclick = pick;
-        });
-        wizardEl.querySelectorAll('[data-walert]').forEach((seg) => {
-          seg.onclick = () => {
-            draft.alertMode = seg.dataset.walert;
+        const cColEl = wizardEl.querySelector('#ft-c-col');
+        const cModEl = wizardEl.querySelector('#ft-c-mod');
+        const hintEl = wizardEl.querySelector('#ft-wheel-hint');
+
+        wizardEl.querySelectorAll('[data-pick-col]').forEach((cell) => {
+          cell.onmouseenter = () => {
+            const cObj = getColorObj(cell.dataset.pickCol);
+            const rShort = WHEEL_RINGS.find((r) => r.id === cell.dataset.pickRing)?.short || '';
+            if (cColEl) { cColEl.textContent = cObj.label; cColEl.style.fill = cObj.hex; }
+            if (cModEl) cModEl.textContent = rShort;
+            if (hintEl) hintEl.innerHTML = `Выбор: <strong style="color:${cObj.hex}">${cObj.label}</strong> · ${cell.dataset.ringFull}`;
+          };
+          cell.onclick = () => {
+            draft.color = cell.dataset.pickCol;
+            draft.alertMode = cell.dataset.pickRing;
+            draft.rangeTarget = 'start';
+            draft.clockMode = 'h';
             draft.step = draft.alertMode === 'none' ? 3 : 2;
             renderStep();
           };
         });
       } else if (draft.step === 2) {
-        const dObj = new Date(draft.dueAt);
+        const isBoth = draft.alertMode === 'both';
+        const activeTs = isBoth
+          ? (draft.rangeTarget === 'start' ? draft.startAt : draft.dueAt)
+          : (draft.alertMode === 'start' ? draft.startAt : draft.dueAt);
+
+        const dObj = new Date(activeTs);
         let selH = dObj.getHours();
         let selM = dObj.getMinutes();
         const dateStr = toIsoDate(dObj);
 
+        const stepLabel = isBoth
+          ? (draft.rangeTarget === 'start' ? 'Шаг 2/3 · Время начала (1/2)' : 'Шаг 2/3 · Время окончания (2/2)')
+          : (draft.alertMode === 'start' ? 'Шаг 2/3 · Начало задачи' : 'Шаг 2/3 · Конец задачи');
+
         wizardEl.innerHTML = `
           <div class="ft-wiz-card">
             <div class="ft-wiz-hdr">
-              <span class="fw-badge" style="background:rgba(91,155,213,.16);color:#9ac6ee">Шаг 2/3 · Дата и время</span>
+              <span class="fw-badge" style="background:rgba(91,155,213,.16);color:#9ac6ee">${stepLabel}</span>
               <button type="button" class="fw-w-icon-btn" id="ft-w-close">✕</button>
             </div>
+            ${isBoth ? `
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+                <button type="button" class="ft-tab ${draft.rangeTarget === 'start' ? 'active' : ''}" id="ft-rng-start">🟢 Старт: ${fmtTimeOnly(draft.startAt)}</button>
+                <button type="button" class="ft-tab ${draft.rangeTarget === 'end' ? 'active' : ''}" id="ft-rng-end">🏁 Конец: ${fmtTimeOnly(draft.dueAt)}</button>
+              </div>
+            ` : ''}
             <div class="ft-presets-row">
               <button type="button" class="fw-top-btn" data-qdate="tomorrow">Завтра</button>
               <button type="button" class="fw-top-btn" data-qdate="week_end">В конце недели</button>
@@ -555,7 +593,7 @@
               <span>:</span>
               <button type="button" id="ft-cp-m" class="fw-top-btn" style="font-size:20px;height:34px">${String(selM).padStart(2, '0')}</button>
             </div>
-            <div id="ft-cp-dial" style="position:relative;width:200px;height:200px;margin:0 auto;border-radius:50%;background:rgba(10,14,22,.56);border:1px solid rgba(255,255,255,.14);touch-action:none;cursor:pointer"></div>
+            <div id="ft-cp-dial" style="position:relative;width:196px;height:196px;margin:0 auto;border-radius:50%;background:rgba(10,14,22,.56);border:1px solid rgba(255,255,255,.14);touch-action:none;cursor:pointer"></div>
             <div class="ft-day-agenda" id="ft-day-agenda"></div>
             <div style="display:flex;gap:8px">
               <button type="button" class="fw-btn-sec" id="ft-w-back" style="flex:1;height:32px">← Назад</button>
@@ -570,15 +608,35 @@
         const dateInp = wizardEl.querySelector('#ft-w-date');
         const agendaEl = wizardEl.querySelector('#ft-day-agenda');
 
+        const commitCurrentStamp = () => {
+          const [yy, mm, dd] = (dateInp.value || dateStr).split('-').map(Number);
+          const stamp = new Date(yy, (mm || 1) - 1, dd || 1, selH, selM, 0).getTime();
+          if (draft.alertMode === 'start') {
+            draft.startAt = stamp;
+            draft.dueAt = null;
+          } else if (draft.alertMode === 'end') {
+            draft.startAt = null;
+            draft.dueAt = stamp;
+          } else if (draft.alertMode === 'both') {
+            if (draft.rangeTarget === 'start') {
+              draft.startAt = stamp;
+              if (draft.dueAt <= stamp) draft.dueAt = stamp + 3600000;
+            } else {
+              draft.dueAt = stamp < draft.startAt ? stamp + 86400000 : stamp;
+            }
+          }
+        };
+
         const renderDayAgenda = () => {
           const targetDate = dateInp.value || dateStr;
           const selMins = selH * 60 + selM;
           const planned = state.items
-            .filter((x) => x.id !== item.id && !x.isThought && x.kanban !== 'done' && x.dueAt)
-            .filter((x) => toIsoDate(new Date(x.dueAt)) === targetDate)
+            .filter((x) => x.id !== item.id && !x.isThought && x.kanban !== 'done' && (x.startAt || x.dueAt))
+            .filter((x) => toIsoDate(new Date(x.startAt || x.dueAt)) === targetDate)
             .map((x) => {
-              const dt = new Date(x.dueAt);
-              return { time: `${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`, mins: dt.getHours() * 60 + dt.getMinutes(), text: x.text };
+              const dt = new Date(x.startAt || x.dueAt);
+              const tLabel = (x.startAt && x.dueAt) ? `${fmtTimeOnly(x.startAt)}–${fmtTimeOnly(x.dueAt)}` : fmtTimeOnly(dt);
+              return { time: tLabel, mins: dt.getHours() * 60 + dt.getMinutes(), text: x.text };
             });
 
           if (targetDate === toIsoDate(new Date())) {
@@ -608,8 +666,8 @@
           mBtn.style.borderColor = draft.clockMode === 'm' ? 'var(--work)' : 'var(--brd)';
           const isInner = draft.clockMode === 'h' && (selH === 0 || selH > 12);
           const deg = draft.clockMode === 'h' ? (selH % 12) * 30 : selM * 6;
-          const len = draft.clockMode === 'h' ? (isInner ? 50 : 78) : 78;
-          const tip = polarPoint(100, 100, len, deg);
+          const len = draft.clockMode === 'h' ? (isInner ? 48 : 76) : 76;
+          const tip = polarPoint(98, 98, len, deg);
 
           let html = `
             <div style="position:absolute;left:50%;bottom:50%;width:2px;height:${len}px;background:var(--work);transform-origin:bottom center;transform:translateX(-50%) rotate(${deg}deg)"></div>
@@ -618,16 +676,16 @@
           if (draft.clockMode === 'h') {
             for (let i = 1; i <= 12; i++) {
               const a = (i * 30 - 90) * Math.PI / 180;
-              html += `<div style="position:absolute;left:${100 + Math.cos(a) * 78}px;top:${100 + Math.sin(a) * 78}px;transform:translate(-50%,-50%);font-size:11px;font-weight:${selH === i ? 700 : 400};color:${selH === i ? '#fff' : 'var(--text)'}">${i}</div>`;
+              html += `<div style="position:absolute;left:${98 + Math.cos(a) * 76}px;top:${98 + Math.sin(a) * 76}px;transform:translate(-50%,-50%);font-size:11px;font-weight:${selH === i ? 700 : 400};color:${selH === i ? '#fff' : 'var(--text)'}">${i}</div>`;
             }
             for (let i = 0; i < 12; i++) {
               const v = i === 0 ? 0 : i + 12, a = (i * 30 - 90) * Math.PI / 180;
-              html += `<div style="position:absolute;left:${100 + Math.cos(a) * 50}px;top:${100 + Math.sin(a) * 50}px;transform:translate(-50%,-50%);font-size:10px;font-weight:${selH === v ? 700 : 400};color:${selH === v ? '#fff' : 'var(--muted)'}">${String(v).padStart(2, '0')}</div>`;
+              html += `<div style="position:absolute;left:${98 + Math.cos(a) * 48}px;top:${98 + Math.sin(a) * 48}px;transform:translate(-50%,-50%);font-size:10px;font-weight:${selH === v ? 700 : 400};color:${selH === v ? '#fff' : 'var(--muted)'}">${String(v).padStart(2, '0')}</div>`;
             }
           } else {
             for (let i = 0; i < 60; i += 5) {
               const a = (i * 6 - 90) * Math.PI / 180;
-              html += `<div style="position:absolute;left:${100 + Math.cos(a) * 78}px;top:${100 + Math.sin(a) * 78}px;transform:translate(-50%,-50%);font-size:11px;font-weight:${selM === i ? 700 : 400};color:${selM === i ? '#fff' : 'var(--text)'}">${String(i).padStart(2, '0')}</div>`;
+              html += `<div style="position:absolute;left:${98 + Math.cos(a) * 76}px;top:${98 + Math.sin(a) * 76}px;transform:translate(-50%,-50%);font-size:11px;font-weight:${selM === i ? 700 : 400};color:${selM === i ? '#fff' : 'var(--text)'}">${String(i).padStart(2, '0')}</div>`;
             }
           }
           dial.innerHTML = html;
@@ -642,25 +700,37 @@
           if (deg < 0) deg += 360;
           if (draft.clockMode === 'h') {
             const idx = Math.round(deg / 30) % 12;
-            selH = Math.hypot(dx, dy) < 64 ? (idx === 0 ? 0 : idx + 12) : (idx === 0 ? 12 : idx);
+            selH = Math.hypot(dx, dy) < 62 ? (idx === 0 ? 0 : idx + 12) : (idx === 0 ? 12 : idx);
           } else {
             selM = Math.round(deg / 6) % 60;
           }
         };
 
-        const goToMatrixStep = () => {
-          const [yy, mm, dd] = (dateInp.value || dateStr).split('-').map(Number);
-          draft.dueAt = new Date(yy, (mm || 1) - 1, dd || 1, selH, selM, 0).getTime();
-          draft.step = 3;
-          renderStep();
-        };
-
         dial.onpointermove = (e) => { calcPointerTime(e.clientX, e.clientY); drawDial(); };
         dial.onclick = (e) => {
           calcPointerTime(e.clientX, e.clientY);
-          if (draft.clockMode === 'h') { draft.clockMode = 'm'; drawDial(); }
-          else { goToMatrixStep(); }
+          if (draft.clockMode === 'h') {
+            draft.clockMode = 'm';
+            drawDial();
+            return;
+          }
+          commitCurrentStamp();
+          if (isBoth && draft.rangeTarget === 'start') {
+            draft.rangeTarget = 'end';
+            draft.clockMode = 'h';
+            renderStep();
+          } else {
+            draft.step = 3;
+            renderStep();
+          }
         };
+
+        wizardEl.querySelector('#ft-rng-start')?.addEventListener('click', () => {
+          commitCurrentStamp(); draft.rangeTarget = 'start'; draft.clockMode = 'h'; renderStep();
+        });
+        wizardEl.querySelector('#ft-rng-end')?.addEventListener('click', () => {
+          commitCurrentStamp(); draft.rangeTarget = 'end'; draft.clockMode = 'h'; renderStep();
+        });
 
         hBtn.onclick = () => { draft.clockMode = 'h'; drawDial(); };
         mBtn.onclick = () => { draft.clockMode = 'm'; drawDial(); };
@@ -678,7 +748,11 @@
 
         wizardEl.querySelector('#ft-w-close').onclick = closeWizard;
         wizardEl.querySelector('#ft-w-back').onclick = () => { draft.step = 1; renderStep(); };
-        wizardEl.querySelector('#ft-w-next').onclick = goToMatrixStep;
+        wizardEl.querySelector('#ft-w-next').onclick = () => {
+          commitCurrentStamp();
+          draft.step = 3;
+          renderStep();
+        };
         drawDial();
       } else {
         const PLACE_STATUSES = [
@@ -718,6 +792,7 @@
               isThought: false,
               color: draft.color,
               alertMode: draft.alertMode,
+              startAt: draft.alertMode === 'none' ? null : draft.startAt,
               dueAt: draft.alertMode === 'none' ? null : draft.dueAt,
               notified: false,
               eisenhower: btn.dataset.ez,
@@ -731,7 +806,6 @@
 
     renderStep();
   }
-
   // --- 4. Отрисовка представлений и Drag-and-Drop ---
   function renderViewContent(tasks) {
     if (!tasks.length) {
@@ -744,14 +818,247 @@
         const q = QUADRANTS.find((x) => x.id === t.eisenhower);
         const k = KANBAN_COLS.find((x) => x.id === t.kanban);
         const isDone = t.kanban === 'done';
-        const showCd = t.dueAt && (t.alertMode === 'countdown' || t.alertMode === 'both') && !isDone;
+        const showCd = t.dueAt && (t.alertMode === 'end' || t.alertMode === 'both') && !isDone;
+        const timingLbl = fmtTaskTiming(t);
         return `
           <div class="ft-stk ${isDone ? 'is-done' : ''}" style="background:${c.bg};border-color:${c.brd}">
             <div class="ft-stk-txt">${esc(t.text)}</div>
             <div class="ft-stk-meta">
               <span class="ft-pill" style="color:${q?.accent || '#fff'}">${q?.title || ''}</span>
               <span class="ft-pill">${k?.label || ''}</span>
-              ${t.dueAt ? `<span class="ft-pill" ${showCd ? `data-cd-id="${t.id}"` : ''}>${showCd ? '⏳ ' + fmtCountdown(t.dueAt) : '🔔 ' + fmtDueShort(t.dueAt)}</span>` : ''}
+              ${timingLbl ? `<span class="ft-pill">${timingLbl}</span>` : ''}
+              ${showCd ? `<span class="ft-pill" data-cd-id="${t.id}">⏳ ${fmtCountdown(t.dueAt)}</span>` : ''}
+            </div>
+            ${getHistoryBadgeHtml(t)}
+            <div class="ft-stk-acts">
+              <div style="display:flex;gap:3px;flex-wrap:wrap">${renderKanbanQuickBtns(t)}</div>
+              <div style="display:flex;gap:3px">
+                <button type="button" class="ft-mini-act" data-edit="${t.id}" title="Настроить">⚙</button>
+                <button type="button" class="ft-mini-act" data-del="${t.id}" title="Удалить">✕</button>
+              </div>
+            </div>
+          </div>
+        `;
+      }).join('')}</div>`;
+    }
+
+    if (state.view === 'matrix') {
+      return `<div class="ft-matrix">${QUADRANTS.map((q) => {
+        const qTasks = tasks.filter((t) => t.eisenhower === q.id);
+        return `
+          <div class="ft-qbox" data-drop-ez="${q.id}" style="border-color:${q.accent}44">
+            <div class="ft-qhdr" style="color:${q.accent}"><span>${q.title}</span><span>${qTasks.length}</span></div>
+            <div class="ft-qlist">
+              ${qTasks.map((t) => {
+                const c = getColorObj(t.color);
+                return `<div class="ft-kcard" draggable="true" data-drag-task="${t.id}" style="background:${c.bg};border-color:${c.brd}">
+                  <div style="font-weight:500;${t.kanban === 'done' ? 'text-decoration:line-through;opacity:.6' : ''}">${esc(t.text)}</div>
+                  ${getHistoryBadgeHtml(t)}
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:3px">
+                    <div style="display:flex;gap:3px">${renderKanbanQuickBtns(t)}</div>
+                    <button type="button" class="ft-mini-act" data-edit="${t.id}">⚙</button>
+                  </div>
+                </div>`;
+              }).join('')}
+            </div>
+          </div>
+        `;
+      }).join('')}</div>`;
+    }
+
+    if (state.view === 'kanban') {
+      return `<div class="ft-kanban">${KANBAN_COLS.map((col) => {
+        const cTasks = tasks.filter((t) => t.kanban === col.id);
+        return `
+          <div class="ft-kcol" data-drop-kb="${col.id}">
+            <div class="ft-khdr"><span>${col.label}</span><span style="color:var(--muted)">${cTasks.length}</span></div>
+            <div class="ft-klist">
+              ${cTasks.map((t) => {
+                const c = getColorObj(t.color);
+                return `<div class="ft-kcard" draggable="true" data-drag-task="${t.id}" style="background:${c.bg};border-color:${c.brd}">
+                  <div style="font-weight:500">${esc(t.text)}</div>
+                  ${getHistoryBadgeHtml(t)}
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:3px">
+                    <div style="display:flex;gap:3px">${renderKanbanQuickBtns(t)}</div>
+                    <button type="button" class="ft-mini-act" data-edit="${t.id}">⚙</button>
+                  </div>
+                </div>`;
+              }).join('')}
+            </div>
+          </div>
+        `;
+      }).join('')}</div>`;
+    }
+
+    const active = tasks.filter((t) => t.kanban !== 'done');
+    const p1 = active.filter((t) => t.eisenhower === 'do');
+    const p2 = active.filter((t) => t.eisenhower === 'schedule');
+    const p3 = active.filter((t) => t.eisenhower === 'delegate' || t.eisenhower === 'drop');
+    const poolHigh = [...p1, ...p2];
+    const big1 = poolHigh.slice(0, 1);
+    const med3 = poolHigh.slice(1, 4);
+    const sml5 = [...poolHigh.slice(4), ...p3].slice(0, 5);
+
+    const renderFocusSec = (title, accent, list) => `
+      <div class="ft-fsec" style="border-color:${accent}44">
+        <div class="ft-fhdr" style="color:${accent}"><span>${title}</span><span>${list.length}</span></div>
+        ${list.length ? list.map((t) => `
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;padding:4px 7px;border-radius:8px;background:rgba(255,255,255,.04)">
+            <span style="font-size:11.5px">${esc(t.text)}</span>
+            <div style="display:flex;gap:3px">${renderKanbanQuickBtns(t)}</div>
+          </div>
+        `).join('') : '<div style="font-size:10.5px;color:var(--muted)">Свободный слот</div>'}
+      </div>
+    `;
+
+    return `<div class="ft-focus">
+      ${renderFocusSec('1 · Главная задача дня', '#e06c75', big1)}
+      ${renderFocusSec('3 · Важные задачи', '#5b9bd5', med3)}
+      ${renderFocusSec('5 · Мелкие дела', '#68b88e', sml5)}
+    </div>`;
+  }
+
+  function bindDragAndDrop() {
+    if (!bodyEl) return;
+    bodyEl.querySelectorAll('[data-drag-task]').forEach((card) => {
+      card.ondragstart = (e) => {
+        e.stopPropagation();
+        draggedTaskId = card.dataset.dragTask;
+        card.classList.add('is-dragging-card');
+        if (e.dataTransfer) { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', draggedTaskId); }
+      };
+      card.ondragend = () => {
+        draggedTaskId = null;
+        card.classList.remove('is-dragging-card');
+        bodyEl.querySelectorAll('.is-drop-target').forEach((z) => z.classList.remove('is-drop-target'));
+      };
+    });
+
+    bodyEl.querySelectorAll('[data-drop-ez]').forEach((zone) => {
+      zone.ondragover = (e) => { if (draggedTaskId) { e.preventDefault(); e.stopPropagation(); zone.classList.add('is-drop-target'); } };
+      zone.ondragleave = (e) => { if (!zone.contains(e.relatedTarget)) zone.classList.remove('is-drop-target'); };
+      zone.ondrop = (e) => {
+        if (!draggedTaskId) return;
+        e.preventDefault(); e.stopPropagation();
+        const tid = draggedTaskId; draggedTaskId = null;
+        zone.classList.remove('is-drop-target');
+        updateItem(tid, { eisenhower: zone.dataset.dropEz });
+      };
+    });
+
+    bodyEl.querySelectorAll('[data-drop-kb]').forEach((zone) => {
+      zone.ondragover = (e) => { if (draggedTaskId) { e.preventDefault(); e.stopPropagation(); zone.classList.add('is-drop-target'); } };
+      zone.ondragleave = (e) => { if (!zone.contains(e.relatedTarget)) zone.classList.remove('is-drop-target'); };
+      zone.ondrop = (e) => {
+        if (!draggedTaskId) return;
+        e.preventDefault(); e.stopPropagation();
+        const tid = draggedTaskId; draggedTaskId = null;
+        zone.classList.remove('is-drop-target');
+        updateItem(tid, { kanban: zone.dataset.dropKb });
+      };
+    });
+  }
+
+  function render() {
+    if (!bodyEl) return;
+    const prevInp = bodyEl.querySelector('#ft-thought-inp');
+    const hadFocus = document.activeElement === prevInp;
+    const thoughts = state.items.filter((x) => x.isThought);
+    const tasks = state.items.filter((x) => !x.isThought);
+
+    const views = [
+      ['stickers', `🗒 Стикеры (${tasks.length})`],
+      ['matrix', '⊞ Матрица'],
+      ['kanban', '📊 Канбан'],
+      ['focus', '🎯 1–3–5']
+    ];
+
+    bodyEl.innerHTML = `
+      <div class="ft-shell">
+        <div class="ft-park">
+          <div class="ft-search-row">
+            <span style="font-size:13px">💡</span>
+            <input type="text" class="ft-search-inp" id="ft-thought-inp" placeholder="Записать мысль и нажать Enter..." autocomplete="off">
+            <span style="font-size:10px;color:var(--muted)">${thoughts.length} в парковке</span>
+          </div>
+          ${thoughts.length ? `<div class="ft-thoughts">${thoughts.map((th) => `
+            <div class="ft-thought-chip" data-th-id="${th.id}" title="Нажмите, чтобы превратить в стикер">
+              <span>${esc(th.text)}</span>
+              <span class="ft-thought-del" data-del="${th.id}">✕</span>
+            </div>
+          `).join('')}</div>` : ''}
+        </div>
+
+        <div class="ft-tabs">
+          ${views.map(([vid, vlbl]) => `<button type="button" class="ft-tab ${state.view === vid ? 'active' : ''}" data-view="${vid}">${vlbl}</button>`).join('')}
+        </div>
+
+        <div class="ft-board">${renderViewContent(tasks)}</div>
+      </div>
+    `;
+
+    const inp = bodyEl.querySelector('#ft-thought-inp');
+    if (inp) {
+      inp.onkeydown = (e) => {
+        if (e.key === 'Enter' && inp.value.trim()) {
+          e.preventDefault();
+          addThought(inp.value);
+          bodyEl.querySelector('#ft-thought-inp')?.focus();
+        }
+      };
+      if (hadFocus) inp.focus();
+    }
+
+    bodyEl.querySelectorAll('[data-th-id]').forEach((el) => { el.onclick = () => openTaskWizard(el.dataset.thId); });
+    bodyEl.querySelectorAll('[data-del]').forEach((el) => { el.onclick = (e) => deleteItem(el.dataset.del, e); });
+    bodyEl.querySelectorAll('[data-view]').forEach((btn) => { btn.onclick = () => { state.view = btn.dataset.view; saveState(); render(); }; });
+    bodyEl.querySelectorAll('[data-edit]').forEach((btn) => { btn.onclick = () => openTaskWizard(btn.dataset.edit); });
+    bodyEl.querySelectorAll('[data-move]').forEach((btn) => { btn.onclick = () => updateItem(btn.dataset.move, { kanban: btn.dataset.to }); });
+
+    bindDragAndDrop();
+  }
+
+  window.FlowTasks = {
+    getTodayScheduleItems,
+    getState: () => structuredClone(state)
+  };
+
+  window.FlowWorkspace?.registerWidget({
+    id: 'tasks',
+    title: 'Задачи и Парковка мыслей',
+    defaultSpan: 3,
+    defaultVisible: true,
+    minHeight: 160,
+    mount(container) {
+      injectStyles();
+      bodyEl = container;
+      render();
+      if (!tickTimer) tickTimer = setInterval(checkTaskAlerts, 1000);
+    }
+  });
+})();
+  // --- 4. Отрисовка представлений и Drag-and-Drop ---
+  function renderViewContent(tasks) {
+    if (!tasks.length) {
+      return '<div class="ft-empty">Нажмите на любую мысль сверху, чтобы превратить её в стикер-задачу</div>';
+    }
+
+    if (state.view === 'stickers') {
+      return `<div class="ft-stickers">${tasks.map((t) => {
+        const c = getColorObj(t.color);
+        const q = QUADRANTS.find((x) => x.id === t.eisenhower);
+        const k = KANBAN_COLS.find((x) => x.id === t.kanban);
+        const isDone = t.kanban === 'done';
+        const showCd = t.dueAt && (t.alertMode === 'end' || t.alertMode === 'both') && !isDone;
+        const timingLbl = fmtTaskTiming(t);
+        return `
+          <div class="ft-stk ${isDone ? 'is-done' : ''}" style="background:${c.bg};border-color:${c.brd}">
+            <div class="ft-stk-txt">${esc(t.text)}</div>
+            <div class="ft-stk-meta">
+              <span class="ft-pill" style="color:${q?.accent || '#fff'}">${q?.title || ''}</span>
+              <span class="ft-pill">${k?.label || ''}</span>
+              ${timingLbl ? `<span class="ft-pill">${timingLbl}</span>` : ''}
+              ${showCd ? `<span class="ft-pill" data-cd-id="${t.id}">⏳ ${fmtCountdown(t.dueAt)}</span>` : ''}
             </div>
             ${getHistoryBadgeHtml(t)}
             <div class="ft-stk-acts">
