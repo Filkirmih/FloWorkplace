@@ -1,7 +1,7 @@
 /**
  * Базовый аудио-движок «Осознанного чата» (voice-dsp.js)
  * Нейросетевое шумоподавление RNNoise WASM (48 кГц, 10 мс) + плавный VAD Noise Gate (0 шума в тишине)
- * + автоматический fallback на нативный WebRTC 3A браузера.
+ * + мгновенный fallback на нативный WebRTC 3A браузера с таймаутом 2.5 сек (без зависаний).
  */
 (() => {
   'use strict';
@@ -21,7 +21,7 @@
   let micMuted = false;
   let rawMicStream = null;
   let processedMicStream = null;
-  let activeTier = 'rnnoise-loading';
+  let activeTier = 'webrtc-native-3a';
 
   let rnnoiseLibPromise = null;
   let rnnoiseNode = null;
@@ -34,14 +34,19 @@
   let telemetryTimer = null;
   let onTelemetryCb = null;
 
-  function loadRnnoiseModule() {
+  function loadRnnoiseModuleWithTimeout(timeoutMs = 2500) {
     if (!rnnoiseLibPromise) {
-      rnnoiseLibPromise = import(RNNOISE_CDN_URL)
-        .then((mod) => mod.Rnnoise.load())
-        .catch((err) => {
-          rnnoiseLibPromise = null;
-          throw err;
-        });
+      const loader = import(RNNOISE_CDN_URL).then((mod) => {
+        if (!mod || !mod.Rnnoise) throw new Error('Invalid RNNoise module');
+        return mod.Rnnoise.load();
+      });
+      const timer = new Promise((_, reject) =>
+        setTimeout(() => reject(new Error('RNNoise CDN timeout')), timeoutMs)
+      );
+      rnnoiseLibPromise = Promise.race([loader, timer]).catch((err) => {
+        rnnoiseLibPromise = null;
+        throw err;
+      });
     }
     return rnnoiseLibPromise;
   }
@@ -129,8 +134,6 @@
     stopLocalMic();
 
     try {
-      // Отключаем штатный NS и AGC браузера, чтобы RNNoise получил чистый спектр 48 кГц,
-      // но оставляем echoCancellation против акустической петли колонок
       rawMicStream = await navigator.mediaDevices.getUserMedia({
         audio: {
           sampleRate: { ideal: 48000 },
@@ -147,16 +150,15 @@
         await ctx.resume().catch(() => {});
       }
 
-      const rnnoise = await loadRnnoiseModule();
-      if (ctx.state !== 'running') {
-        throw new Error('AudioContext suspended');
+      const rnnoise = await loadRnnoiseModuleWithTimeout(2500);
+      if (ctx.state !== 'running' || !rawMicStream) {
+        throw new Error('AudioContext not running');
       }
 
       rnnoiseState = rnnoise.createDenoiseState();
       micSourceNode = ctx.createMediaStreamSource(rawMicStream);
       micDestNode = ctx.createMediaStreamDestination();
 
-      // Буфер 1024 сэмпла (~21 мс) с внутренним кольцевым FIFO по 480 сэмплов для RNNoise
       const procNode = ctx.createScriptProcessor(1024, 1, 1);
       rnnoiseNode = procNode;
 
@@ -182,16 +184,13 @@
           return;
         }
 
-        // Записываем входные сэмплы в кольцевой буфер
         for (let i = 0; i < input.length; i++) {
           inRing[inWrite & 4095] = input[i];
           inWrite++;
         }
 
-        // Обрабатываем полные кадры по 480 сэмплов (10 мс) через RNNoise WASM
         while (inWrite - inRead >= RNNOISE_FRAME_SIZE) {
           for (let i = 0; i < RNNOISE_FRAME_SIZE; i++) {
-            // RNNoise ожидает амплитуду в масштабе 16-битного PCM (-32768 .. +32767)
             frameBuf[i] = inRing[inRead & 4095] * INT16_SCALE;
             inRead++;
           }
@@ -206,7 +205,7 @@
           }
 
           const targetGate = holdSamples > 0 ? 1.0 : 0.0;
-          const step = targetGate > gateGain ? 0.015 : 0.0025; // Плавное открытие и закрытие гейта без щелчков
+          const step = targetGate > gateGain ? 0.015 : 0.0025;
 
           for (let i = 0; i < RNNOISE_FRAME_SIZE; i++) {
             if (gateGain < targetGate) {
@@ -219,7 +218,6 @@
           }
         }
 
-        // Отдаём очищенные сэмплы в выходной поток
         for (let i = 0; i < output.length; i++) {
           if (outWrite - outRead > 0) {
             output[i] = outRing[outRead & 4095];
@@ -238,7 +236,6 @@
       activeTier = 'rnnoise-wasm+gate';
       return processedMicStream;
     } catch (err) {
-      // Fallback: если CDN недоступен или AudioContext заблокирован, включаем штатный WebRTC 3A браузера
       cleanupRnnoiseGraph();
       if (rawMicStream) {
         rawMicStream.getTracks().forEach((t) => t.stop());
