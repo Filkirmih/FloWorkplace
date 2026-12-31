@@ -2,6 +2,8 @@
  * Базовый аудио-движок «Осознанного чата» (voice-dsp.js)
  * По умолчанию — эталонный прямой WebRTC-тракт браузера (0 задержки).
  * По кнопке «AQC» подключает автопилот voice-aqc.js с подменой трека на лету.
+ * Включает физическое стерео-панорамирование (StereoPannerNode) с закреплением стороны
+ * за каждым собеседником и безопасным фолбэком при блокировке AudioContext.
  */
 (() => {
   'use strict';
@@ -25,6 +27,7 @@
   let activeTier = 'webrtc-native-3a';
 
   const remotePeers = new Map();
+  let nextSlotCounter = 0;
   let telemetryTimer = null;
   let onTelemetryCb = null;
 
@@ -73,7 +76,14 @@
   function ensureContext() {
     if (!ac) {
       const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return null;
       ac = new Ctx({ latencyHint: 'interactive' });
+      ac.onstatechange = () => {
+        if (ac && ac.state === 'suspended' && (remotePeers.size > 0 || rawMicStream)) {
+          ac.resume().catch(() => {});
+        }
+        syncRemoteRoutingMode();
+      };
     }
     if (ac.state === 'suspended') {
       ac.resume().catch(() => {});
@@ -81,19 +91,33 @@
     return ac;
   }
 
-  function unlockAudioOnce() {
-    if (ac && ac.state === 'suspended') {
-      ac.resume().catch(() => {});
-    }
+  function syncRemoteRoutingMode() {
+    const webAudioRunning = Boolean(ac && ac.state === 'running');
     remotePeers.forEach((p) => {
-      if (p.audioEl && p.audioEl.paused) {
-        p.audioEl.play().catch(() => {});
+      if (p.audioEl) {
+        if (p.audioEl.paused) {
+          p.audioEl.play().catch(() => {});
+        }
+        // Глушим <audio> ТОЛЬКО когда Web Audio запущен и панорама активна (иначе — безопасный фолбэк)
+        p.audioEl.muted = Boolean(webAudioRunning && p.panner);
       }
     });
   }
 
+  function unlockAudioOnce() {
+    if (ac && ac.state === 'suspended') {
+      ac.resume().then(syncRemoteRoutingMode).catch(() => {});
+    }
+    syncRemoteRoutingMode();
+  }
+
   document.addEventListener('pointerdown', unlockAudioOnce, { passive: true });
   document.addEventListener('keydown', unlockAudioOnce, { passive: true });
+  document.addEventListener('visibilitychange', () => {
+    if (ac && ac.state === 'suspended' && (remotePeers.size > 0 || rawMicStream)) {
+      ac.resume().then(syncRemoteRoutingMode).catch(() => {});
+    }
+  });
 
   function cleanupAqcGraph() {
     window.FlowVoiceAQC?.dispose?.();
@@ -133,6 +157,7 @@
 
     try {
       const ctx = ensureContext();
+      if (!ctx) throw new Error('No AudioContext');
       if (ctx.state === 'suspended') {
         await ctx.resume().catch(() => {});
       }
@@ -204,12 +229,26 @@
     if (remotePeers.size === 0 && telemetryTimer) {
       clearInterval(telemetryTimer);
       telemetryTimer = null;
+      nextSlotCounter = 0;
     }
   }
 
+  function assignStableSlot() {
+    const used = new Set();
+    remotePeers.forEach((p) => used.add(p.slotIndex));
+    if (!used.has(0)) return 0; // Левый канал (-0.68)
+    if (!used.has(1)) return 1; // Правый канал (+0.68)
+    return nextSlotCounter++;
+  }
+
   function emitTelemetry() {
+    if (ac && ac.state === 'suspended' && (remotePeers.size > 0 || rawMicStream)) {
+      ac.resume().catch(() => {});
+    }
+
     const peerStats = [];
     const speakingPeers = [];
+    const statByPeer = new Map();
 
     remotePeers.forEach((p) => {
       let rms = 0;
@@ -233,19 +272,36 @@
       const item = {
         peerId: p.peerId,
         name: p.name,
+        slotIndex: p.slotIndex,
         rms,
         speaking,
         pan: 0
       };
       peerStats.push(item);
+      statByPeer.set(p.peerId, item);
       if (speaking) speakingPeers.push(item);
     });
 
     const overlapActive = speakingPeers.length === 2;
     if (overlapActive) {
+      // Закрепляем постоянную сторону за каждым собеседником по его slotIndex
+      speakingPeers.sort((a, b) => a.slotIndex - b.slotIndex);
       speakingPeers[0].pan = -0.68;
       speakingPeers[1].pan = 0.68;
     }
+
+    const now = ac ? ac.currentTime : 0;
+    remotePeers.forEach((p, peerId) => {
+      const targetPan = statByPeer.get(peerId)?.pan ?? 0;
+      if (p.panner && ac && ac.state === 'running') {
+        if (Math.abs(p.currentPan - targetPan) > 0.01) {
+          p.currentPan = targetPan;
+          p.panner.pan.setTargetAtTime(targetPan, now, 0.09);
+        }
+      }
+    });
+
+    syncRemoteRoutingMode();
 
     const payload = {
       profile,
@@ -264,40 +320,66 @@
   }
 
   function attachRemoteStream(peerId, stream, meta = {}) {
+    const existing = remotePeers.get(peerId);
+    const preservedSlot = existing ? existing.slotIndex : assignStableSlot();
     detachRemoteStream(peerId);
+
+    let srcNode = null;
+    let analyser = null;
+    let timeBuf = null;
+    let panner = null;
+    let gainNode = null;
+
+    try {
+      const ctx = ensureContext();
+      if (!ctx) throw new Error('No AudioContext');
+      srcNode = ctx.createMediaStreamSource(stream);
+
+      analyser = ctx.createAnalyser();
+      analyser.fftSize = 512;
+      analyser.smoothingTimeConstant = 0.4;
+      timeBuf = new Float32Array(analyser.fftSize);
+
+      panner = ctx.createStereoPanner();
+      panner.pan.setValueAtTime(0, ctx.currentTime);
+
+      gainNode = ctx.createGain();
+      gainNode.gain.setValueAtTime(1.0, ctx.currentTime);
+
+      srcNode.connect(analyser);
+      analyser.connect(panner);
+      panner.connect(gainNode);
+      gainNode.connect(ctx.destination);
+    } catch (e) {
+      srcNode = null;
+      analyser = null;
+      panner = null;
+      gainNode = null;
+    }
 
     const audioEl = document.createElement('audio');
     audioEl.srcObject = stream;
     audioEl.autoplay = true;
     audioEl.playsInline = true;
-    audioEl.muted = false;
+    audioEl.muted = Boolean(ac && ac.state === 'running' && panner);
     audioEl.volume = 1.0;
     audioEl.style.cssText = 'position:fixed;width:1px;height:1px;opacity:0.01;pointer-events:none;';
     document.body.appendChild(audioEl);
 
     audioEl.play().catch(() => {});
 
-    let analyser = null;
-    let timeBuf = null;
-    let analyserSrc = null;
-    try {
-      const ctx = ensureContext();
-      analyserSrc = ctx.createMediaStreamSource(stream);
-      analyser = ctx.createAnalyser();
-      analyser.fftSize = 512;
-      analyser.smoothingTimeConstant = 0.4;
-      analyserSrc.connect(analyser);
-      timeBuf = new Float32Array(analyser.fftSize);
-    } catch (e) {}
-
     remotePeers.set(peerId, {
       peerId,
       name: meta.name || peerId.slice(-4),
+      slotIndex: preservedSlot,
       stream,
       audioEl,
-      analyserSrc,
+      srcNode,
       analyser,
       timeBuf,
+      panner,
+      gainNode,
+      currentPan: 0,
       holdFrames: 0
     });
 
@@ -308,11 +390,17 @@
   function detachRemoteStream(peerId) {
     const p = remotePeers.get(peerId);
     if (!p) return;
-    if (p.analyserSrc) {
-      try { p.analyserSrc.disconnect(); } catch (e) {}
+    if (p.srcNode) {
+      try { p.srcNode.disconnect(); } catch (e) {}
     }
     if (p.analyser) {
       try { p.analyser.disconnect(); } catch (e) {}
+    }
+    if (p.panner) {
+      try { p.panner.disconnect(); } catch (e) {}
+    }
+    if (p.gainNode) {
+      try { p.gainNode.disconnect(); } catch (e) {}
     }
     if (p.audioEl) {
       p.audioEl.pause();
@@ -327,6 +415,7 @@
   function playKnockKnock() {
     try {
       const ctx = ensureContext();
+      if (!ctx) return;
       const strike = (offsetSec, baseFreq) => {
         const t = ctx.currentTime + offsetSec;
         const osc = ctx.createOscillator();
