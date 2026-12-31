@@ -1,6 +1,7 @@
 /**
- * Универсальный модуль задач Flow Workplace (tasks.js) — Этап 1 (Часть 1/2)
- * Сетка 3 столбца + полноэкранный режим + компактные стикеры + история статусов Канбан.
+ * Универсальный модуль задач Flow Workplace (tasks.js) — Этап 2 (Часть 1/2)
+ * Сетка 3 столбца + полноэкранный режим + компактные стикеры + история статусов Канбан
+ * + Сегментированное круговое колесо (цвета + текстовые сектора оповещения по кругу) в стиле таймера.
  */
 (() => {
   'use strict';
@@ -8,19 +9,19 @@
   const STORAGE_KEY = 'flow_tasks_hub_v1';
 
   const COLORS = [
-    { id: 'blue',   label: 'Поток',    hex: '#5b9bd5', bg: 'rgba(91, 155, 213, .16)',  brd: 'rgba(91, 155, 213, .52)' },
-    { id: 'mint',   label: 'Мята',     hex: '#68b88e', bg: 'rgba(104, 184, 142, .16)', brd: 'rgba(104, 184, 142, .52)' },
-    { id: 'amber',  label: 'Янтарь',   hex: '#e5c05b', bg: 'rgba(229, 192, 91, .16)',  brd: 'rgba(229, 192, 91, .52)' },
-    { id: 'orange', label: 'Терракот', hex: '#e09f5a', bg: 'rgba(224, 159, 90, .16)',  brd: 'rgba(224, 159, 90, .52)' },
-    { id: 'coral',  label: 'Коралл',   hex: '#e06c75', bg: 'rgba(224, 108, 117, .16)', brd: 'rgba(224, 108, 117, .52)' },
-    { id: 'violet', label: 'Фиолет',   hex: '#a78bfa', bg: 'rgba(167, 139, 250, .16)', brd: 'rgba(167, 139, 250, .52)' }
+    { id: 'blue',   label: 'Поток',    hex: '#5b9bd5', bg: 'rgba(91, 155, 213, .18)',  brd: 'rgba(91, 155, 213, .55)' },
+    { id: 'mint',   label: 'Мята',     hex: '#68b88e', bg: 'rgba(104, 184, 142, .18)', brd: 'rgba(104, 184, 142, .55)' },
+    { id: 'amber',  label: 'Янтарь',   hex: '#e5c05b', bg: 'rgba(229, 192, 91, .18)',  brd: 'rgba(229, 192, 91, .55)' },
+    { id: 'orange', label: 'Терракот', hex: '#e09f5a', bg: 'rgba(224, 159, 90, .18)',  brd: 'rgba(224, 159, 90, .55)' },
+    { id: 'coral',  label: 'Коралл',   hex: '#e06c75', bg: 'rgba(224, 108, 117, .18)', brd: 'rgba(224, 108, 117, .55)' },
+    { id: 'violet', label: 'Фиолет',   hex: '#a78bfa', bg: 'rgba(167, 139, 250, .18)', brd: 'rgba(167, 139, 250, .55)' }
   ];
 
   const ALERT_MODES = [
-    { id: 'remind',    icon: '🔔', label: 'Напоминание' },
-    { id: 'countdown', icon: '⏳', label: 'Таймер' },
-    { id: 'both',      icon: '🔔⏳', label: 'Оба сразу' },
-    { id: 'none',      icon: '🔕', label: 'Без сигнала' }
+    { id: 'remind',    label: 'Напоминание' },
+    { id: 'countdown', label: 'Таймер' },
+    { id: 'both',      label: 'Оба сигнала' },
+    { id: 'none',      label: 'Без сигнала' }
   ];
 
   const QUADRANTS = [
@@ -143,12 +144,32 @@
     return `<button type="button" class="ft-mini-act" data-move="${item.id}" data-to="work">↺ В работу</button>`;
   }
 
+  // Геометрия сегментов SVG-кольца
+  function polarPoint(cx, cy, r, deg) {
+    const rad = (deg - 90) * (Math.PI / 180);
+    return { x: cx + r * Math.cos(rad), y: cy + r * Math.sin(rad) };
+  }
+
+  function sectorArcPath(cx, cy, rIn, rOut, aStart, aEnd) {
+    const p1 = polarPoint(cx, cy, rOut, aStart);
+    const p2 = polarPoint(cx, cy, rOut, aEnd);
+    const p3 = polarPoint(cx, cy, rIn, aEnd);
+    const p4 = polarPoint(cx, cy, rIn, aStart);
+    const largeArc = (aEnd - aStart) > 180 ? 1 : 0;
+    return [
+      `M ${p1.x.toFixed(1)} ${p1.y.toFixed(1)}`,
+      `A ${rOut} ${rOut} 0 ${largeArc} 1 ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`,
+      `L ${p3.x.toFixed(1)} ${p3.y.toFixed(1)}`,
+      `A ${rIn} ${rIn} 0 ${largeArc} 0 ${p4.x.toFixed(1)} ${p4.y.toFixed(1)}`,
+      'Z'
+    ].join(' ');
+  }
+
   function injectStyles() {
     if (document.getElementById('fw-tasks-styles')) return;
     const st = document.createElement('style');
     st.id = 'fw-tasks-styles';
     st.textContent = `
-      /* Полноэкранное раскрытие модуля задач, чтобы все колонки и карточки читались без обрезания */
       .fw-widget[data-widget-id="tasks"][data-size="full"] {
         width: min(1480px, 96vw) !important;
         max-width: 96vw !important;
@@ -188,7 +209,6 @@
       .ft-board { flex: 1 1 0; min-height: 0; overflow-y: auto; overflow-x: hidden; padding-right: 2px; }
       .ft-empty { height: 100%; min-height: 70px; display: flex; align-items: center; justify-content: center; text-align: center; font-size: 11.5px; color: var(--muted); padding: 10px; }
 
-      /* Компактные стикеры (2 карточки в ряд даже в 1 столбце, ничего не обрезается) */
       .ft-stickers { display: grid; grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); gap: 6px; align-content: start; }
       .ft-stk {
         border-radius: 11px; padding: 6px 8px; border: 1px solid var(--brd);
@@ -214,7 +234,6 @@
       .ft-mini-act.warn { background: rgba(229, 192, 91, .2); border-color: rgba(229, 192, 91, .45); color: #fef0c7; }
       .ft-mini-act.rest { background: rgba(104, 184, 142, .22); border-color: rgba(104, 184, 142, .45); color: #d7f5e5; }
 
-      /* Матрица и Канбан */
       .ft-matrix { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; height: 100%; min-height: 200px; }
       .ft-qbox, .ft-kcol {
         border-radius: 11px; background: rgba(10, 14, 22, .46); border: 1px solid var(--brd);
@@ -230,25 +249,37 @@
       }
       .ft-kcard.is-dragging-card { opacity: .42; }
 
-      /* Фокус 1-3-5 */
       .ft-focus { display: flex; flex-direction: column; gap: 6px; }
       .ft-fsec { border-radius: 11px; background: rgba(10, 14, 22, .46); border: 1px solid var(--brd); padding: 6px 8px; display: flex; flex-direction: column; gap: 4px; text-align: left; }
       .ft-fhdr { font-size: 11px; font-weight: 700; display: flex; justify-content: space-between; }
 
-      /* Модальный мастер */
-      .ft-wiz-bg { position: fixed; inset: 0; z-index: 98000; background: rgba(6, 9, 15, .78); backdrop-filter: blur(8px); display: flex; align-items: center; justify-content: center; padding: 14px; }
-      .ft-wiz-card { width: 100%; max-width: 400px; background: var(--card-solid); border: 1px solid rgba(255, 255, 255, .18); border-radius: 22px; padding: 16px; box-shadow: 0 24px 60px rgba(0, 0, 0, .85); display: flex; flex-direction: column; gap: 12px; color: var(--text); text-align: center; }
-      .ft-radial-wrap { position: relative; width: 276px; height: 276px; margin: 0 auto; user-select: none; }
-      .ft-rad-seg { position: absolute; width: 68px; height: 42px; border-radius: 13px; transform: translate(-50%, -50%); display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 10.5px; font-weight: 600; border: 1.5px solid rgba(255, 255, 255, .2); cursor: pointer; }
-      .ft-rad-seg:hover, .ft-rad-seg.active { transform: translate(-50%, -50%) scale(1.1); box-shadow: 0 0 16px rgba(255, 255, 255, .25); }
-      .ft-rad-center { position: absolute; left: 50%; top: 50%; width: 124px; height: 124px; transform: translate(-50%, -50%); border-radius: 50%; background: rgba(15, 20, 30, .96); border: 1px solid rgba(255, 255, 255, .16); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; padding: 8px; }
-      .ft-alert-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; width: 100%; }
-      .ft-al-btn { padding: 5px 4px; border-radius: 9px; font-size: 10px; font-weight: 600; background: rgba(255, 255, 255, .07); border: 1px solid var(--brd); color: var(--text); }
+      /* Модальный мастер в едином стиле с виджетом таймера */
+      .ft-wiz-bg { position: fixed; inset: 0; z-index: 98000; background: rgba(6, 9, 15, .76); backdrop-filter: blur(8px); display: flex; align-items: center; justify-content: center; padding: 14px; }
+      .ft-wiz-card {
+        width: 100%; max-width: 420px; background: var(--card); backdrop-filter: blur(22px) saturate(140%);
+        border: 1px solid var(--brd); border-radius: 22px; padding: 16px;
+        box-shadow: 0 24px 60px rgba(0, 0, 0, .85), inset 0 1px 0 rgba(255, 255, 255, .1);
+        display: flex; flex-direction: column; gap: 11px; color: var(--text); text-align: center;
+      }
+      .ft-wiz-hdr { display: flex; justify-content: space-between; align-items: center; padding-bottom: 6px; border-bottom: 1px solid rgba(255, 255, 255, .06); }
+      .ft-wiz-task-pill {
+        padding: 6px 12px; border-radius: 12px; background: rgba(10, 14, 22, .52);
+        border: 1px solid var(--brd); font-size: 12.5px; font-weight: 600;
+      }
+      .ft-wheel-box { width: 310px; height: 310px; margin: 0 auto; user-select: none; }
+      .ft-wheel-svg { width: 100%; height: 100%; overflow: visible; }
+      .ft-seg-color { cursor: pointer; transition: transform .18s ease, filter .18s ease; }
+      .ft-seg-color:hover { filter: brightness(1.18); }
+      .ft-seg-alert { cursor: pointer; transition: filter .15s ease, opacity .15s ease; }
+      .ft-seg-alert:hover { filter: brightness(1.28); }
+      .ft-wheel-lbl { pointer-events: none; font-size: 10.5px; font-weight: 600; fill: #f4f7fb; text-anchor: middle; dominant-baseline: central; }
+      .ft-wheel-sub { pointer-events: none; font-size: 9px; font-weight: 500; fill: #9aa1b0; text-anchor: middle; dominant-baseline: central; }
+
       .ft-ez-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-      .ft-ez-cell { border-radius: 13px; padding: 9px 8px; background: rgba(10, 14, 22, .65); border: 1px solid var(--brd); display: flex; flex-direction: column; gap: 6px; text-align: left; }
+      .ft-ez-cell { border-radius: 14px; padding: 9px 8px; background: rgba(10, 14, 22, .48); border: 1px solid var(--brd); display: flex; flex-direction: column; gap: 6px; text-align: left; }
       .ft-ez-kbtns { display: flex; flex-direction: column; gap: 4px; }
-      .ft-ez-kbtn { height: 24px; padding: 0 7px; border-radius: 7px; font-size: 10.5px; font-weight: 600; background: rgba(255, 255, 255, .07); border: 1px solid rgba(255, 255, 255, .12); color: var(--text); text-align: left; }
-      .ft-ez-kbtn:hover { background: rgba(91, 155, 213, .28); border-color: var(--work); }
+      .ft-ez-kbtn { height: 26px; padding: 0 8px; border-radius: 8px; font-size: 10.5px; font-weight: 600; background: rgba(255, 255, 255, .06); border: 1px solid var(--brd); color: var(--text); text-align: left; }
+      .ft-ez-kbtn:hover { background: linear-gradient(180deg, rgba(91, 155, 213, .34), rgba(91, 155, 213, .18)); border-color: rgba(91, 155, 213, .62); }
 
       .fw-widget[data-widget-id="tasks"][data-size="mini"] .ft-tabs,
       .fw-widget[data-widget-id="tasks"][data-size="mini"] .ft-board { display: none !important; }
@@ -340,7 +371,7 @@
     }
   }
 
-  // --- 3. Трёхшаговый мастер (будет полностью переработан на Этапах 2 и 3) ---
+  // --- 3. Трёхшаговый мастер (Этап 2: сегментированное круговое колесо) ---
   function closeWizard() {
     if (wizardEl) {
       wizardEl.remove();
@@ -371,55 +402,81 @@
       const colObj = getColorObj(draft.color);
 
       if (draft.step === 1) {
-        const radHtml = COLORS.map((c, idx) => {
-          const angle = (idx * 60 - 90) * (Math.PI / 180);
-          const x = 138 + Math.cos(angle) * 106;
-          const y = 138 + Math.sin(angle) * 106;
-          const act = c.id === draft.color;
-          return `<button type="button" class="ft-rad-seg ${act ? 'active' : ''}" data-wcol="${c.id}"
-            style="left:${x}px;top:${y}px;background:${c.bg};border-color:${act ? '#fff' : c.brd};color:#f8fafc">
-            <span>● ${c.label}</span>
-          </button>`;
+        // Внутреннее кольцо (r: 44..94) — 6 цветовых секторов; внешнее кольцо (r: 99..148) — 4 текстовых сектора оповещения
+        const cx = 155, cy = 155;
+        const colorSectors = COLORS.map((c, idx) => {
+          const a0 = idx * 60 + 1.5;
+          const a1 = (idx + 1) * 60 - 1.5;
+          const aMid = (a0 + a1) * 0.5;
+          const active = c.id === draft.color;
+          const shift = active ? polarPoint(0, 0, 5, aMid) : { x: 0, y: 0 };
+          const lblPt = polarPoint(cx + shift.x, cy + shift.y, 70, aMid);
+          const d = sectorArcPath(cx, cy, 44, 94, a0, a1);
+          return `
+            <g class="ft-seg-color" data-wcol="${c.id}" style="transform:translate(${shift.x.toFixed(1)}px,${shift.y.toFixed(1)}px)">
+              <path d="${d}" fill="${c.bg}" stroke="${active ? '#ffffff' : c.brd}" stroke-width="${active ? 2 : 1.2}"></path>
+              <text x="${lblPt.x.toFixed(1)}" y="${lblPt.y.toFixed(1)}" class="ft-wheel-lbl" style="fill:${active ? '#ffffff' : c.hex}">${c.label}</text>
+            </g>
+          `;
+        }).join('');
+
+        const alertSectors = ALERT_MODES.map((m, idx) => {
+          const a0 = idx * 90 + 1.5;
+          const a1 = (idx + 1) * 90 - 1.5;
+          const aMid = (a0 + a1) * 0.5;
+          const lblPt = polarPoint(cx, cy, 124, aMid);
+          const d = sectorArcPath(cx, cy, 99, 148, a0, a1);
+          const isNone = m.id === 'none';
+          const fillCol = isNone ? 'rgba(255,255,255,.06)' : colObj.bg;
+          const strokeCol = isNone ? 'rgba(255,255,255,.2)' : colObj.brd;
+          return `
+            <g class="ft-seg-alert" data-walert="${m.id}">
+              <path d="${d}" fill="${fillCol}" stroke="${strokeCol}" stroke-width="1.3"></path>
+              <text x="${lblPt.x.toFixed(1)}" y="${lblPt.y.toFixed(1)}" class="ft-wheel-lbl">${m.label}</text>
+            </g>
+          `;
         }).join('');
 
         wizardEl.innerHTML = `
           <div class="ft-wiz-card">
-            <div style="display:flex;justify-content:space-between;align-items:center">
-              <span style="font-size:12px;font-weight:600;color:var(--muted)">Шаг 1/3 · Цвет и оповещение</span>
+            <div class="ft-wiz-hdr">
+              <span class="fw-badge" style="background:rgba(91,155,213,.16);color:#9ac6ee">Шаг 1/3 · Сектор цвета и сигнал</span>
               <button type="button" class="fw-w-icon-btn" id="ft-w-close">✕</button>
             </div>
-            <div style="font-size:13px;font-weight:600;color:${colObj.hex}">${esc(item.text)}</div>
-            <div class="ft-radial-wrap">
-              ${radHtml}
-              <div class="ft-rad-center" style="border-color:${colObj.brd}">
-                <span style="font-size:9.5px;color:var(--muted)">Оповещение:</span>
-                <div class="ft-alert-grid">
-                  ${ALERT_MODES.map((m) => `<button type="button" class="ft-al-btn" data-walert="${m.id}" title="${m.label}">${m.icon}</button>`).join('')}
-                </div>
-              </div>
+            <div class="ft-wiz-task-pill" style="border-color:${colObj.brd};color:${colObj.hex}">${esc(item.text)}</div>
+            <div class="ft-wheel-box">
+              <svg class="ft-wheel-svg" viewBox="0 0 310 310">
+                ${alertSectors}
+                ${colorSectors}
+                <circle cx="${cx}" cy="${cy}" r="38" fill="rgba(10,14,22,.92)" stroke="${colObj.brd}" stroke-width="1.5"></circle>
+                <text x="${cx}" y="${cy - 6}" class="ft-wheel-lbl" style="fill:${colObj.hex}">${colObj.label}</text>
+                <text x="${cx}" y="${cy + 9}" class="ft-wheel-sub">Выберите</text>
+              </svg>
             </div>
+            <div style="font-size:11px;color:var(--muted)">Наведите на внутренний цветной сектор и нажмите нужный режим на внешнем кольце</div>
           </div>
         `;
 
         wizardEl.querySelector('#ft-w-close').onclick = closeWizard;
-        wizardEl.querySelectorAll('[data-wcol]').forEach((btn) => {
-          const selectCol = () => {
-            if (draft.color !== btn.dataset.wcol) {
-              draft.color = btn.dataset.wcol;
+        wizardEl.querySelectorAll('[data-wcol]').forEach((seg) => {
+          const pick = () => {
+            if (draft.color !== seg.dataset.wcol) {
+              draft.color = seg.dataset.wcol;
               renderStep();
             }
           };
-          btn.onmouseenter = selectCol;
-          btn.onclick = selectCol;
+          seg.onmouseenter = pick;
+          seg.onclick = pick;
         });
-        wizardEl.querySelectorAll('[data-walert]').forEach((btn) => {
-          btn.onclick = () => {
-            draft.alertMode = btn.dataset.walert;
+        wizardEl.querySelectorAll('[data-walert]').forEach((seg) => {
+          seg.onclick = () => {
+            draft.alertMode = seg.dataset.walert;
             draft.step = draft.alertMode === 'none' ? 3 : 2;
             renderStep();
           };
         });
       } else if (draft.step === 2) {
+        // Будет доработано на Этапе 3 (пресеты рабочего графика, наложения задач и плавный курсор)
         const dObj = new Date(draft.dueAt);
         let selH = dObj.getHours();
         let selM = dObj.getMinutes();
@@ -427,8 +484,8 @@
 
         wizardEl.innerHTML = `
           <div class="ft-wiz-card">
-            <div style="display:flex;justify-content:space-between;align-items:center">
-              <span style="font-size:12px;font-weight:600;color:var(--muted)">Шаг 2/3 · Дата и время</span>
+            <div class="ft-wiz-hdr">
+              <span class="fw-badge" style="background:rgba(91,155,213,.16);color:#9ac6ee">Шаг 2/3 · Дата и время</span>
               <button type="button" class="fw-w-icon-btn" id="ft-w-close">✕</button>
             </div>
             <div style="display:flex;gap:5px;justify-content:center">
@@ -524,8 +581,8 @@
 
         wizardEl.innerHTML = `
           <div class="ft-wiz-card" style="max-width:440px">
-            <div style="display:flex;justify-content:space-between;align-items:center">
-              <span style="font-size:12px;font-weight:600;color:var(--muted)">Шаг 3/3 · Куда поместить задачу?</span>
+            <div class="ft-wiz-hdr">
+              <span class="fw-badge" style="background:rgba(104,184,142,.16);color:#8ce0b3">Шаг 3/3 · Матрица и этап Канбан</span>
               <button type="button" class="fw-w-icon-btn" id="ft-w-close">✕</button>
             </div>
             <div class="ft-ez-grid">
@@ -541,7 +598,7 @@
                 </div>
               `).join('')}
             </div>
-            <button type="button" class="fw-btn-sec" id="ft-w-back" style="height:30px">← Назад</button>
+            <button type="button" class="fw-btn-sec" id="ft-w-back" style="height:32px">← Назад</button>
           </div>
         `;
 
