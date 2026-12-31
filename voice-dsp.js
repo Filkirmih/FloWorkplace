@@ -1,55 +1,25 @@
 /**
  * Базовый аудио-движок «Осознанного чата» (voice-dsp.js)
- * Нейросетевое шумоподавление RNNoise WASM (48 кГц, 10 мс) + плавный VAD Noise Gate (0 шума в тишине)
- * + мгновенный fallback на нативный WebRTC 3A браузера с таймаутом 2.5 сек (без зависаний).
+ * Лёгкий нативный WebRTC-тракт браузера (AEC + NS + AGC) без внешних загрузок и задержек.
  */
 (() => {
   'use strict';
 
-  const RNNOISE_CDN_URL = 'https://jsdelivr.net';
-  const RNNOISE_FRAME_SIZE = 480; // 10 мс при 48000 Гц
-  const INT16_SCALE = 32768;
-
   const PROFILES = {
     eco: { id: 'eco', label: 'Эконом', bitrate: 64000, latencyMs: 10 },
     standard: { id: 'standard', label: 'Стандарт', bitrate: 128000, latencyMs: 15 },
-    max: { id: 'max', label: 'Максимум (HD)', bitrate: 192000, latencyMs: 10 }
+    max: { id: 'max', label: 'Максимум (HD)', bitrate: 192000, latencyMs: 20 }
   };
 
   let ac = null;
   let profile = 'standard';
   let micMuted = false;
   let rawMicStream = null;
-  let processedMicStream = null;
-  let activeTier = 'webrtc-native-3a';
-
-  let rnnoiseLibPromise = null;
-  let rnnoiseNode = null;
-  let rnnoiseState = null;
-  let micSourceNode = null;
-  let micDestNode = null;
-  let lastLocalVad = 0;
+  const activeTier = 'webrtc-native-3a';
 
   const remotePeers = new Map();
   let telemetryTimer = null;
   let onTelemetryCb = null;
-
-  function loadRnnoiseModuleWithTimeout(timeoutMs = 2500) {
-    if (!rnnoiseLibPromise) {
-      const loader = import(RNNOISE_CDN_URL).then((mod) => {
-        if (!mod || !mod.Rnnoise) throw new Error('Invalid RNNoise module');
-        return mod.Rnnoise.load();
-      });
-      const timer = new Promise((_, reject) =>
-        setTimeout(() => reject(new Error('RNNoise CDN timeout')), timeoutMs)
-      );
-      rnnoiseLibPromise = Promise.race([loader, timer]).catch((err) => {
-        rnnoiseLibPromise = null;
-        throw err;
-      });
-    }
-    return rnnoiseLibPromise;
-  }
 
   function transformOpusSdp(sdp, targetBitrate = 128000) {
     if (!sdp || typeof sdp !== 'string') return sdp;
@@ -70,10 +40,7 @@
           const [k, v] = p.split('=');
           if (k) map.set(k.toLowerCase(), v ?? '');
         });
-        map.set('maxplaybackrate', '48000');
-        map.set('sprop-maxcapturerate', '48000');
         map.set('useinbandfec', '1');
-        map.set('usedtx', '0');
         map.set('maxaveragebitrate', String(targetBitrate));
         return fmtpPrefix + [...map.entries()].map(([k, v]) => (v !== '' ? `${k}=${v}` : k)).join(';');
       }
@@ -85,7 +52,7 @@
   function ensureContext() {
     if (!ac) {
       const Ctx = window.AudioContext || window.webkitAudioContext;
-      ac = new Ctx({ latencyHint: 'interactive', sampleRate: 48000 });
+      ac = new Ctx({ latencyHint: 'interactive' });
     }
     if (ac.state === 'suspended') {
       ac.resume().catch(() => {});
@@ -107,157 +74,24 @@
   document.addEventListener('pointerdown', unlockAudioOnce, { passive: true });
   document.addEventListener('keydown', unlockAudioOnce, { passive: true });
 
-  function cleanupRnnoiseGraph() {
-    if (rnnoiseNode) {
-      try { rnnoiseNode.disconnect(); } catch (e) {}
-      rnnoiseNode.onaudioprocess = null;
-      rnnoiseNode = null;
-    }
-    if (rnnoiseState) {
-      try { rnnoiseState.destroy(); } catch (e) {}
-      rnnoiseState = null;
-    }
-    if (micSourceNode) {
-      try { micSourceNode.disconnect(); } catch (e) {}
-      micSourceNode = null;
-    }
-    if (micDestNode) {
-      try { micDestNode.disconnect(); } catch (e) {}
-      micDestNode = null;
-    }
-    processedMicStream = null;
-    lastLocalVad = 0;
-  }
-
   async function startLocalMic(desiredProfile = profile) {
     profile = PROFILES[desiredProfile] ? desiredProfile : 'standard';
     stopLocalMic();
 
-    try {
-      rawMicStream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          sampleRate: { ideal: 48000 },
-          channelCount: { ideal: 1 },
-          echoCancellation: true,
-          noiseSuppression: false,
-          autoGainControl: false
-        },
-        video: false
-      });
+    rawMicStream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true
+      },
+      video: false
+    });
 
-      const ctx = ensureContext();
-      if (ctx.state === 'suspended') {
-        await ctx.resume().catch(() => {});
-      }
-
-      const rnnoise = await loadRnnoiseModuleWithTimeout(2500);
-      if (ctx.state !== 'running' || !rawMicStream) {
-        throw new Error('AudioContext not running');
-      }
-
-      rnnoiseState = rnnoise.createDenoiseState();
-      micSourceNode = ctx.createMediaStreamSource(rawMicStream);
-      micDestNode = ctx.createMediaStreamDestination();
-
-      const procNode = ctx.createScriptProcessor(1024, 1, 1);
-      rnnoiseNode = procNode;
-
-      const inRing = new Float32Array(4096);
-      const outRing = new Float32Array(4096);
-      let inWrite = 0;
-      let inRead = 0;
-      let outWrite = 0;
-      let outRead = 0;
-
-      const frameBuf = new Float32Array(RNNOISE_FRAME_SIZE);
-      let gateGain = 0;
-      let holdSamples = 0;
-      const HOLD_LIMIT = Math.round(48000 * 0.16); // 160 мс удержания после окончания слова
-
-      procNode.onaudioprocess = (ev) => {
-        const input = ev.inputBuffer.getChannelData(0);
-        const output = ev.outputBuffer.getChannelData(0);
-
-        if (micMuted || !rnnoiseState) {
-          output.fill(0);
-          lastLocalVad = 0;
-          return;
-        }
-
-        for (let i = 0; i < input.length; i++) {
-          inRing[inWrite & 4095] = input[i];
-          inWrite++;
-        }
-
-        while (inWrite - inRead >= RNNOISE_FRAME_SIZE) {
-          for (let i = 0; i < RNNOISE_FRAME_SIZE; i++) {
-            frameBuf[i] = inRing[inRead & 4095] * INT16_SCALE;
-            inRead++;
-          }
-
-          const vadProb = rnnoiseState.processFrame(frameBuf);
-          lastLocalVad = vadProb;
-
-          if (vadProb >= 0.35) {
-            holdSamples = HOLD_LIMIT;
-          } else if (holdSamples > 0) {
-            holdSamples -= RNNOISE_FRAME_SIZE;
-          }
-
-          const targetGate = holdSamples > 0 ? 1.0 : 0.0;
-          const step = targetGate > gateGain ? 0.015 : 0.0025;
-
-          for (let i = 0; i < RNNOISE_FRAME_SIZE; i++) {
-            if (gateGain < targetGate) {
-              gateGain = Math.min(targetGate, gateGain + step);
-            } else if (gateGain > targetGate) {
-              gateGain = Math.max(targetGate, gateGain - step);
-            }
-            outRing[outWrite & 4095] = (frameBuf[i] / INT16_SCALE) * gateGain;
-            outWrite++;
-          }
-        }
-
-        for (let i = 0; i < output.length; i++) {
-          if (outWrite - outRead > 0) {
-            output[i] = outRing[outRead & 4095];
-            outRead++;
-          } else {
-            output[i] = 0;
-          }
-        }
-      };
-
-      micSourceNode.connect(procNode);
-      procNode.connect(micDestNode);
-
-      processedMicStream = micDestNode.stream;
-      processedMicStream.getAudioTracks().forEach((t) => { t.enabled = !micMuted; });
-      activeTier = 'rnnoise-wasm+gate';
-      return processedMicStream;
-    } catch (err) {
-      cleanupRnnoiseGraph();
-      if (rawMicStream) {
-        rawMicStream.getTracks().forEach((t) => t.stop());
-        rawMicStream = null;
-      }
-
-      rawMicStream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true
-        },
-        video: false
-      });
-      rawMicStream.getAudioTracks().forEach((t) => { t.enabled = !micMuted; });
-      activeTier = 'webrtc-fallback-3a';
-      return rawMicStream;
-    }
+    rawMicStream.getAudioTracks().forEach((t) => { t.enabled = !micMuted; });
+    return rawMicStream;
   }
 
   function stopLocalMic() {
-    cleanupRnnoiseGraph();
     if (rawMicStream) {
       rawMicStream.getTracks().forEach((t) => t.stop());
       rawMicStream = null;
@@ -268,9 +102,6 @@
     micMuted = Boolean(muted);
     if (rawMicStream) {
       rawMicStream.getAudioTracks().forEach((t) => { t.enabled = !micMuted; });
-    }
-    if (processedMicStream) {
-      processedMicStream.getAudioTracks().forEach((t) => { t.enabled = !micMuted; });
     }
   }
 
@@ -335,7 +166,6 @@
     const payload = {
       profile,
       activeTier,
-      localVad: Number(lastLocalVad.toFixed(2)),
       bitrate: PROFILES[profile].bitrate,
       overlapActive,
       activeSpeakersCount: speakingPeers.length,
@@ -449,7 +279,6 @@
         overlapActive: t.overlapActive,
         profile,
         activeTier,
-        localVad: t.localVad,
         micMuted,
         remoteCount: remotePeers.size,
         peers: t.peers
