@@ -1,7 +1,8 @@
 /**
  * Интерфейс виджета «Осознанный голосовой чат» (voice-ui.js)
  * Список пользователей онлайн без комнат, мгновенное подключение по клику на человека,
- * переключатель AQC (автопилот звука) на лету и живая стерео-сцена (VAD/OSD).
+ * переключатель AQC (автопилот звука) на лету, живая стерео-сцена (VAD/OSD)
+ * и диагностика канала (RTT, P2P/TURN, буфер приёма).
  */
 
 (() => {
@@ -156,6 +157,7 @@
         border: 1px solid rgba(255, 255, 255, .08); font-size: 10px;
         font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
         color: #9ac6ee; text-align: left; line-height: 1.4; flex-shrink: 0;
+        white-space: pre-wrap;
       }
       .fw-widget[data-widget-id="voice-chat"][data-size="normal"] .fv-dbg { display: none; }
     `;
@@ -209,14 +211,20 @@
     if (dbgEl && debugOpen) {
       const netSt = window.FlowVoiceNet?.getState?.();
       const aqc = window.FlowVoiceAQC?.getTelemetry?.();
-      const iceSummary = (netSt?.activePeers || []).map((p) => `${p.name}[${p.iceState}]`).join(', ') || 'нет';
+      const iceSummary = (netSt?.activePeers || []).map((p) => {
+        const rttPart = typeof p.rttMs === 'number' ? ` · ${p.rttMs}мс` : '';
+        const bufPart = typeof p.jitterBufMs === 'number' ? ` · buf ${p.jitterBufMs}мс` : '';
+        return `${p.name}[${p.iceState} · ${p.routeType}${rttPart}${bufPart}]`;
+      }).join(', ') || 'нет';
       const aqcLine = aqc?.active
         ? `AQC: ${aqc.scenarioLabel} (${aqc.situation}) · НЧ ${aqc.lowDb >= 0 ? '+' : ''}${aqc.lowDb}дБ · SNR ${aqc.snrDb}дБ`
         : 'AQC: ВЫКЛ (прямой нативный звук браузера)';
+      const outMode = t.peers.length === 1 ? 'Прямой <audio> (0мс WebAudio)' : t.peers.length >= 2 ? 'StereoPannerNode' : 'Ожидание';
       const lines = [
-        `Брокер: ${netSt?.brokerConnected ? 'WSS OK' : 'Поиск...'} (SDP ${netSt?.sigStats?.sdpTx || 0}/${netSt?.sigStats?.sdpRx || 0}, ICE ${netSt?.sigStats?.iceTx || 0}/${netSt?.sigStats?.iceRx || 0}) · ICE: ${iceSummary}`,
+        `Брокер: ${netSt?.brokerConnected ? 'WSS OK' : 'Поиск...'} (SDP ${netSt?.sigStats?.sdpTx || 0}/${netSt?.sigStats?.sdpRx || 0}, ICE ${netSt?.sigStats?.iceTx || 0}/${netSt?.sigStats?.iceRx || 0})`,
+        `Канал: ${iceSummary}`,
         aqcLine,
-        `DSP: ${t.profile} (${t.activeTier}) · Opus ${Math.round(t.bitrate / 1000)}kbps`,
+        `DSP: ${t.profile} (${t.activeTier}) · Вывод: ${outMode} · Opus ${Math.round(t.bitrate / 1000)}kbps`,
         `OSD: говорящих=${t.activeSpeakersCount} · стерео=${t.overlapActive ? 'ON (±68%)' : 'CENTER'}`,
         ...t.peers.map((p) => `• ${p.name}: rms=${p.rms.toFixed(3)} vad=${p.speaking ? 1 : 0} pan=${p.pan}`)
       ];
