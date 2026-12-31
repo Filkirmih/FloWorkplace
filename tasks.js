@@ -1,6 +1,7 @@
 /**
  * Универсальный модуль задач Flow Workplace (tasks.js) — Часть 1/2
- * Парковка мыслей -> Радиальное меню -> Дата/Время -> Матрица Эйзенхауэра + Канбан -> Фокус 1-3-5
+ * Парковка мыслей -> Радиальное меню -> Дата/Время -> Матрица Эйзенхауэра + Канбан (Drag-and-Drop)
+ * -> Фокус 1-3-5 + Автоматические столбы на дорожке дня (shift-walk.js).
  */
 (() => {
   'use strict';
@@ -41,6 +42,7 @@
   let bodyEl = null;
   let wizardEl = null;
   let tickTimer = null;
+  let draggedTaskId = null;
 
   function loadState() {
     try {
@@ -56,6 +58,7 @@
 
   function saveState() {
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
+    window.FlowShiftWalk?.refresh?.();
   }
 
   function esc(str) {
@@ -156,27 +159,35 @@
         background: rgba(255, 255, 255, .08); border: 1px solid rgba(255, 255, 255, .1); color: var(--text);
       }
 
-      /* Матрица Эйзенхауэра */
+      /* Матрица Эйзенхауэра и Канбан с Drag-and-Drop */
       .ft-matrix { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; height: 100%; min-height: 220px; }
       .ft-qbox {
         border-radius: 12px; background: rgba(10, 14, 22, .46); border: 1px solid var(--brd);
         padding: 7px 8px; display: flex; flex-direction: column; gap: 5px; min-height: 100px; overflow: hidden;
+        transition: border-color .15s, background .15s;
       }
       .ft-qhdr { display: flex; justify-content: space-between; align-items: center; font-size: 11px; font-weight: 600; flex-shrink: 0; }
       .ft-qlist { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
 
-      /* Канбан */
       .ft-kanban { display: grid; grid-template-columns: repeat(4, minmax(135px, 1fr)); gap: 6px; height: 100%; min-height: 220px; overflow-x: auto; }
       .ft-kcol {
         border-radius: 12px; background: rgba(10, 14, 22, .46); border: 1px solid var(--brd);
         padding: 7px; display: flex; flex-direction: column; gap: 5px; min-width: 0; overflow: hidden;
+        transition: border-color .15s, background .15s;
+      }
+      .ft-qbox.is-drop-target, .ft-kcol.is-drop-target {
+        border-color: var(--rest) !important;
+        background: rgba(104, 184, 142, .14) !important;
       }
       .ft-khdr { font-size: 11px; font-weight: 600; color: var(--text); display: flex; justify-content: space-between; flex-shrink: 0; }
       .ft-klist { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
       .ft-kcard {
         padding: 6px 8px; border-radius: 9px; border: 1px solid rgba(255, 255, 255, .09);
         font-size: 11.5px; text-align: left; display: flex; flex-direction: column; gap: 4px;
+        cursor: grab; transition: opacity .15s, transform .12s;
       }
+      .ft-kcard:active { cursor: grabbing; }
+      .ft-kcard.is-dragging-card { opacity: .42; }
 
       /* Фокус 1-3-5 */
       .ft-focus { display: flex; flex-direction: column; gap: 7px; }
@@ -186,7 +197,7 @@
       }
       .ft-fhdr { font-size: 11px; font-weight: 700; display: flex; justify-content: space-between; }
 
-      /* Модальный мастер (Радиальное меню + Дата/Время + Эйзенхауэр) */
+      /* Модальный мастер */
       .ft-wiz-bg {
         position: fixed; inset: 0; z-index: 98000; background: rgba(6, 9, 15, .78);
         backdrop-filter: blur(8px); display: flex; align-items: center; justify-content: center; padding: 14px;
@@ -235,7 +246,7 @@
     `;
     document.head.appendChild(st);
   }
-  // --- 2. Работа с данными и напоминаниями ---
+  // --- 2. Работа с данными, напоминаниями и экспорт в дорожку дня ---
   function addThought(rawText) {
     const text = String(rawText || '').trim();
     if (!text) return;
@@ -268,6 +279,25 @@
     Object.assign(it, patch);
     saveState();
     render();
+  }
+
+  function getTodayScheduleItems() {
+    const todayStr = new Date().toDateString();
+    return state.items
+      .filter((it) => !it.isThought && it.kanban !== 'done' && it.dueAt)
+      .filter((it) => new Date(it.dueAt).toDateString() === todayStr)
+      .map((it) => {
+        const d = new Date(it.dueAt);
+        const time = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+        const qTitle = QUADRANTS.find((q) => q.id === it.eisenhower)?.title || '';
+        const kLabel = KANBAN_COLS.find((k) => k.id === it.kanban)?.label || '';
+        return {
+          id: it.id,
+          time,
+          title: it.text,
+          desc: `Задача из модуля (${qTitle} · ${kLabel})`
+        };
+      });
   }
 
   function checkTaskAlerts() {
@@ -324,7 +354,6 @@
       const colObj = getColorObj(draft.color);
 
       if (draft.step === 1) {
-        // Шаг 1: Радиальное круговое меню (цвет + при наведении/выборе — режим оповещения)
         const radHtml = COLORS.map((c, idx) => {
           const angle = (idx * 60 - 90) * (Math.PI / 180);
           const x = 138 + Math.cos(angle) * 106;
@@ -375,7 +404,6 @@
           };
         });
       } else if (draft.step === 2) {
-        // Шаг 2: Мобильный выбор даты и круговой циферблат
         const dObj = new Date(draft.dueAt);
         let selH = dObj.getHours();
         let selM = dObj.getMinutes();
@@ -480,7 +508,6 @@
         };
         drawDial();
       } else {
-        // Шаг 3: Матрица Эйзенхауэра + 3 кнопки статуса Канбан в каждом квадрате
         const PLACE_STATUSES = [
           { id: 'plan',   label: '📋 В планах' },
           { id: 'work',   label: '⚡ В работе' },
@@ -537,7 +564,7 @@
     renderStep();
   }
 
-  // --- 4. Отрисовка представлений ---
+  // --- 4. Отрисовка представлений и Drag-and-Drop ---
   function renderViewContent(tasks) {
     if (!tasks.length) {
       return '<div class="ft-empty">Нажмите на любую мысль сверху, чтобы превратить её в стикер-задачу</div>';
@@ -574,12 +601,12 @@
       return `<div class="ft-matrix">${QUADRANTS.map((q) => {
         const qTasks = tasks.filter((t) => t.eisenhower === q.id);
         return `
-          <div class="ft-qbox" style="border-color:${q.accent}44">
+          <div class="ft-qbox" data-drop-ez="${q.id}" style="border-color:${q.accent}44">
             <div class="ft-qhdr" style="color:${q.accent}"><span>${q.title}</span><span>${qTasks.length}</span></div>
             <div class="ft-qlist">
               ${qTasks.map((t) => {
                 const c = getColorObj(t.color);
-                return `<div class="ft-kcard" style="background:${c.bg};border-color:${c.brd}">
+                return `<div class="ft-kcard" draggable="true" data-drag-task="${t.id}" style="background:${c.bg};border-color:${c.brd}">
                   <div style="font-weight:500;${t.kanban === 'done' ? 'text-decoration:line-through;opacity:.6' : ''}">${esc(t.text)}</div>
                   <div style="display:flex;justify-content:space-between;align-items:center">
                     <span style="font-size:9.5px;color:var(--muted)">${KANBAN_COLS.find((x) => x.id === t.kanban)?.label || ''}</span>
@@ -597,14 +624,14 @@
       return `<div class="ft-kanban">${KANBAN_COLS.map((col, colIdx) => {
         const cTasks = tasks.filter((t) => t.kanban === col.id);
         return `
-          <div class="ft-kcol">
+          <div class="ft-kcol" data-drop-kb="${col.id}">
             <div class="ft-khdr"><span>${col.label}</span><span style="color:var(--muted)">${cTasks.length}</span></div>
             <div class="ft-klist">
               ${cTasks.map((t) => {
                 const c = getColorObj(t.color);
                 const prevCol = KANBAN_COLS[colIdx - 1];
                 const nextCol = KANBAN_COLS[colIdx + 1];
-                return `<div class="ft-kcard" style="background:${c.bg};border-color:${c.brd}">
+                return `<div class="ft-kcard" draggable="true" data-drag-task="${t.id}" style="background:${c.bg};border-color:${c.brd}">
                   <div>${esc(t.text)}</div>
                   <div style="display:flex;justify-content:space-between;gap:4px">
                     ${prevCol ? `<button type="button" class="ft-mini-act" data-move="${t.id}" data-to="${prevCol.id}">←</button>` : '<span></span>'}
@@ -619,7 +646,6 @@
       }).join('')}</div>`;
     }
 
-    // Автоматический Фокус 1-3-5 из Матрицы Эйзенхауэра
     const active = tasks.filter((t) => t.kanban !== 'done');
     const p1 = active.filter((t) => t.eisenhower === 'do');
     const p2 = active.filter((t) => t.eisenhower === 'schedule');
@@ -646,6 +672,68 @@
       ${renderFocusSec('3 · Важные задачи', '#5b9bd5', med3)}
       ${renderFocusSec('5 · Мелкие дела', '#68b88e', sml5)}
     </div>`;
+  }
+
+  function bindDragAndDrop() {
+    if (!bodyEl) return;
+    bodyEl.querySelectorAll('[data-drag-task]').forEach((card) => {
+      card.ondragstart = (e) => {
+        e.stopPropagation();
+        draggedTaskId = card.dataset.dragTask;
+        card.classList.add('is-dragging-card');
+        if (e.dataTransfer) {
+          e.dataTransfer.effectAllowed = 'move';
+          e.dataTransfer.setData('text/plain', draggedTaskId);
+        }
+      };
+      card.ondragend = () => {
+        draggedTaskId = null;
+        card.classList.remove('is-dragging-card');
+        bodyEl.querySelectorAll('.is-drop-target').forEach((z) => z.classList.remove('is-drop-target'));
+      };
+    });
+
+    bodyEl.querySelectorAll('[data-drop-ez]').forEach((zone) => {
+      zone.ondragover = (e) => {
+        if (!draggedTaskId) return;
+        e.preventDefault();
+        e.stopPropagation();
+        zone.classList.add('is-drop-target');
+      };
+      zone.ondragleave = (e) => {
+        if (!zone.contains(e.relatedTarget)) zone.classList.remove('is-drop-target');
+      };
+      zone.ondrop = (e) => {
+        if (!draggedTaskId) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const tid = draggedTaskId;
+        draggedTaskId = null;
+        zone.classList.remove('is-drop-target');
+        updateItem(tid, { eisenhower: zone.dataset.dropEz });
+      };
+    });
+
+    bodyEl.querySelectorAll('[data-drop-kb]').forEach((zone) => {
+      zone.ondragover = (e) => {
+        if (!draggedTaskId) return;
+        e.preventDefault();
+        e.stopPropagation();
+        zone.classList.add('is-drop-target');
+      };
+      zone.ondragleave = (e) => {
+        if (!zone.contains(e.relatedTarget)) zone.classList.remove('is-drop-target');
+      };
+      zone.ondrop = (e) => {
+        if (!draggedTaskId) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const tid = draggedTaskId;
+        draggedTaskId = null;
+        zone.classList.remove('is-drop-target');
+        updateItem(tid, { kanban: zone.dataset.dropKb });
+      };
+    });
   }
 
   function render() {
@@ -719,7 +807,14 @@
     bodyEl.querySelectorAll('[data-move]').forEach((btn) => {
       btn.onclick = () => updateItem(btn.dataset.move, { kanban: btn.dataset.to });
     });
+
+    bindDragAndDrop();
   }
+
+  window.FlowTasks = {
+    getTodayScheduleItems,
+    getState: () => structuredClone(state)
+  };
 
   window.FlowWorkspace?.registerWidget({
     id: 'tasks',
