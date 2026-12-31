@@ -1,8 +1,8 @@
 /**
  * Сетевой модуль «Осознанного чата» (voice-net.js)
  * Прямая сигнализация через WSS-сервер в Москве (wss://62-84-119-117.sslip.io:8443/ws),
- * приоритет быстрого UDP TURN 62.84.119.117, защита от гонок SDP (Perfect Negotiation),
- * плавная подмена аудиотрека на лету (replaceAudioTrack) и защита звонка от засыпания в фоне.
+ * разделённые STUN/TURN для быстрого прямого P2P, минимальный джиттер-буфер (playoutDelayHint = 20 мс),
+ * защита от гонок SDP (Perfect Negotiation) и плавная подмена аудиотрека на лету (replaceAudioTrack).
  */
 (() => {
   'use strict';
@@ -12,10 +12,13 @@
   const LOBBY_ROOM = 'flow-workplace-lobby';
   const DEFAULT_SIGNAL_WSS = 'wss://' + '62-84-119-117.sslip.io:8443/ws';
 
+  // Разделённые STUN и TURN: браузер сначала быстро собирает прямые P2P-кандидаты (host / srflx)
   const DEFAULT_ICE_SERVERS = [
     {
+      urls: 'stun:62.84.119.117:3478'
+    },
+    {
       urls: [
-        'stun:62.84.119.117:3478',
         'turn:62.84.119.117:3478?transport=udp',
         'turn:62.84.119.117:443?transport=tcp',
         'turn:62.84.119.117:3478?transport=tcp'
@@ -191,7 +194,6 @@
       const now = Date.now();
       let changed = false;
 
-      // Проверяем реконнект WSS, если он отвалился в фоне
       if ((!sigWs || sigWs.readyState === WebSocket.CLOSED) && !sigReconnectTimer) {
         connectSignalServer();
       }
@@ -200,13 +202,11 @@
         const rec = activePeers.get(id);
         const hasLiveRtc = rec && (rec.iceState === 'connected' || rec.iceState === 'completed' || rec.iceState === 'checking');
 
-        // Если активен живой WebRTC-канал, не даём фоновому троттлингу разорвать звонок
         if (hasLiveRtc) {
           user.lastSeen = now;
           return;
         }
 
-        // 75 секунд защищает список от ложного удаления при троттлинге фоновых вкладок браузера
         if (now - user.lastSeen > 75000) {
           directory.delete(id);
           removeActivePeer(id);
@@ -226,7 +226,6 @@
       sendSignal('*', { kind: 'presence' });
     }, 4500);
 
-    // Прямой keepalive по WebRTC DataChannel, чтобы NAT не закрывал UDP/TCP порты при паузах в речи
     dcKeepAliveTimer = setInterval(() => {
       activePeers.forEach((rec) => {
         if (rec.dc && rec.dc.readyState === 'open') {
@@ -319,7 +318,7 @@
       const pc = new RTCPeerConnection({
         iceServers: DEFAULT_ICE_SERVERS,
         iceTransportPolicy: 'all',
-        iceCandidatePoolSize: 2
+        iceCandidatePoolSize: 1
       });
 
       const polite = myPeerId.localeCompare(remoteId) < 0;
@@ -384,6 +383,10 @@
       };
 
       pc.ontrack = (ev) => {
+        // Ограничиваем джиттер-буфер до 20 мс, чтобы убрать задержку накопления пакетов
+        if (ev.receiver && 'playoutDelayHint' in ev.receiver) {
+          try { ev.receiver.playoutDelayHint = 0.02; } catch (e) {}
+        }
         const rStream = ev.streams?.[0] || new MediaStream([ev.track]);
         window.FlowVoiceDSP?.attachRemoteStream?.(remoteId, rStream, { name: rec.name });
         emitState();
