@@ -1,8 +1,8 @@
 /**
- * Интерфейс виджета «Осознанный голосовой чат» (voice-ui.js)
+ * Интерфейс виджета «Осознанный голосовой чат» (voice-ui.js) — Часть 1/2
  * Список пользователей онлайн без комнат, мгновенное подключение по клику на человека,
- * переключатель AQC (автопилот звука) на лету, живая стерео-сцена (VAD/OSD)
- * и диагностика канала (RTT, P2P/TURN, буфер приёма).
+ * 4 профиля качества (Эконом 64k / Стандарт 98k / Максимум 128k / Ультра 192k),
+ * переключатель AQC на лету, живая стерео-сцена и диагностика канала (RTT, P2P/TURN, буфер, авто-битрейт).
  */
 
 (() => {
@@ -17,7 +17,7 @@
     profile: 'standard',
     activeTier: 'webrtc-native-3a',
     aqcEnabled: false,
-    bitrate: 128000,
+    bitrate: 98000,
     overlapActive: false,
     activeSpeakersCount: 0,
     peers: []
@@ -63,10 +63,11 @@
       }
       .fv-inp:focus { border-color: var(--work); }
 
-      .fv-prof-grp { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; flex-shrink: 0; }
+      .fv-prof-grp { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; flex-shrink: 0; }
       .fv-pbtn {
-        height: 25px; padding: 0 4px; font-size: 10.5px; font-weight: 500;
+        height: 25px; padding: 0 3px; font-size: 10px; font-weight: 500;
         background: rgba(255, 255, 255, .04); border: 1px solid var(--brd); color: var(--muted);
+        white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
       }
       .fv-pbtn.active {
         background: linear-gradient(180deg, rgba(91, 155, 213, .34), rgba(91, 155, 213, .18));
@@ -214,7 +215,8 @@
       const iceSummary = (netSt?.activePeers || []).map((p) => {
         const rttPart = typeof p.rttMs === 'number' ? ` · ${p.rttMs}мс` : '';
         const bufPart = typeof p.jitterBufMs === 'number' ? ` · buf ${p.jitterBufMs}мс` : '';
-        return `${p.name}[${p.iceState} · ${p.routeType}${rttPart}${bufPart}]`;
+        const brPart = typeof p.effectiveBitrate === 'number' ? ` · ${Math.round(p.effectiveBitrate / 1000)}k` : '';
+        return `${p.name}[${p.iceState} · ${p.routeType}${rttPart}${bufPart}${brPart}]`;
       }).join(', ') || 'нет';
       const aqcLine = aqc?.active
         ? `AQC: ${aqc.scenarioLabel} (${aqc.situation}) · НЧ ${aqc.lowDb >= 0 ? '+' : ''}${aqc.lowDb}дБ · SNR ${aqc.snrDb}дБ`
@@ -224,14 +226,13 @@
         `Брокер: ${netSt?.brokerConnected ? 'WSS OK' : 'Поиск...'} (SDP ${netSt?.sigStats?.sdpTx || 0}/${netSt?.sigStats?.sdpRx || 0}, ICE ${netSt?.sigStats?.iceTx || 0}/${netSt?.sigStats?.iceRx || 0})`,
         `Канал: ${iceSummary}`,
         aqcLine,
-        `DSP: ${t.profile} (${t.activeTier}) · Вывод: ${outMode} · Opus ${Math.round(t.bitrate / 1000)}kbps`,
+        `DSP: ${t.profile} (${t.activeTier}) · Вывод: ${outMode} · Потолок Opus ${Math.round(t.bitrate / 1000)}kbps`,
         `OSD: говорящих=${t.activeSpeakersCount} · стерео=${t.overlapActive ? 'ON (±68%)' : 'CENTER'}`,
         ...t.peers.map((p) => `• ${p.name}: rms=${p.rms.toFixed(3)} vad=${p.speaking ? 1 : 0} pan=${p.pan}`)
       ];
       dbgEl.textContent = lines.join('\n');
     }
   }
-
   function render() {
     if (!bodyEl) return;
     const net = window.FlowVoiceNet?.getState?.() || {
@@ -266,10 +267,11 @@
     `;
 
     const profilesHtml = `
-      <div class="fv-prof-grp" title="Битрейт кодека Opus">
+      <div class="fv-prof-grp" title="Потолок битрейта кодека Opus (с авто-адаптацией при задержке)">
         <button type="button" class="fv-pbtn ${net.prefs.profile === 'eco' ? 'active' : ''}" data-prof="eco">Эконом</button>
         <button type="button" class="fv-pbtn ${net.prefs.profile === 'standard' ? 'active' : ''}" data-prof="standard">Стандарт</button>
         <button type="button" class="fv-pbtn ${net.prefs.profile === 'max' ? 'active' : ''}" data-prof="max">Максимум</button>
+        <button type="button" class="fv-pbtn ${net.prefs.profile === 'ultra' ? 'active' : ''}" data-prof="ultra">Ультра</button>
       </div>
       <div class="fv-aqc-toggle ${aqcOn ? 'active' : ''}" data-act="toggle-aqc" title="Включает или отключает автопилот тембра AQC без разрыва звонка">
         <span>✨ AQC (Авто-коррекция голоса)</span>
