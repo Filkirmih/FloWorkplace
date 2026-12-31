@@ -1,47 +1,26 @@
 /**
  * Базовый аудио-движок «Осознанного чата» (voice-dsp.js)
- * Режим Pure Fullband 48 кГц (без обрезания частот и агрессивного шумодава)
- * + живой анализ уровня речи (VAD) и гарантированное воспроизведение в Chrome/Яндекс.Браузере.
+ * Эталонный WebRTC-тракт браузера (AEC + NS + AGC) с прямым захватом микрофона
+ * и воспроизведением через <audio> в DOM (Chrome / Яндекс.Браузер / Safari).
  */
 (() => {
   'use strict';
 
-  const PREFS_KEY = 'flow_voice_dsp_prefs_v1';
-
   const PROFILES = {
     eco: { id: 'eco', label: 'Эконом', bitrate: 64000, latencyMs: 10 },
     standard: { id: 'standard', label: 'Стандарт', bitrate: 128000, latencyMs: 15 },
-    max: { id: 'max', label: 'HD Pure', bitrate: 192000, latencyMs: 10 }
+    max: { id: 'max', label: 'Максимум (HD)', bitrate: 192000, latencyMs: 20 }
   };
 
   let ac = null;
   let profile = 'standard';
-  let headphonesMode = loadHeadphonesPref();
   let micMuted = false;
   let rawMicStream = null;
-  let processedMicStream = null;
-  let micSourceNode = null;
-  let micDestNode = null;
-  let activeTier = 'fullband-raw';
+  let activeTier = 'webrtc-native-3a';
 
   const remotePeers = new Map();
   let telemetryTimer = null;
   let onTelemetryCb = null;
-
-  function loadHeadphonesPref() {
-    try {
-      const saved = localStorage.getItem(PREFS_KEY);
-      return saved === '1';
-    } catch (e) {
-      return false;
-    }
-  }
-
-  function saveHeadphonesPref(val) {
-    try {
-      localStorage.setItem(PREFS_KEY, val ? '1' : '0');
-    } catch (e) {}
-  }
 
   function transformOpusSdp(sdp, targetBitrate = 128000) {
     if (!sdp || typeof sdp !== 'string') return sdp;
@@ -62,13 +41,7 @@
           const [k, v] = p.split('=');
           if (k) map.set(k.toLowerCase(), v ?? '');
         });
-        // Fullband 48 кГц без обрезания спектра и без откусывания начала фраз (usedtx=0)
-        map.set('maxplaybackrate', '48000');
-        map.set('sprop-maxcapturerate', '48000');
         map.set('useinbandfec', '1');
-        map.set('usedtx', '0');
-        map.set('cbr', '0');
-        map.set('minptime', '10');
         map.set('maxaveragebitrate', String(targetBitrate));
         return fmtpPrefix + [...map.entries()].map(([k, v]) => (v !== '' ? `${k}=${v}` : k)).join(';');
       }
@@ -80,7 +53,7 @@
   function ensureContext() {
     if (!ac) {
       const Ctx = window.AudioContext || window.webkitAudioContext;
-      ac = new Ctx({ latencyHint: 'interactive', sampleRate: 48000 });
+      ac = new Ctx({ latencyHint: 'interactive' });
     }
     if (ac.state === 'suspended') {
       ac.resume().catch(() => {});
@@ -102,104 +75,31 @@
   document.addEventListener('pointerdown', unlockAudioOnce, { passive: true });
   document.addEventListener('keydown', unlockAudioOnce, { passive: true });
 
-  function cleanupMicNodes() {
-    window.FlowVoiceAQC?.dispose?.();
-    if (micSourceNode) {
-      try { micSourceNode.disconnect(); } catch (e) {}
-      micSourceNode = null;
-    }
-    if (micDestNode) {
-      try { micDestNode.disconnect(); } catch (e) {}
-      micDestNode = null;
-    }
-    processedMicStream = null;
-    activeTier = 'fullband-raw';
-  }
-
-  function buildAudioConstraints(desiredProfile, inHeadphones) {
-    // В режиме наушников или в профиле HD отключаем браузерные фильтры, которые режут высокие частоты
-    const bypassBrowserDsp = Boolean(inHeadphones);
-    const softNoiseControl = !bypassBrowserDsp && desiredProfile === 'eco';
-
-    return {
-      sampleRate: { ideal: 48000 },
-      sampleSize: { ideal: 16 },
-      channelCount: { ideal: 1 },
-      echoCancellation: !bypassBrowserDsp,
-      noiseSuppression: softNoiseControl,
-      autoGainControl: false
-    };
-  }
-
   async function startLocalMic(desiredProfile = profile) {
     profile = PROFILES[desiredProfile] ? desiredProfile : 'standard';
     stopLocalMic();
 
-    const constraints = buildAudioConstraints(profile, headphonesMode);
+    // Классический золотой стандарт WebRTC (включает нативные C++ AEC3, Noise Suppression и AGC в браузере)
     rawMicStream = await navigator.mediaDevices.getUserMedia({
-      audio: constraints,
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true
+      },
       video: false
     });
 
     rawMicStream.getAudioTracks().forEach((t) => { t.enabled = !micMuted; });
-
-    // В режиме наушников или в профиле HD Pure отдаём чистый 48 кГц поток напрямую без сатурации и АРУ
-    const usePureDirect = headphonesMode || profile === 'max' || window.FlowVoiceAQC?.getMode?.() === 'bypass';
-    if (usePureDirect) {
-      activeTier = headphonesMode ? 'pure-48k-headphones' : 'pure-48k';
-      return rawMicStream;
-    }
-
-    try {
-      const ctx = ensureContext();
-      if (ctx.state === 'suspended') {
-        await ctx.resume().catch(() => {});
-      }
-
-      if (window.FlowVoiceAQC && ctx.state === 'running') {
-        micSourceNode = ctx.createMediaStreamSource(rawMicStream);
-        micDestNode = ctx.createMediaStreamDestination();
-        const aqcSession = window.FlowVoiceAQC.createChain(ctx, micSourceNode, profile);
-        micSourceNode.connect(aqcSession.inputNode);
-        aqcSession.outputNode.connect(micDestNode);
-
-        processedMicStream = micDestNode.stream;
-        processedMicStream.getAudioTracks().forEach((t) => { t.enabled = !micMuted; });
-        activeTier = 'aqc-48k';
-        return processedMicStream;
-      }
-    } catch (e) {
-      cleanupMicNodes();
-    }
-
-    activeTier = 'pure-48k';
+    activeTier = 'webrtc-native-3a';
     return rawMicStream;
   }
 
   function stopLocalMic() {
-    cleanupMicNodes();
+    window.FlowVoiceAQC?.dispose?.();
     if (rawMicStream) {
       rawMicStream.getTracks().forEach((t) => t.stop());
       rawMicStream = null;
     }
-  }
-
-  async function setHeadphonesMode(enabled) {
-    headphonesMode = Boolean(enabled);
-    saveHeadphonesPref(headphonesMode);
-
-    if (headphonesMode) {
-      window.FlowVoiceAQC?.setMode?.('bypass');
-    }
-
-    // Если звонок уже идёт — плавно подменяем аудиотрек без разрыва связи
-    if (rawMicStream && window.FlowVoiceNet?.replaceAudioTrack) {
-      try {
-        const nextStream = await startLocalMic(profile);
-        await window.FlowVoiceNet.replaceAudioTrack(nextStream);
-      } catch (e) {}
-    }
-    emitTelemetry();
   }
 
   function setMicMuted(muted) {
@@ -207,26 +107,11 @@
     if (rawMicStream) {
       rawMicStream.getAudioTracks().forEach((t) => { t.enabled = !micMuted; });
     }
-    if (processedMicStream) {
-      processedMicStream.getAudioTracks().forEach((t) => { t.enabled = !micMuted; });
-    }
   }
 
-  async function setProfile(nextProfile) {
+  function setProfile(nextProfile) {
     if (!PROFILES[nextProfile]) return;
     profile = nextProfile;
-    if (nextProfile === 'max') {
-      window.FlowVoiceAQC?.setMode?.('bypass');
-    } else {
-      window.FlowVoiceAQC?.setProfile?.(nextProfile);
-    }
-
-    if (rawMicStream && window.FlowVoiceNet?.replaceAudioTrack) {
-      try {
-        const nextStream = await startLocalMic(profile);
-        await window.FlowVoiceNet.replaceAudioTrack(nextStream);
-      } catch (e) {}
-    }
     emitTelemetry();
   }
 
@@ -285,7 +170,6 @@
     const payload = {
       profile,
       activeTier,
-      headphonesMode,
       bitrate: PROFILES[profile].bitrate,
       overlapActive,
       activeSpeakersCount: speakingPeers.length,
@@ -389,8 +273,6 @@
     stopLocalMic,
     setMicMuted,
     setProfile,
-    setHeadphonesMode,
-    isHeadphonesMode: () => headphonesMode,
     attachRemoteStream,
     detachRemoteStream,
     playKnockKnock,
@@ -401,7 +283,6 @@
         overlapActive: t.overlapActive,
         profile,
         activeTier,
-        headphonesMode,
         micMuted,
         remoteCount: remotePeers.size,
         peers: t.peers
