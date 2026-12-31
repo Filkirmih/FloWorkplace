@@ -1,7 +1,7 @@
 /**
  * Интерфейс виджета «Осознанный голосовой чат» (voice-ui.js)
- * Список пользователей онлайн без комнат, мгновенное подключение по клику на человека,
- * режим Pure Fullband 48 кГц (наушники), пульт A/B-сравнения звука и живая стерео-сцена (VAD/OSD).
+ * Список пользователей онлайн без комнат, мгновенное подключение по клику на человека
+ * и живая стерео-сцена (VAD/OSD).
  */
 
 (() => {
@@ -11,12 +11,10 @@
   let footEl = null;
   let micMuted = false;
   let debugOpen = false;
-  let tunerOpen = false;
   let serverCfgOpen = false;
   let latestTelemetry = {
     profile: 'standard',
-    activeTier: 'pure-48k',
-    headphonesMode: false,
+    activeTier: 'webrtc-native-3a',
     bitrate: 128000,
     overlapActive: false,
     activeSpeakersCount: 0,
@@ -72,28 +70,6 @@
         background: linear-gradient(180deg, rgba(91, 155, 213, .34), rgba(91, 155, 213, .18));
         border-color: rgba(91, 155, 213, .62); color: #eef5fc; font-weight: 600;
       }
-
-      .fv-hp-toggle {
-        display: flex; align-items: center; justify-content: space-between; gap: 6px;
-        padding: 5px 8px; border-radius: 8px; background: rgba(255, 255, 255, .03);
-        border: 1px solid rgba(255, 255, 255, .07); font-size: 10.5px; color: var(--muted);
-        cursor: pointer; user-select: none; flex-shrink: 0; transition: all .15s;
-      }
-      .fv-hp-toggle.active {
-        background: rgba(104, 184, 142, .14);
-        border-color: rgba(104, 184, 142, .45);
-        color: #d7f5e5;
-      }
-
-      .fv-tuner {
-        padding: 7px 8px; border-radius: 10px; background: rgba(10, 14, 22, .62);
-        border: 1px solid rgba(104, 184, 142, .42); display: flex; flex-direction: column;
-        gap: 5px; flex-shrink: 0; font-size: 10.5px; text-align: left;
-      }
-      .fv-sl-row { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
-      .fv-sl-lbl { min-width: 105px; color: var(--muted); }
-      .fv-sl-lbl strong { color: var(--text); font-variant-numeric: tabular-nums; }
-      .fv-sl-row input[type="range"] { flex: 1; min-width: 0; accent-color: #68b88e; cursor: pointer; }
 
       .fv-stage {
         padding: 6px 8px; border-radius: 11px; background: rgba(10, 14, 22, .52);
@@ -219,15 +195,10 @@
 
     if (dbgEl && debugOpen) {
       const netSt = window.FlowVoiceNet?.getState?.();
-      const aqc = window.FlowVoiceAQC?.getTelemetry?.();
       const iceSummary = (netSt?.activePeers || []).map((p) => `${p.name}[${p.iceState}]`).join(', ') || 'нет';
-      const aqcLine = aqc?.active
-        ? `AQC: ${aqc.modeLabel} · Тепло ${aqc.lowGainDb >= 0 ? '+' : ''}${aqc.lowGainDb}дБ · SNR ${aqc.snrDb}дБ`
-        : `AQC: Pure Bypass (48 кГц полный спектр)`;
       const lines = [
         `Брокер: ${netSt?.brokerConnected ? 'WSS OK' : 'Поиск...'} (SDP ${netSt?.sigStats?.sdpTx || 0}/${netSt?.sigStats?.sdpRx || 0}, ICE ${netSt?.sigStats?.iceTx || 0}/${netSt?.sigStats?.iceRx || 0}) · ICE: ${iceSummary}`,
-        aqcLine,
-        `DSP: ${t.profile} (${t.activeTier}) · Opus ${Math.round(t.bitrate / 1000)}kbps 48kHz`,
+        `DSP: ${t.profile} (${t.activeTier}) · Opus ${Math.round(t.bitrate / 1000)}kbps`,
         `OSD: говорящих=${t.activeSpeakersCount} · стерео=${t.overlapActive ? 'ON (±68%)' : 'CENTER'}`,
         ...t.peers.map((p) => `• ${p.name}: rms=${p.rms.toFixed(3)} vad=${p.speaking ? 1 : 0} pan=${p.pan}`)
       ];
@@ -245,7 +216,6 @@
     const isOnline = net.status === 'online' || net.status === 'connecting';
     const isConn = net.status === 'connecting';
     const inCall = Boolean(net.inCall);
-    const hpOn = Boolean(window.FlowVoiceDSP?.isHeadphonesMode?.());
 
     const miniHtml = `
       <div class="fv-mini">
@@ -269,44 +239,12 @@
     `;
 
     const profilesHtml = `
-      <div class="fv-prof-grp" title="Профиль полосы пропускания кодека Opus 48 кГц">
-        <button type="button" class="fv-pbtn ${net.prefs.profile === 'eco' ? 'active' : ''}" data-prof="eco">Эконом 64k</button>
-        <button type="button" class="fv-pbtn ${net.prefs.profile === 'standard' ? 'active' : ''}" data-prof="standard">Стандарт 128k</button>
-        <button type="button" class="fv-pbtn ${net.prefs.profile === 'max' ? 'active' : ''}" data-prof="max">HD Pure 192k</button>
-      </div>
-      <div class="fv-hp-toggle ${hpOn ? 'active' : ''}" data-act="toggle-hp" title="Отключает встроенный шумодав и АРУ браузера, сохраняя полный спектр частот 20 Гц – 20 кГц">
-        <span>🎧 В наушниках (чистый 48 кГц без шумодава)</span>
-        <strong>${hpOn ? 'ВКЛ' : 'ВЫКЛ'}</strong>
+      <div class="fv-prof-grp" title="Битрейт кодека Opus">
+        <button type="button" class="fv-pbtn ${net.prefs.profile === 'eco' ? 'active' : ''}" data-prof="eco">Эконом</button>
+        <button type="button" class="fv-pbtn ${net.prefs.profile === 'standard' ? 'active' : ''}" data-prof="standard">Стандарт</button>
+        <button type="button" class="fv-pbtn ${net.prefs.profile === 'max' ? 'active' : ''}" data-prof="max">Максимум</button>
       </div>
     `;
-
-    const aqcMode = window.FlowVoiceAQC?.getMode?.() || 'auto';
-    const mCfg = window.FlowVoiceAQC?.getManualCfg?.() || { lowDb: 4, presenceDb: 1, warmthPct: 45, deEssDb: -3 };
-    const tunerHtml = tunerOpen ? `
-      <div class="fv-tuner">
-        <div class="fv-prof-grp">
-          <button type="button" class="fv-pbtn ${aqcMode === 'bypass' ? 'active' : ''}" data-aqc-mode="bypass">Чистый (Без)</button>
-          <button type="button" class="fv-pbtn ${aqcMode === 'auto' ? 'active' : ''}" data-aqc-mode="auto">Авто AQC</button>
-          <button type="button" class="fv-pbtn ${aqcMode === 'manual' ? 'active' : ''}" data-aqc-mode="manual">Ручной</button>
-        </div>
-        <div class="fv-sl-row">
-          <span class="fv-sl-lbl">Близость (НЧ): <strong data-lbl="low">${mCfg.lowDb}дБ</strong></span>
-          <input type="range" min="-3" max="8" step="0.5" value="${mCfg.lowDb}" data-slider="lowDb">
-        </div>
-        <div class="fv-sl-row">
-          <span class="fv-sl-lbl">Чёткость (СЧ): <strong data-lbl="pres">${mCfg.presenceDb}дБ</strong></span>
-          <input type="range" min="-2" max="6" step="0.5" value="${mCfg.presenceDb}" data-slider="presenceDb">
-        </div>
-        <div class="fv-sl-row">
-          <span class="fv-sl-lbl">Теплота: <strong data-lbl="warm">${mCfg.warmthPct}%</strong></span>
-          <input type="range" min="0" max="100" step="5" value="${mCfg.warmthPct}" data-slider="warmthPct">
-        </div>
-        <div class="fv-sl-row">
-          <span class="fv-sl-lbl">Де-эссер: <strong data-lbl="deess">${mCfg.deEssDb}дБ</strong></span>
-          <input type="range" min="-8" max="0" step="0.5" value="${mCfg.deEssDb}" data-slider="deEssDb">
-        </div>
-      </div>
-    ` : '';
 
     const serverBoxHtml = serverCfgOpen ? `
       <div class="fv-form" style="padding:6px 8px;border-radius:10px;background:rgba(10,14,22,.5);border:1px solid var(--brd)">
@@ -367,7 +305,6 @@
 
       mainBodyHtml = `
         ${profilesHtml}
-        ${tunerHtml}
         ${stageHtml}
         <div class="fv-users">${usersHtml}</div>
         <pre class="fv-dbg" data-role="dbg-box" style="display:${debugOpen ? 'block' : 'none'}"></pre>
@@ -387,8 +324,7 @@
             </div>
             <div style="display:flex;gap:4px">
               ${inCall ? `<button type="button" class="fw-w-icon-btn" data-act="knock" title="Подать сигнал Тук-Тук">🔔</button>` : ''}
-              <button type="button" class="fw-w-icon-btn" data-act="toggle-tuner" title="Тестовый пульт звука (A/B сравнение)">🎛</button>
-              <button type="button" class="fw-w-icon-btn" data-act="toggle-dbg" title="Отладка VAD / WebRTC">📊</button>
+              <button type="button" class="fw-w-icon-btn" data-act="toggle-dbg" title="Отладка WebRTC">📊</button>
             </div>
           </div>
           ${net.errorText ? `<div class="fv-err">${esc(net.errorText)}</div>` : ''}
@@ -451,17 +387,7 @@
       };
     });
 
-    bodyEl.querySelector('[data-act="toggle-hp"]')?.addEventListener('click', async () => {
-      await window.FlowVoiceDSP?.setHeadphonesMode?.(!hpOn);
-      render();
-    });
-
     bodyEl.querySelector('[data-act="knock"]')?.addEventListener('click', () => window.FlowVoiceNet?.sendKnockToCall?.());
-    bodyEl.querySelector('[data-act="toggle-tuner"]')?.addEventListener('click', () => {
-      tunerOpen = !tunerOpen;
-      if (tunerOpen) window.FlowWorkspace?.expandWidget?.('voice-chat');
-      render();
-    });
     bodyEl.querySelector('[data-act="toggle-dbg"]')?.addEventListener('click', () => {
       debugOpen = !debugOpen;
       if (debugOpen) window.FlowWorkspace?.expandWidget?.('voice-chat');
@@ -470,23 +396,6 @@
     bodyEl.querySelector('[data-act="toggle-srv"]')?.addEventListener('click', () => {
       serverCfgOpen = !serverCfgOpen;
       render();
-    });
-
-    bodyEl.querySelectorAll('[data-aqc-mode]').forEach((b) => {
-      b.onclick = () => { window.FlowVoiceAQC?.setMode?.(b.dataset.aqcMode); render(); };
-    });
-
-    bodyEl.querySelectorAll('[data-slider]').forEach((inp) => {
-      inp.oninput = () => {
-        const key = inp.dataset.slider;
-        const val = Number(inp.value);
-        window.FlowVoiceAQC?.updateManual?.({ [key]: val });
-        const lblMap = { lowDb: ['low', 'дБ'], presenceDb: ['pres', 'дБ'], warmthPct: ['warm', '%'], deEssDb: ['deess', 'дБ'] };
-        const [lblKey, unit] = lblMap[key] || [];
-        const el = lblKey ? bodyEl.querySelector(`[data-lbl="${lblKey}"]`) : null;
-        if (el) el.textContent = `${val}${unit}`;
-        bodyEl.querySelectorAll('[data-aqc-mode]').forEach((btn) => btn.classList.toggle('active', btn.dataset.aqcMode === 'manual'));
-      };
     });
 
     bodyEl.querySelectorAll('[data-prof]').forEach((b) => {
