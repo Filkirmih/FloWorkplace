@@ -1,7 +1,7 @@
 /**
- * Универсальный модуль задач Flow Workplace (tasks.js) — Фрагмент 1/3
- * Концентрическое колесо (6 цветовых клиньев x 4 кольца: Без / Старт / Конец / Старт+Конец)
- * -> Умная дата/время (включая интервал Старт+Конец) -> Матрица + Канбан + Фокус 1-3-5.
+ * Универсальный модуль задач Flow Workplace (tasks.js) — Блок 1/4
+ * Парковка мыслей -> Концентрическое колесо 6x4 (Без / Старт / Конец / Старт+Конец)
+ * -> Умная дата и время (график работы + наложения) -> Матрица + Канбан (DnD + история) -> Фокус 1-3-5.
  */
 (() => {
   'use strict';
@@ -325,7 +325,7 @@
       /* Модальный мастер в едином стиле с виджетом таймера */
       .ft-wiz-bg { position: fixed; inset: 0; z-index: 98000; background: rgba(6, 9, 15, .76); backdrop-filter: blur(8px); display: flex; align-items: center; justify-content: center; padding: 14px; }
       .ft-wiz-card {
-        width: 100%; max-width: 440px; background: var(--card); backdrop-filter: blur(22px) saturate(140%);
+        width: 100%; max-width: 450px; background: var(--card); backdrop-filter: blur(22px) saturate(140%);
         border: 1px solid var(--brd); border-radius: 22px; padding: 16px;
         box-shadow: 0 24px 60px rgba(0, 0, 0, .85), inset 0 1px 0 rgba(255, 255, 255, .1);
         display: flex; flex-direction: column; gap: 10px; color: var(--text); text-align: center;
@@ -334,7 +334,7 @@
       .ft-wiz-task-pill { padding: 6px 12px; border-radius: 12px; background: rgba(10, 14, 22, .52); border: 1px solid var(--brd); font-size: 12.5px; font-weight: 600; }
 
       /* Концентрическое колесо 6 секторов x 4 кольца */
-      .ft-wheel-box { width: 356px; height: 356px; margin: 0 auto; user-select: none; }
+      .ft-wheel-box { width: 376px; height: 376px; margin: 0 auto; user-select: none; }
       .ft-wheel-svg { width: 100%; height: 100%; overflow: visible; }
       .ft-cell-arc { cursor: pointer; transition: filter .14s ease, stroke-width .14s ease; }
       .ft-cell-arc:hover { filter: brightness(1.38); stroke: #ffffff; stroke-width: 1.8; }
@@ -511,13 +511,13 @@
         const curRingObj = WHEEL_RINGS.find((r) => r.id === draft.alertMode) || WHEEL_RINGS[0];
 
         wizardEl.innerHTML = `
-          <div class="ft-wiz-card" style="max-width:450px">
+          <div class="ft-wiz-card">
             <div class="ft-wiz-hdr">
               <span class="fw-badge" style="background:rgba(91,155,213,.16);color:#9ac6ee">Шаг 1/3 · Сектор цвета и отметки</span>
               <button type="button" class="fw-w-icon-btn" id="ft-w-close">✕</button>
             </div>
             <div class="ft-wiz-task-pill" style="border-color:${colObj.brd};color:${colObj.hex}">${esc(item.text)}</div>
-            <div class="ft-wheel-box" style="width:376px;height:376px">
+            <div class="ft-wheel-box">
               <svg class="ft-wheel-svg" viewBox="0 0 376 376">
                 ${sectorsSvg}
                 ${rimLabelsSvg}
@@ -917,238 +917,6 @@
       ${renderFocusSec('5 · Мелкие дела', '#68b88e', sml5)}
     </div>`;
   }
-
-  function bindDragAndDrop() {
-    if (!bodyEl) return;
-    bodyEl.querySelectorAll('[data-drag-task]').forEach((card) => {
-      card.ondragstart = (e) => {
-        e.stopPropagation();
-        draggedTaskId = card.dataset.dragTask;
-        card.classList.add('is-dragging-card');
-        if (e.dataTransfer) { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', draggedTaskId); }
-      };
-      card.ondragend = () => {
-        draggedTaskId = null;
-        card.classList.remove('is-dragging-card');
-        bodyEl.querySelectorAll('.is-drop-target').forEach((z) => z.classList.remove('is-drop-target'));
-      };
-    });
-
-    bodyEl.querySelectorAll('[data-drop-ez]').forEach((zone) => {
-      zone.ondragover = (e) => { if (draggedTaskId) { e.preventDefault(); e.stopPropagation(); zone.classList.add('is-drop-target'); } };
-      zone.ondragleave = (e) => { if (!zone.contains(e.relatedTarget)) zone.classList.remove('is-drop-target'); };
-      zone.ondrop = (e) => {
-        if (!draggedTaskId) return;
-        e.preventDefault(); e.stopPropagation();
-        const tid = draggedTaskId; draggedTaskId = null;
-        zone.classList.remove('is-drop-target');
-        updateItem(tid, { eisenhower: zone.dataset.dropEz });
-      };
-    });
-
-    bodyEl.querySelectorAll('[data-drop-kb]').forEach((zone) => {
-      zone.ondragover = (e) => { if (draggedTaskId) { e.preventDefault(); e.stopPropagation(); zone.classList.add('is-drop-target'); } };
-      zone.ondragleave = (e) => { if (!zone.contains(e.relatedTarget)) zone.classList.remove('is-drop-target'); };
-      zone.ondrop = (e) => {
-        if (!draggedTaskId) return;
-        e.preventDefault(); e.stopPropagation();
-        const tid = draggedTaskId; draggedTaskId = null;
-        zone.classList.remove('is-drop-target');
-        updateItem(tid, { kanban: zone.dataset.dropKb });
-      };
-    });
-  }
-
-  function render() {
-    if (!bodyEl) return;
-    const prevInp = bodyEl.querySelector('#ft-thought-inp');
-    const hadFocus = document.activeElement === prevInp;
-    const thoughts = state.items.filter((x) => x.isThought);
-    const tasks = state.items.filter((x) => !x.isThought);
-
-    const views = [
-      ['stickers', `🗒 Стикеры (${tasks.length})`],
-      ['matrix', '⊞ Матрица'],
-      ['kanban', '📊 Канбан'],
-      ['focus', '🎯 1–3–5']
-    ];
-
-    bodyEl.innerHTML = `
-      <div class="ft-shell">
-        <div class="ft-park">
-          <div class="ft-search-row">
-            <span style="font-size:13px">💡</span>
-            <input type="text" class="ft-search-inp" id="ft-thought-inp" placeholder="Записать мысль и нажать Enter..." autocomplete="off">
-            <span style="font-size:10px;color:var(--muted)">${thoughts.length} в парковке</span>
-          </div>
-          ${thoughts.length ? `<div class="ft-thoughts">${thoughts.map((th) => `
-            <div class="ft-thought-chip" data-th-id="${th.id}" title="Нажмите, чтобы превратить в стикер">
-              <span>${esc(th.text)}</span>
-              <span class="ft-thought-del" data-del="${th.id}">✕</span>
-            </div>
-          `).join('')}</div>` : ''}
-        </div>
-
-        <div class="ft-tabs">
-          ${views.map(([vid, vlbl]) => `<button type="button" class="ft-tab ${state.view === vid ? 'active' : ''}" data-view="${vid}">${vlbl}</button>`).join('')}
-        </div>
-
-        <div class="ft-board">${renderViewContent(tasks)}</div>
-      </div>
-    `;
-
-    const inp = bodyEl.querySelector('#ft-thought-inp');
-    if (inp) {
-      inp.onkeydown = (e) => {
-        if (e.key === 'Enter' && inp.value.trim()) {
-          e.preventDefault();
-          addThought(inp.value);
-          bodyEl.querySelector('#ft-thought-inp')?.focus();
-        }
-      };
-      if (hadFocus) inp.focus();
-    }
-
-    bodyEl.querySelectorAll('[data-th-id]').forEach((el) => { el.onclick = () => openTaskWizard(el.dataset.thId); });
-    bodyEl.querySelectorAll('[data-del]').forEach((el) => { el.onclick = (e) => deleteItem(el.dataset.del, e); });
-    bodyEl.querySelectorAll('[data-view]').forEach((btn) => { btn.onclick = () => { state.view = btn.dataset.view; saveState(); render(); }; });
-    bodyEl.querySelectorAll('[data-edit]').forEach((btn) => { btn.onclick = () => openTaskWizard(btn.dataset.edit); });
-    bodyEl.querySelectorAll('[data-move]').forEach((btn) => { btn.onclick = () => updateItem(btn.dataset.move, { kanban: btn.dataset.to }); });
-
-    bindDragAndDrop();
-  }
-
-  window.FlowTasks = {
-    getTodayScheduleItems,
-    getState: () => structuredClone(state)
-  };
-
-  window.FlowWorkspace?.registerWidget({
-    id: 'tasks',
-    title: 'Задачи и Парковка мыслей',
-    defaultSpan: 3,
-    defaultVisible: true,
-    minHeight: 160,
-    mount(container) {
-      injectStyles();
-      bodyEl = container;
-      render();
-      if (!tickTimer) tickTimer = setInterval(checkTaskAlerts, 1000);
-    }
-  });
-})();
-  // --- 4. Отрисовка представлений и Drag-and-Drop ---
-  function renderViewContent(tasks) {
-    if (!tasks.length) {
-      return '<div class="ft-empty">Нажмите на любую мысль сверху, чтобы превратить её в стикер-задачу</div>';
-    }
-
-    if (state.view === 'stickers') {
-      return `<div class="ft-stickers">${tasks.map((t) => {
-        const c = getColorObj(t.color);
-        const q = QUADRANTS.find((x) => x.id === t.eisenhower);
-        const k = KANBAN_COLS.find((x) => x.id === t.kanban);
-        const isDone = t.kanban === 'done';
-        const showCd = t.dueAt && (t.alertMode === 'end' || t.alertMode === 'both') && !isDone;
-        const timingLbl = fmtTaskTiming(t);
-        return `
-          <div class="ft-stk ${isDone ? 'is-done' : ''}" style="background:${c.bg};border-color:${c.brd}">
-            <div class="ft-stk-txt">${esc(t.text)}</div>
-            <div class="ft-stk-meta">
-              <span class="ft-pill" style="color:${q?.accent || '#fff'}">${q?.title || ''}</span>
-              <span class="ft-pill">${k?.label || ''}</span>
-              ${timingLbl ? `<span class="ft-pill">${timingLbl}</span>` : ''}
-              ${showCd ? `<span class="ft-pill" data-cd-id="${t.id}">⏳ ${fmtCountdown(t.dueAt)}</span>` : ''}
-            </div>
-            ${getHistoryBadgeHtml(t)}
-            <div class="ft-stk-acts">
-              <div style="display:flex;gap:3px;flex-wrap:wrap">${renderKanbanQuickBtns(t)}</div>
-              <div style="display:flex;gap:3px">
-                <button type="button" class="ft-mini-act" data-edit="${t.id}" title="Настроить">⚙</button>
-                <button type="button" class="ft-mini-act" data-del="${t.id}" title="Удалить">✕</button>
-              </div>
-            </div>
-          </div>
-        `;
-      }).join('')}</div>`;
-    }
-
-    if (state.view === 'matrix') {
-      return `<div class="ft-matrix">${QUADRANTS.map((q) => {
-        const qTasks = tasks.filter((t) => t.eisenhower === q.id);
-        return `
-          <div class="ft-qbox" data-drop-ez="${q.id}" style="border-color:${q.accent}44">
-            <div class="ft-qhdr" style="color:${q.accent}"><span>${q.title}</span><span>${qTasks.length}</span></div>
-            <div class="ft-qlist">
-              ${qTasks.map((t) => {
-                const c = getColorObj(t.color);
-                return `<div class="ft-kcard" draggable="true" data-drag-task="${t.id}" style="background:${c.bg};border-color:${c.brd}">
-                  <div style="font-weight:500;${t.kanban === 'done' ? 'text-decoration:line-through;opacity:.6' : ''}">${esc(t.text)}</div>
-                  ${getHistoryBadgeHtml(t)}
-                  <div style="display:flex;justify-content:space-between;align-items:center;gap:3px">
-                    <div style="display:flex;gap:3px">${renderKanbanQuickBtns(t)}</div>
-                    <button type="button" class="ft-mini-act" data-edit="${t.id}">⚙</button>
-                  </div>
-                </div>`;
-              }).join('')}
-            </div>
-          </div>
-        `;
-      }).join('')}</div>`;
-    }
-
-    if (state.view === 'kanban') {
-      return `<div class="ft-kanban">${KANBAN_COLS.map((col) => {
-        const cTasks = tasks.filter((t) => t.kanban === col.id);
-        return `
-          <div class="ft-kcol" data-drop-kb="${col.id}">
-            <div class="ft-khdr"><span>${col.label}</span><span style="color:var(--muted)">${cTasks.length}</span></div>
-            <div class="ft-klist">
-              ${cTasks.map((t) => {
-                const c = getColorObj(t.color);
-                return `<div class="ft-kcard" draggable="true" data-drag-task="${t.id}" style="background:${c.bg};border-color:${c.brd}">
-                  <div style="font-weight:500">${esc(t.text)}</div>
-                  ${getHistoryBadgeHtml(t)}
-                  <div style="display:flex;justify-content:space-between;align-items:center;gap:3px">
-                    <div style="display:flex;gap:3px">${renderKanbanQuickBtns(t)}</div>
-                    <button type="button" class="ft-mini-act" data-edit="${t.id}">⚙</button>
-                  </div>
-                </div>`;
-              }).join('')}
-            </div>
-          </div>
-        `;
-      }).join('')}</div>`;
-    }
-
-    const active = tasks.filter((t) => t.kanban !== 'done');
-    const p1 = active.filter((t) => t.eisenhower === 'do');
-    const p2 = active.filter((t) => t.eisenhower === 'schedule');
-    const p3 = active.filter((t) => t.eisenhower === 'delegate' || t.eisenhower === 'drop');
-    const poolHigh = [...p1, ...p2];
-    const big1 = poolHigh.slice(0, 1);
-    const med3 = poolHigh.slice(1, 4);
-    const sml5 = [...poolHigh.slice(4), ...p3].slice(0, 5);
-
-    const renderFocusSec = (title, accent, list) => `
-      <div class="ft-fsec" style="border-color:${accent}44">
-        <div class="ft-fhdr" style="color:${accent}"><span>${title}</span><span>${list.length}</span></div>
-        ${list.length ? list.map((t) => `
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;padding:4px 7px;border-radius:8px;background:rgba(255,255,255,.04)">
-            <span style="font-size:11.5px">${esc(t.text)}</span>
-            <div style="display:flex;gap:3px">${renderKanbanQuickBtns(t)}</div>
-          </div>
-        `).join('') : '<div style="font-size:10.5px;color:var(--muted)">Свободный слот</div>'}
-      </div>
-    `;
-
-    return `<div class="ft-focus">
-      ${renderFocusSec('1 · Главная задача дня', '#e06c75', big1)}
-      ${renderFocusSec('3 · Важные задачи', '#5b9bd5', med3)}
-      ${renderFocusSec('5 · Мелкие дела', '#68b88e', sml5)}
-    </div>`;
-  }
-
   function bindDragAndDrop() {
     if (!bodyEl) return;
     bodyEl.querySelectorAll('[data-drag-task]').forEach((card) => {
