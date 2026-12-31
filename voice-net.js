@@ -1,7 +1,8 @@
 /**
  * Сетевой модуль «Осознанного чата» (voice-net.js)
  * Прямая сигнализация через WSS-сервер в Москве (wss://62-84-119-117.sslip.io:8443/ws),
- * приоритет быстрого UDP TURN 62.84.119.117, авто-восстановление при скачках сети (restartIce, макс. 2 попытки).
+ * приоритет быстрого UDP TURN 62.84.119.117, защита от гонок SDP (Perfect Negotiation)
+ * и авто-восстановление при скачках сети (restartIce, макс. 2 попытки).
  */
 (() => {
   'use strict';
@@ -43,6 +44,7 @@
 
   const directory = new Map();
   const activePeers = new Map();
+  const pendingPeers = new Map();
   const pendingIce = new Map();
   let sigStats = { sdpTx: 0, sdpRx: 0, iceTx: 0, iceRx: 0 };
   let onStateChangeCb = null;
@@ -252,135 +254,155 @@
     localStream = null;
   }
 
-  // --- 3. WebRTC P2P Mesh с мягким авто-переподключением ---
+  // --- 3. WebRTC P2P Mesh с защитой от дублирования пиров и мягким авто-переподключением ---
   async function getOrCreateActivePeer(remoteId, remoteName) {
     if (activePeers.has(remoteId)) {
       const ex = activePeers.get(remoteId);
       if (remoteName) ex.name = remoteName;
       return ex;
     }
+    if (pendingPeers.has(remoteId)) {
+      return pendingPeers.get(remoteId);
+    }
     if (activePeers.size >= MAX_ACTIVE_CALL_PEERS - 1) return null;
 
-    let stream = null;
-    try {
-      stream = await ensureLocalMic();
-    } catch (micErr) {
-      errorText = 'Микрофон недоступен — подключено в режиме прослушивания.';
-    }
-
-    const pc = new RTCPeerConnection({
-      iceServers: DEFAULT_ICE_SERVERS,
-      iceTransportPolicy: 'all',
-      iceCandidatePoolSize: 2
-    });
-
-    const polite = myPeerId.localeCompare(remoteId) < 0;
-    const rec = {
-      peerId: remoteId,
-      name: remoteName || directory.get(remoteId)?.name || `Коллега #${remoteId.slice(-3)}`,
-      pc,
-      dc: null,
-      iceState: 'checking',
-      polite,
-      makingOffer: false,
-      ignoreOffer: false,
-      reconnectAttempts: 0,
-      restartTimer: null
-    };
-    activePeers.set(remoteId, rec);
-
-    if (stream) {
-      stream.getTracks().forEach((track) => pc.addTrack(track, stream));
-    } else {
-      pc.addTransceiver('audio', { direction: 'recvonly' });
-    }
-
-    if (!polite) {
-      const dc = pc.createDataChannel('flow-voice', { ordered: true });
-      bindDataChannel(rec, dc);
-    } else {
-      pc.ondatachannel = (ev) => bindDataChannel(rec, ev.channel);
-    }
-
-    const triggerOffer = async (iceRestart = false) => {
+    const creationTask = (async () => {
+      let stream = null;
       try {
-        rec.makingOffer = true;
-        const offer = await pc.createOffer(iceRestart ? { iceRestart: true } : undefined);
-        offer.sdp = window.FlowVoiceDSP?.transformOpusSdp?.(offer.sdp, getAdaptiveBitrate()) || offer.sdp;
-        await pc.setLocalDescription(offer);
-        sigStats.sdpTx += 1;
-        sendSignal(remoteId, {
-          kind: 'desc',
-          description: { type: pc.localDescription.type, sdp: pc.localDescription.sdp }
-        });
-      } catch (e) {
-      } finally {
-        rec.makingOffer = false;
+        stream = await ensureLocalMic();
+      } catch (micErr) {
+        errorText = 'Микрофон недоступен — подключено в режиме прослушивания.';
       }
-    };
 
-    pc.onnegotiationneeded = () => triggerOffer(false);
+      if (!activeCallId) return null;
 
-    pc.onicecandidate = ({ candidate }) => {
-      if (candidate) {
-        sigStats.iceTx += 1;
-        sendSignal(remoteId, { kind: 'ice', candidate });
+      const pc = new RTCPeerConnection({
+        iceServers: DEFAULT_ICE_SERVERS,
+        iceTransportPolicy: 'all',
+        iceCandidatePoolSize: 2
+      });
+
+      const polite = myPeerId.localeCompare(remoteId) < 0;
+      const rec = {
+        peerId: remoteId,
+        name: remoteName || directory.get(remoteId)?.name || `Коллега #${remoteId.slice(-3)}`,
+        pc,
+        dc: null,
+        iceState: 'checking',
+        polite,
+        makingOffer: false,
+        ignoreOffer: false,
+        isSettingRemoteAnswerPending: false,
+        reconnectAttempts: 0,
+        restartTimer: null
+      };
+      activePeers.set(remoteId, rec);
+
+      if (stream) {
+        stream.getTracks().forEach((track) => pc.addTrack(track, stream));
+      } else {
+        pc.addTransceiver('audio', { direction: 'recvonly' });
       }
-    };
 
-    pc.ontrack = (ev) => {
-      const rStream = ev.streams?.[0] || new MediaStream([ev.track]);
-      window.FlowVoiceDSP?.attachRemoteStream?.(remoteId, rStream, { name: rec.name });
-      emitState();
-    };
+      if (!polite) {
+        const dc = pc.createDataChannel('flow-voice', { ordered: true });
+        bindDataChannel(rec, dc);
+      } else {
+        pc.ondatachannel = (ev) => bindDataChannel(rec, ev.channel);
+      }
 
-    pc.oniceconnectionstatechange = () => {
-      const st = pc.iceConnectionState;
-      rec.iceState = st;
+      const triggerOffer = async (iceRestart = false) => {
+        if (rec.makingOffer) return;
+        try {
+          rec.makingOffer = true;
+          const offer = await pc.createOffer(iceRestart ? { iceRestart: true } : undefined);
+          if (pc.signalingState !== 'stable') return;
+          offer.sdp = window.FlowVoiceDSP?.transformOpusSdp?.(offer.sdp, getAdaptiveBitrate()) || offer.sdp;
+          await pc.setLocalDescription(offer);
+          sigStats.sdpTx += 1;
+          sendSignal(remoteId, {
+            kind: 'desc',
+            description: { type: pc.localDescription.type, sdp: pc.localDescription.sdp }
+          });
+        } catch (e) {
+        } finally {
+          rec.makingOffer = false;
+        }
+      };
 
-      if (st === 'connected' || st === 'completed') {
-        clearTimeout(rec.restartTimer);
-        rec.restartTimer = null;
-        rec.reconnectAttempts = 0;
-        errorText = '';
+      pc.onnegotiationneeded = () => {
+        if (!rec.polite || activePeers.get(remoteId)?.pc.remoteDescription) {
+          triggerOffer(false);
+        }
+      };
+
+      pc.onicecandidate = ({ candidate }) => {
+        if (candidate) {
+          sigStats.iceTx += 1;
+          sendSignal(remoteId, { kind: 'ice', candidate });
+        }
+      };
+
+      pc.ontrack = (ev) => {
+        const rStream = ev.streams?.[0] || new MediaStream([ev.track]);
+        window.FlowVoiceDSP?.attachRemoteStream?.(remoteId, rStream, { name: rec.name });
         emitState();
-        return;
-      }
+      };
 
-      if (st === 'disconnected') {
-        // Если сеть просела более чем на 2 секунды — мягко перезапускаем ICE (макс. 2 попытки)
-        clearTimeout(rec.restartTimer);
-        rec.restartTimer = setTimeout(() => {
-          if (activePeers.has(remoteId) && pc.iceConnectionState === 'disconnected' && rec.reconnectAttempts < 2) {
-            rec.reconnectAttempts += 1;
-            if (!polite) triggerOffer(true);
-            else sendSignal(remoteId, { kind: 'need_restart' });
-          }
-        }, 2000);
-        emitState();
-        return;
-      }
+      pc.oniceconnectionstatechange = () => {
+        const st = pc.iceConnectionState;
+        rec.iceState = st;
 
-      if (st === 'failed' || st === 'closed') {
-        clearTimeout(rec.restartTimer);
-        if (st === 'failed' && rec.reconnectAttempts < 2) {
-          rec.reconnectAttempts += 1;
-          if (!polite) triggerOffer(true);
-          else sendSignal(remoteId, { kind: 'need_restart' });
+        if (st === 'connected' || st === 'completed') {
+          clearTimeout(rec.restartTimer);
+          rec.restartTimer = null;
+          rec.reconnectAttempts = 0;
+          errorText = '';
           emitState();
           return;
         }
-        if (st === 'failed') {
-          errorText = `Связь с ${rec.name} прервана. Нажмите на имя для повторного вызова.`;
-        }
-        removeActivePeer(remoteId);
-      }
-    };
 
-    rec.triggerOffer = triggerOffer;
-    syncAllBitrates();
-    emitState();
-    return rec;
+        if (st === 'disconnected') {
+          clearTimeout(rec.restartTimer);
+          rec.restartTimer = setTimeout(() => {
+            if (activePeers.has(remoteId) && pc.iceConnectionState === 'disconnected' && rec.reconnectAttempts < 2) {
+              rec.reconnectAttempts += 1;
+              if (!polite) triggerOffer(true);
+              else sendSignal(remoteId, { kind: 'need_restart' });
+            }
+          }, 2000);
+          emitState();
+          return;
+        }
+
+        if (st === 'failed' || st === 'closed') {
+          clearTimeout(rec.restartTimer);
+          if (st === 'failed' && rec.reconnectAttempts < 2) {
+            rec.reconnectAttempts += 1;
+            if (!polite) triggerOffer(true);
+            else sendSignal(remoteId, { kind: 'need_restart' });
+            emitState();
+            return;
+          }
+          if (st === 'failed') {
+            errorText = `Связь с ${rec.name} прервана. Нажмите на имя для повторного вызова.`;
+          }
+          removeActivePeer(remoteId);
+        }
+      };
+
+      rec.triggerOffer = triggerOffer;
+      syncAllBitrates();
+      emitState();
+      return rec;
+    })();
+
+    pendingPeers.set(remoteId, creationTask);
+    try {
+      return await creationTask;
+    } finally {
+      pendingPeers.delete(remoteId);
+    }
   }
 
   function bindDataChannel(rec, dc) {
@@ -501,32 +523,46 @@
       if (!rec) return;
       const pc = rec.pc;
       const desc = msg.description;
-      const offerCollision = desc.type === 'offer' && (rec.makingOffer || pc.signalingState !== 'stable');
-      rec.ignoreOffer = !rec.polite && offerCollision;
-      if (rec.ignoreOffer) return;
 
-      if (desc.sdp) {
-        desc.sdp = window.FlowVoiceDSP?.transformOpusSdp?.(desc.sdp, getAdaptiveBitrate()) || desc.sdp;
-      }
-      await pc.setRemoteDescription(desc);
+      try {
+        const readyForOffer = !rec.makingOffer && (pc.signalingState === 'stable' || rec.isSettingRemoteAnswerPending);
+        const offerCollision = desc.type === 'offer' && !readyForOffer;
 
-      const queued = pendingIce.get(remoteId);
-      if (queued && queued.length) {
-        pendingIce.delete(remoteId);
-        for (const cand of queued) {
-          try { await pc.addIceCandidate(cand); } catch (e) {}
+        rec.ignoreOffer = !rec.polite && offerCollision;
+        if (rec.ignoreOffer) return;
+
+        if (offerCollision && rec.polite) {
+          await pc.setLocalDescription({ type: 'rollback' });
         }
-      }
 
-      if (desc.type === 'offer') {
-        const answer = await pc.createAnswer();
-        answer.sdp = window.FlowVoiceDSP?.transformOpusSdp?.(answer.sdp, getAdaptiveBitrate()) || answer.sdp;
-        await pc.setLocalDescription(answer);
-        sigStats.sdpTx += 1;
-        sendSignal(remoteId, {
-          kind: 'desc',
-          description: { type: pc.localDescription.type, sdp: pc.localDescription.sdp }
-        });
+        if (desc.sdp) {
+          desc.sdp = window.FlowVoiceDSP?.transformOpusSdp?.(desc.sdp, getAdaptiveBitrate()) || desc.sdp;
+        }
+
+        rec.isSettingRemoteAnswerPending = desc.type === 'answer';
+        await pc.setRemoteDescription(desc);
+        rec.isSettingRemoteAnswerPending = false;
+
+        const queued = pendingIce.get(remoteId);
+        if (queued && queued.length) {
+          pendingIce.delete(remoteId);
+          for (const cand of queued) {
+            try { await pc.addIceCandidate(cand); } catch (e) {}
+          }
+        }
+
+        if (desc.type === 'offer') {
+          const answer = await pc.createAnswer();
+          answer.sdp = window.FlowVoiceDSP?.transformOpusSdp?.(answer.sdp, getAdaptiveBitrate()) || answer.sdp;
+          await pc.setLocalDescription(answer);
+          sigStats.sdpTx += 1;
+          sendSignal(remoteId, {
+            kind: 'desc',
+            description: { type: pc.localDescription.type, sdp: pc.localDescription.sdp }
+          });
+        }
+      } catch (err) {
+        rec.isSettingRemoteAnswerPending = false;
       }
       emitState();
     } else if (msg.kind === 'ice' && msg.candidate) {
@@ -536,7 +572,9 @@
         try {
           await rec.pc.addIceCandidate(msg.candidate);
         } catch (err) {
-          if (!rec.ignoreOffer) throw err;
+          if (!rec.ignoreOffer) {
+            // Игнорируем устаревшие кандидаты после рестарта ICE
+          }
         }
       } else {
         const list = pendingIce.get(remoteId) || [];
@@ -614,6 +652,7 @@
       window.FlowVoiceDSP?.detachRemoteStream?.(id);
     });
     activePeers.clear();
+    pendingPeers.clear();
     pendingIce.clear();
     activeCallId = '';
     callStartedAt = 0;
