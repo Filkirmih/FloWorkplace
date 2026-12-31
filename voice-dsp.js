@@ -1,9 +1,12 @@
 /**
  * Базовый аудио-движок «Осознанного чата» (voice-dsp.js)
- * Лёгкий нативный WebRTC-тракт браузера (AEC + NS + AGC) без внешних загрузок и задержек.
+ * По умолчанию — эталонный прямой WebRTC-тракт браузера (0 задержки).
+ * По кнопке «AQC» подключает автопилот voice-aqc.js с подменой трека на лету.
  */
 (() => {
   'use strict';
+
+  const AQC_PREF_KEY = 'flow_voice_aqc_enabled_v1';
 
   const PROFILES = {
     eco: { id: 'eco', label: 'Эконом', bitrate: 64000, latencyMs: 10 },
@@ -13,13 +16,31 @@
 
   let ac = null;
   let profile = 'standard';
+  let aqcEnabled = loadAqcPref();
   let micMuted = false;
   let rawMicStream = null;
-  const activeTier = 'webrtc-native-3a';
+  let processedMicStream = null;
+  let micSourceNode = null;
+  let micDestNode = null;
+  let activeTier = 'webrtc-native-3a';
 
   const remotePeers = new Map();
   let telemetryTimer = null;
   let onTelemetryCb = null;
+
+  function loadAqcPref() {
+    try {
+      return localStorage.getItem(AQC_PREF_KEY) === '1';
+    } catch (e) {
+      return false; // По умолчанию ВЫКЛ (чистая стартовая точка)
+    }
+  }
+
+  function saveAqcPref(val) {
+    try {
+      localStorage.setItem(AQC_PREF_KEY, val ? '1' : '0');
+    } catch (e) {}
+  }
 
   function transformOpusSdp(sdp, targetBitrate = 128000) {
     if (!sdp || typeof sdp !== 'string') return sdp;
@@ -74,34 +95,97 @@
   document.addEventListener('pointerdown', unlockAudioOnce, { passive: true });
   document.addEventListener('keydown', unlockAudioOnce, { passive: true });
 
+  function cleanupAqcGraph() {
+    window.FlowVoiceAQC?.dispose?.();
+    if (micSourceNode) {
+      try { micSourceNode.disconnect(); } catch (e) {}
+      micSourceNode = null;
+    }
+    if (micDestNode) {
+      try { micDestNode.disconnect(); } catch (e) {}
+      micDestNode = null;
+    }
+    processedMicStream = null;
+    activeTier = 'webrtc-native-3a';
+  }
+
   async function startLocalMic(desiredProfile = profile) {
     profile = PROFILES[desiredProfile] ? desiredProfile : 'standard';
     stopLocalMic();
 
+    // Если AQC включён — отключаем только браузерный autoGainControl, чтобы не было конфликта двух AGC
     rawMicStream = await navigator.mediaDevices.getUserMedia({
       audio: {
         echoCancellation: true,
         noiseSuppression: true,
-        autoGainControl: true
+        autoGainControl: !aqcEnabled
       },
       video: false
     });
 
     rawMicStream.getAudioTracks().forEach((t) => { t.enabled = !micMuted; });
-    return rawMicStream;
+
+    // По умолчанию (AQC выключен) отдаём прямой поток без AudioContext (0 задержки)
+    if (!aqcEnabled || !window.FlowVoiceAQC) {
+      activeTier = 'webrtc-native-3a';
+      return rawMicStream;
+    }
+
+    try {
+      const ctx = ensureContext();
+      if (ctx.state === 'suspended') {
+        await ctx.resume().catch(() => {});
+      }
+      if (ctx.state !== 'running') {
+        throw new Error('AudioContext suspended');
+      }
+
+      micSourceNode = ctx.createMediaStreamSource(rawMicStream);
+      micDestNode = ctx.createMediaStreamDestination();
+      const aqcSession = window.FlowVoiceAQC.createChain(ctx, micSourceNode);
+      micSourceNode.connect(aqcSession.inputNode);
+      aqcSession.outputNode.connect(micDestNode);
+
+      processedMicStream = micDestNode.stream;
+      processedMicStream.getAudioTracks().forEach((t) => { t.enabled = !micMuted; });
+      activeTier = 'aqc-autopilot';
+      return processedMicStream;
+    } catch (e) {
+      cleanupAqcGraph();
+      activeTier = 'webrtc-native-3a';
+      return rawMicStream;
+    }
   }
 
   function stopLocalMic() {
+    cleanupAqcGraph();
     if (rawMicStream) {
       rawMicStream.getTracks().forEach((t) => t.stop());
       rawMicStream = null;
     }
   }
 
+  async function setAqcEnabled(enabled) {
+    aqcEnabled = Boolean(enabled);
+    saveAqcPref(aqcEnabled);
+
+    // Если звонок активен — переключаем поток на лету без разрыва связи
+    if (rawMicStream && window.FlowVoiceNet?.replaceAudioTrack) {
+      try {
+        const nextStream = await startLocalMic(profile);
+        await window.FlowVoiceNet.replaceAudioTrack(nextStream);
+      } catch (e) {}
+    }
+    emitTelemetry();
+  }
+
   function setMicMuted(muted) {
     micMuted = Boolean(muted);
     if (rawMicStream) {
       rawMicStream.getAudioTracks().forEach((t) => { t.enabled = !micMuted; });
+    }
+    if (processedMicStream) {
+      processedMicStream.getAudioTracks().forEach((t) => { t.enabled = !micMuted; });
     }
   }
 
@@ -166,6 +250,7 @@
     const payload = {
       profile,
       activeTier,
+      aqcEnabled,
       bitrate: PROFILES[profile].bitrate,
       overlapActive,
       activeSpeakersCount: speakingPeers.length,
@@ -269,6 +354,8 @@
     stopLocalMic,
     setMicMuted,
     setProfile,
+    setAqcEnabled,
+    isAqcEnabled: () => aqcEnabled,
     attachRemoteStream,
     detachRemoteStream,
     playKnockKnock,
@@ -279,6 +366,7 @@
         overlapActive: t.overlapActive,
         profile,
         activeTier,
+        aqcEnabled,
         micMuted,
         remoteCount: remotePeers.size,
         peers: t.peers
