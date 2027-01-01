@@ -896,7 +896,7 @@
       }
     });
     if (changed) saveState();
-    if (bodyEl && (state.view === 'stickers' || state.view === 'focus')) {
+    if (!document.hidden && bodyEl && (state.view === 'stickers' || state.view === 'focus')) {
       bodyEl.querySelectorAll('[data-cd-id]').forEach((el) => {
         const it = state.items.find((x) => x.id === el.dataset.cdId);
         if (it && it.dueAt) el.textContent = '⏳ ' + fmtCountdown(it.dueAt);
