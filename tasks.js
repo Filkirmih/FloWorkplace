@@ -131,9 +131,14 @@
     render();
   }
 
-  function resetExtraSlotsToday() {
-    state.extraDate = '';
-    state.extraCount = 0;
+  function removeOneExtraSlotToday() {
+    const cur = getExtraSlotsToday();
+    if (cur <= 1) {
+      state.extraDate = '';
+      state.extraCount = 0;
+    } else {
+      state.extraCount = cur - 1;
+    }
     saveState();
     render();
   }
@@ -1356,7 +1361,7 @@
             <button type="button" class="fw-btn-prim" id="ft-extra-tasks-btn" style="height:25px;padding:0 10px;font-size:10.5px">
               + Добавить ещё задач${plan.extraAddedCount > 0 ? ` (+${plan.extraAddedCount})` : ''}
             </button>
-            ${plan.extraAddedCount > 0 ? `<button type="button" class="fw-btn-sec" id="ft-extra-reset-btn" style="height:25px;padding:0 7px;font-size:10.5px" title="Вернуть базовую квоту 1–3–5">↺</button>` : ''}
+            ${plan.extraAddedCount > 0 ? `<button type="button" class="fw-btn-sec" id="ft-extra-reset-btn" style="height:25px;padding:0 8px;font-size:10.5px" title="Убрать 1 добавленный слот">↶ −1</button>` : ''}
           </div>
         </div>
         ${renderPyramidTier('1 · Главная задача дня', getColorObj('main'), 'main', plan.tier1, 1, 'ft-pyr-row-1')}
@@ -1468,7 +1473,7 @@
     });
 
     bodyEl.querySelector('#ft-extra-tasks-btn')?.addEventListener('click', addOneExtraSlotToday);
-    bodyEl.querySelector('#ft-extra-reset-btn')?.addEventListener('click', resetExtraSlotsToday);
+    bodyEl.querySelector('#ft-extra-reset-btn')?.addEventListener('click', removeOneExtraSlotToday);
 
     bodyEl.querySelector('#ft-defer-overflow')?.addEventListener('click', () => {
       const plan = computePyramidPlan(tasks);
