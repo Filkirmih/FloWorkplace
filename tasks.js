@@ -503,11 +503,6 @@
       ...state.dailyPlan.important,
       ...state.dailyPlan.simple
     ];
-    const boardItems = boardIds.map((id) => itemMap.get(id)).filter(Boolean);
-
-    // Разрешаем добавление ТОЛЬКО если все задачи на доске 1-3-5 выполнены
-    if (boardItems.some((t) => t.kanban !== 'done')) return;
-
     const onBoardSet = new Set(boardIds);
     const activeQueue = state.items
       .filter((t) => !t.isThought && !t.archived && t.kanban !== 'done' && !onBoardSet.has(t.id))
@@ -515,36 +510,31 @@
 
     if (!activeQueue.length) return;
 
-    // Строго снизу вверх (от простых к сложным): simple -> important -> main
-    const tiersOrder = [
-      { key: 'simple',    cap: 5 },
-      { key: 'important', cap: 3 },
-      { key: 'main',      cap: 1 }
-    ];
+    // Проверяем блоки снизу вверх (от простых к сложным): simple -> important -> main.
+    // Замена разрешена, если В ЭТОМ КОНКРЕТНОМ БЛОКЕ выполнены все его задачи и есть замена в очереди.
+    const tiersOrder = ['simple', 'important', 'main'];
 
-    for (const { key, cap } of tiersOrder) {
-      const nextTask = activeQueue.find((t) => normalizeColorId(t.color) === key);
+    for (const tierKey of tiersOrder) {
+      const tierIds = [...(state.dailyPlan[tierKey] || [])];
+      const tierItems = tierIds.map((id) => itemMap.get(id)).filter(Boolean);
+      if (!tierItems.length || !tierItems.every((t) => t.kanban === 'done')) continue;
+
+      const nextTask = activeQueue.find((t) => normalizeColorId(t.color) === tierKey);
       if (!nextTask) continue;
 
-      const tierIds = [...(state.dailyPlan[key] || [])];
       const doneIdx = tierIds.findIndex((id) => itemMap.get(id)?.kanban === 'done');
+      if (doneIdx === -1) continue;
 
-      if (doneIdx !== -1) {
-        const oldTask = itemMap.get(tierIds[doneIdx]);
-        if (oldTask) {
-          oldTask.archived = true;
-          oldTask.gridSlot = null;
-          if (!Array.isArray(oldTask.history)) oldTask.history = [];
-          oldTask.history.push({ status: 'done', at: Date.now(), note: 'Заменено новой задачей в 1–3–5' });
-        }
-        tierIds.splice(doneIdx, 1, nextTask.id);
-      } else if (tierIds.length < cap) {
-        tierIds.push(nextTask.id);
-      } else {
-        continue;
+      const oldTask = itemMap.get(tierIds[doneIdx]);
+      if (oldTask) {
+        oldTask.archived = true;
+        oldTask.gridSlot = null;
+        if (!Array.isArray(oldTask.history)) oldTask.history = [];
+        oldTask.history.push({ status: 'done', at: Date.now(), note: 'Заменено новой задачей в 1–3–5' });
       }
 
-      state.dailyPlan[key] = tierIds;
+      tierIds.splice(doneIdx, 1, nextTask.id);
+      state.dailyPlan[tierKey] = tierIds;
       saveState();
       render();
       return;
@@ -574,9 +564,18 @@
       .filter((t) => !t.isThought && !t.archived && t.kanban !== 'done' && !onBoardSet.has(t.id))
       .sort(compareTasksByTimePriority);
 
+    const isTierReadyForNext = (tierItems, colorId) =>
+      tierItems.length > 0 &&
+      tierItems.every((t) => t.kanban === 'done') &&
+      overflow.some((t) => normalizeColorId(t.color) === colorId);
+
+    const canAddMore =
+      isTierReadyForNext(tier5, 'simple') ||
+      isTierReadyForNext(tier3, 'important') ||
+      isTierReadyForNext(tier1, 'main');
+
     const boardItems = [...tier1, ...tier3, ...tier5];
     const hasUnfinishedOnBoard = boardItems.some((t) => t.kanban !== 'done');
-    const canAddMore = overflow.length > 0 && !hasUnfinishedOnBoard;
 
     return {
       tier1,
@@ -725,6 +724,35 @@
         position: relative;
         display: flex;
         flex-direction: column;
+      }
+
+      .fw-widget[data-widget-id="tasks"] .ft-stickers {
+        display: grid !important;
+        grid-template-columns: repeat(auto-fill, 184px) !important;
+        justify-content: start !important;
+        gap: 12px !important;
+        align-content: start !important;
+        flex: 1;
+      }
+
+      .fw-widget[data-widget-id="tasks"] .ft-stk-slot {
+        width: 184px;
+        height: 184px;
+        border-radius: 14px;
+        position: relative;
+        transition: background .16s ease, border-color .16s ease, box-shadow .16s ease;
+      }
+      .fw-widget[data-widget-id="tasks"] .ft-stk-slot.is-empty {
+        border: 1px dashed rgba(255, 255, 255, .10);
+        background: rgba(10, 14, 22, .22);
+      }
+      .fw-widget[data-widget-id="tasks"] .ft-stk-slot.is-empty:hover {
+        border-color: rgba(91, 155, 213, .42);
+        background: rgba(91, 155, 213, .08);
+      }
+      .fw-widget[data-widget-id="tasks"].is-dragging-sticker .ft-stk-slot.is-empty {
+        border-color: rgba(91, 155, 213, .55);
+        background: rgba(91, 155, 213, .11);
       }
       .fw-widget[data-widget-id="tasks"] .ft-stk-slot.is-slot-over {
         background: rgba(104, 184, 142, .20) !important;
