@@ -531,20 +531,20 @@
       .ft-board { flex: 1 1 0; min-height: 0; overflow-y: auto; overflow-x: hidden; padding-right: 2px; }
       .ft-empty { height: 100%; min-height: 70px; display: flex; align-items: center; justify-content: center; text-align: center; font-size: 11.5px; color: var(--muted); padding: 10px; }
 
-      /* Фотореалистичные канцелярские стикеры с кнопкой (PNG-подложки) */
-      /* Фотореалистичные канцелярские стикеры с кнопкой (PNG-подложки) */
+      /* Фотореалистичные канцелярские стикеры с кнопкой (PNG-подложки 184x184 как в пробнике) */
       .ft-stickers {
         display: grid;
-        grid-template-columns: repeat(auto-fill, minmax(185px, 1fr));
+        grid-template-columns: repeat(auto-fill, 184px);
+        justify-content: start;
         gap: 16px 14px;
         padding: 8px 6px 14px;
         align-content: start;
       }
       .ft-stk {
         position: relative;
-        width: 100%;
-        aspect-ratio: 1 / 1;
-        min-height: 185px;
+        width: 184px;
+        height: 184px;
+        min-height: 184px;
         padding: 36px 18px 18px 26px;
         display: flex;
         flex-direction: column;
@@ -554,10 +554,9 @@
       }
       .ft-stk-bg {
         position: absolute !important;
-        top: 0 !important;
-        left: 0 !important;
-        width: 100% !important;
-        height: 100% !important;
+        inset: 0 !important;
+        width: 184px !important;
+        height: 184px !important;
         max-width: none !important;
         max-height: none !important;
         object-fit: fill !important;
