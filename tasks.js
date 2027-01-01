@@ -976,6 +976,7 @@
     const defaultEnd = item.dueAt || (defaultStart + 3600000);
     const draft = {
       step: 1,
+      text: item.text,
       color: normalizeColorId(item.color),
       alertMode: item.alertMode || 'none',
       startAt: defaultStart,
@@ -1048,7 +1049,7 @@
               <span class="fw-badge" style="background:rgba(91,155,213,.16);color:#9ac6ee">Шаг 1/3 · Тип задачи и отметка времени</span>
               <button type="button" class="fw-w-icon-btn" id="ft-w-close">✕</button>
             </div>
-            <div class="ft-wiz-task-pill" style="border-color:${colObj.brd};color:${colObj.hex}">${esc(item.text)}</div>
+            <input type="text" id="ft-w-text" class="ft-wiz-task-pill" value="${esc(draft.text)}" placeholder="Текст задачи..." style="width:100%;text-align:center;outline:none;border-color:${colObj.brd};color:${colObj.hex}" />
             <div class="ft-wheel-box">
               <svg class="ft-wheel-svg" viewBox="0 0 368 368">
                 ${sectorsSvg}
@@ -1067,6 +1068,13 @@
         const cColEl = wizardEl.querySelector('#ft-c-col');
         const cModEl = wizardEl.querySelector('#ft-c-mod');
         const hintEl = wizardEl.querySelector('#ft-wheel-hint');
+        const textInp = wizardEl.querySelector('#ft-w-text');
+
+        if (textInp) {
+          textInp.oninput = (e) => {
+            draft.text = e.target.value;
+          };
+        }
 
         wizardEl.querySelectorAll('.ft-sector-group').forEach((grp) => {
           const activateHover = () => {
@@ -1074,6 +1082,7 @@
             grp.classList.add('is-hovered');
             const cObj = getColorObj(grp.dataset.sectorColor);
             if (cColEl) { cColEl.textContent = cObj.label; cColEl.style.fill = cObj.hex; }
+            if (textInp) { textInp.style.borderColor = cObj.brd; textInp.style.color = cObj.hex; }
           };
           grp.onmouseenter = activateHover;
           grp.onclick = (e) => {
@@ -1090,6 +1099,7 @@
             const rShort = WHEEL_RINGS.find((r) => r.id === cell.dataset.pickRing)?.short || '';
             if (cColEl) { cColEl.textContent = cObj.label; cColEl.style.fill = cObj.hex; }
             if (cModEl) cModEl.textContent = rShort;
+            if (textInp) { textInp.style.borderColor = cObj.brd; textInp.style.color = cObj.hex; }
             if (hintEl) hintEl.innerHTML = `Выбор: <strong style="color:${cObj.hex}">${cObj.label}</strong> · ${cell.dataset.ringFull}`;
           };
           cell.onclick = (e) => {
@@ -1102,8 +1112,7 @@
             renderStep();
           };
         });
-      }
-      else if (draft.step === 2) {
+      }else if (draft.step === 2) {
         const isBoth = draft.alertMode === 'both';
         const activeTs = isBoth
           ? (draft.rangeTarget === 'start' ? draft.startAt : draft.dueAt)
@@ -1391,6 +1400,7 @@
         wizardEl.querySelectorAll('[data-ez]').forEach((btn) => {
           btn.onclick = () => {
             updateItem(item.id, {
+              text: draft.text.trim() || item.text,
               isThought: false,
               color: draft.color,
               alertMode: draft.alertMode,
