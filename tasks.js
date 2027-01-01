@@ -1,28 +1,60 @@
 /**
- * Универсальный модуль задач Flow Workplace (tasks.js) — Блок 1/4
- * Парковка мыслей -> Концентрическое колесо 6x4 (Без / Старт / Конец / Старт+Конец)
- * -> Умная дата и время (график работы + наложения) -> Матрица + Канбан (DnD + история) -> Фокус 1-3-5.
+ * Универсальный модуль задач Flow Workplace (tasks.js) — Часть 1/3
+ * Парковка мыслей -> 3 сектора важности (Главная / Важная / Простая) с раскрывающимися при наведении кольцами времени
+ * -> Умная дата и время (рабочие часы / 24ч) -> Матрица + Канбан (DnD + история) -> Пирамида 1–3–5 с квотами дня.
  */
 (() => {
   'use strict';
 
   const STORAGE_KEY = 'flow_tasks_hub_v1';
 
+  // 3 типа задач: Красный (Главная), Жёлтый (Важная), Бирюзовый/Лазурный (Простая — не путается с зелёным «Готово»)
   const COLORS = [
-    { id: 'blue',   label: 'Поток',    hex: '#5b9bd5', rgb: '91, 155, 213',  bg: 'rgba(91, 155, 213, .18)',  brd: 'rgba(91, 155, 213, .55)' },
-    { id: 'mint',   label: 'Мята',     hex: '#68b88e', rgb: '104, 184, 142', bg: 'rgba(104, 184, 142, .18)', brd: 'rgba(104, 184, 142, .55)' },
-    { id: 'amber',  label: 'Янтарь',   hex: '#e5c05b', rgb: '229, 192, 91',  bg: 'rgba(229, 192, 91, .18)',  brd: 'rgba(229, 192, 91, .55)' },
-    { id: 'orange', label: 'Терракот', hex: '#e09f5a', rgb: '224, 159, 90',  bg: 'rgba(224, 159, 90, .18)',  brd: 'rgba(224, 159, 90, .55)' },
-    { id: 'coral',  label: 'Коралл',   hex: '#e06c75', rgb: '224, 108, 117', bg: 'rgba(224, 108, 117, .18)', brd: 'rgba(224, 108, 117, .55)' },
-    { id: 'violet', label: 'Фиолет',   hex: '#a78bfa', rgb: '167, 139, 250', bg: 'rgba(167, 139, 250, .18)', brd: 'rgba(167, 139, 250, .55)' }
+    {
+      id: 'main',
+      label: 'Главная',
+      sub: 'Критический фокус',
+      hex: '#e06c75',
+      rgb: '224, 108, 117',
+      bg: 'rgba(224, 108, 117, .17)',
+      brd: 'rgba(224, 108, 117, .55)'
+    },
+    {
+      id: 'important',
+      label: 'Важная',
+      sub: 'Значимый результат',
+      hex: '#e5c05b',
+      rgb: '229, 192, 91',
+      bg: 'rgba(229, 192, 91, .17)',
+      brd: 'rgba(229, 192, 91, .55)'
+    },
+    {
+      id: 'simple',
+      label: 'Простая',
+      sub: 'Текущие и быстрые дела',
+      hex: '#38bdf8',
+      rgb: '56, 189, 248',
+      bg: 'rgba(56, 189, 248, .16)',
+      brd: 'rgba(56, 189, 248, .52)'
+    }
   ];
 
-  // 4 концентрических кольца от центра к краю
+  // Миграция прежних 6 цветов к новой тройке
+  const LEGACY_COLOR_MAP = {
+    coral: 'main',
+    orange: 'main',
+    amber: 'important',
+    violet: 'important',
+    blue: 'simple',
+    mint: 'simple'
+  };
+
+  // 4 кольца отметок времени (появляются при наведении курсора на сектор цвета)
   const WHEEL_RINGS = [
-    { id: 'none',  short: 'Без',         full: 'Без отметок',           rIn: 36,  rOut: 66,  alpha: 0.14 },
-    { id: 'start', short: 'Старт',       full: 'Начало задачи',         rIn: 66,  rOut: 98,  alpha: 0.22 },
-    { id: 'end',   short: 'Конец',       full: 'Конец задачи',          rIn: 98,  rOut: 130, alpha: 0.30 },
-    { id: 'both',  short: 'Старт+Конец', full: 'Начало и Конец задачи', rIn: 130, rOut: 164, alpha: 0.38 }
+    { id: 'none',  short: 'Без отметок',    full: 'Без временных отметок', rIn: 48,  rOut: 78,  alpha: 0.16 },
+    { id: 'start', short: 'Старт',          full: 'Только время начала',   rIn: 78,  rOut: 108, alpha: 0.24 },
+    { id: 'end',   short: 'Конец',          full: 'Только срок окончания', rIn: 108, rOut: 138, alpha: 0.32 },
+    { id: 'both',  short: 'Старт + Конец',  full: 'Начало и окончание',    rIn: 138, rOut: 168, alpha: 0.40 }
   ];
 
   const QUADRANTS = [
@@ -45,21 +77,45 @@
   let tickTimer = null;
   let draggedTaskId = null;
 
+  function getTodayKey() {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
+  function normalizeColorId(rawId) {
+    if (COLORS.some((c) => c.id === rawId)) return rawId;
+    return LEGACY_COLOR_MAP[rawId] || 'simple';
+  }
+
   function loadState() {
     try {
       const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
+      const todayKey = getTodayKey();
+      const items = Array.isArray(raw?.items)
+        ? raw.items.map((it) => ({
+            ...it,
+            color: normalizeColorId(it.color),
+            doneAt: it.kanban === 'done' ? (Number(it.doneAt) || Number(it.createdAt) || Date.now()) : null,
+            doneTier: ['main', 'important', 'simple'].includes(it.doneTier) ? it.doneTier : null
+          }))
+        : [];
       return {
         view: ['stickers', 'matrix', 'kanban', 'focus'].includes(raw?.view) ? raw.view : 'stickers',
-        items: Array.isArray(raw?.items) ? raw.items : []
+        extraModeDate: raw?.extraModeDate === todayKey ? todayKey : '',
+        items
       };
     } catch (e) {
-      return { view: 'stickers', items: [] };
+      return { view: 'stickers', extraModeDate: '', items: [] };
     }
   }
 
   function saveState() {
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
     window.FlowShiftWalk?.refresh?.();
+  }
+
+  function isExtraTasksEnabledToday() {
+    return state.extraModeDate === getTodayKey();
   }
 
   function esc(str) {
@@ -69,11 +125,17 @@
   }
 
   function getColorObj(id) {
-    return COLORS.find((c) => c.id === id) || COLORS[0];
+    const norm = normalizeColorId(id);
+    return COLORS.find((c) => c.id === norm) || COLORS[2];
   }
 
   function toIsoDate(d) {
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
+  function isSameDayTs(ts, refDate = new Date()) {
+    if (!ts) return false;
+    return new Date(ts).toDateString() === refDate.toDateString();
   }
 
   function fmtTimeOnly(ts) {
@@ -90,16 +152,16 @@
     const mode = t.alertMode || 'none';
     if (mode === 'none') return '';
     if (mode === 'start' && t.startAt) {
-      const isToday = new Date(t.startAt).toDateString() === new Date().toDateString();
+      const isToday = isSameDayTs(t.startAt);
       return '🟢 Старт: ' + (isToday ? fmtTimeOnly(t.startAt) : fmtStamp(t.startAt));
     }
     if (mode === 'end' && t.dueAt) {
-      const isToday = new Date(t.dueAt).toDateString() === new Date().toDateString();
+      const isToday = isSameDayTs(t.dueAt);
       return '🏁 Конец: ' + (isToday ? fmtTimeOnly(t.dueAt) : fmtStamp(t.dueAt));
     }
     if (mode === 'both' && t.startAt && t.dueAt) {
       const d1 = new Date(t.startAt);
-      const isToday = d1.toDateString() === new Date().toDateString();
+      const isToday = isSameDayTs(t.startAt);
       const prefix = isToday ? '' : `${String(d1.getDate()).padStart(2, '0')}.${String(d1.getMonth() + 1).padStart(2, '0')} `;
       return `🕒 ${prefix}${fmtTimeOnly(t.startAt)}–${fmtTimeOnly(t.dueAt)}`;
     }
@@ -120,12 +182,46 @@
     return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
   }
 
+  // Приоритет времени для пирамиды 1-3-5: 1) Время начала -> 2) Время окончания -> 3) Время создания
+  function compareTasksByTimePriority(a, b) {
+    const aStart = Number(a.startAt) || 0;
+    const bStart = Number(b.startAt) || 0;
+    if (aStart > 0 && bStart > 0 && aStart !== bStart) return aStart - bStart;
+    if (aStart > 0 && bStart === 0) return -1;
+    if (aStart === 0 && bStart > 0) return 1;
+
+    const aEnd = Number(a.dueAt) || 0;
+    const bEnd = Number(b.dueAt) || 0;
+    if (aEnd > 0 && bEnd > 0 && aEnd !== bEnd) return aEnd - bEnd;
+    if (aEnd > 0 && bEnd === 0) return -1;
+    if (aEnd === 0 && bEnd > 0) return 1;
+
+    const aCre = Number(a.createdAt) || 0;
+    const bCre = Number(b.createdAt) || 0;
+    return aCre - bCre;
+  }
+
   function getWorkScheduleCfg() {
     const sw = window.FlowShiftWalk?.getState?.();
     const startStr = typeof sw?.start === 'string' && sw.start.includes(':') ? sw.start : '09:00';
+    const endStr = typeof sw?.end === 'string' && sw.end.includes(':') ? sw.end : '18:00';
     const [sh, sm] = startStr.split(':').map((n) => Number(n) || 0);
+    const [eh, em] = endStr.split(':').map((n) => Number(n) || 0);
     const workDays = Array.isArray(sw?.workDays) && sw.workDays.length ? sw.workDays : [1, 2, 3, 4, 5];
-    return { startH: sh, startM: sm, workDays };
+    return { startH: sh, startM: sm, endH: eh, endM: em, workDays };
+  }
+
+  function getWorkHoursList() {
+    const { startH, endH } = getWorkScheduleCfg();
+    const hours = [];
+    let cur = startH;
+    const stop = endH === startH ? (startH + 9) % 24 : endH;
+    for (let i = 0; i < 24; i++) {
+      hours.push(cur);
+      if (cur === stop) break;
+      cur = (cur + 1) % 24;
+    }
+    return hours.length >= 2 ? hours : [9, 10, 11, 12, 13, 14, 15, 16, 17, 18];
   }
 
   function calcSmartDatePreset(presetKey) {
@@ -174,6 +270,109 @@
     return base;
   }
 
+  function getNextWorkdayStartTs() {
+    const { startH, startM, workDays } = getWorkScheduleCfg();
+    const d = new Date();
+    for (let step = 1; step <= 7; step++) {
+      const probe = new Date(d);
+      probe.setDate(d.getDate() + step);
+      if (workDays.includes(probe.getDay())) {
+        probe.setHours(startH, startM, 0, 0);
+        return probe.getTime();
+      }
+    }
+    const fallback = new Date(d);
+    fallback.setDate(d.getDate() + 1);
+    fallback.setHours(startH, startM, 0, 0);
+    return fallback.getTime();
+  }
+
+  // --- Расчёт пирамиды 1–3–5 с учётом квот, серых выполненных, подъёма и каскада вниз ---
+  function computePyramidPlan(tasks) {
+    const allowCascadeDown = isExtraTasksEnabledToday();
+    const doneToday = tasks.filter((t) => t.kanban === 'done' && isSameDayTs(t.doneAt));
+    const activePool = tasks.filter((t) => t.kanban !== 'done');
+
+    const usedIds = new Set();
+    const takeFromPool = (colorId, limit) => {
+      if (limit <= 0) return [];
+      const candidates = activePool
+        .filter((t) => !usedIds.has(t.id) && normalizeColorId(t.color) === colorId)
+        .sort(compareTasksByTimePriority);
+      const picked = candidates.slice(0, limit);
+      picked.forEach((t) => usedIds.add(t.id));
+      return picked;
+    };
+
+    // Если кнопка «Добавить ещё задач» НЕ нажималась — выполненные задачи остаются серыми в своих слотах
+    const doneMain = allowCascadeDown ? [] : doneToday.filter((t) => (t.doneTier || normalizeColorId(t.color)) === 'main').slice(0, 1);
+    const doneImp  = allowCascadeDown ? [] : doneToday.filter((t) => (t.doneTier || normalizeColorId(t.color)) === 'important').slice(0, 3);
+    const doneSim  = allowCascadeDown ? [] : doneToday.filter((t) => (t.doneTier || normalizeColorId(t.color)) === 'simple').slice(0, 5);
+
+    const activeMainAll = activePool.filter((t) => normalizeColorId(t.color) === 'main').sort(compareTasksByTimePriority);
+    const activeImpAll  = activePool.filter((t) => normalizeColorId(t.color) === 'important').sort(compareTasksByTimePriority);
+    const activeSimAll  = activePool.filter((t) => normalizeColorId(t.color) === 'simple').sort(compareTasksByTimePriority);
+
+    let tier1 = [...doneMain];
+    let tier3 = [...doneImp];
+    let tier5 = [...doneSim];
+    let displacedByMain = false;
+
+    // Особое правило: если на позиции Главной была выполнена Важная, а затем появилась новая Главная —
+    // новая Главная занимает своё место (1), а из Важных (3) убирается задача с наименьшим приоритетом по времени
+    if (!allowCascadeDown && doneMain.length === 1 && normalizeColorId(doneMain[0].color) !== 'main' && activeMainAll.length > 0) {
+      const newMain = activeMainAll[0];
+      usedIds.add(newMain.id);
+      tier1 = [newMain];
+      displacedByMain = true;
+    }
+
+    // 1. Заполняем свободные места Уровня 1 (Главная) — разрешён подъём Важной или Простой вверх
+    if (tier1.length < 1) {
+      const rem1 = 1 - tier1.length;
+      const gotMain = takeFromPool('main', rem1);
+      tier1.push(...gotMain);
+      if (tier1.length < 1) tier1.push(...takeFromPool('important', 1 - tier1.length));
+      if (tier1.length < 1) tier1.push(...takeFromPool('simple', 1 - tier1.length));
+    }
+
+    // 2. Заполняем свободные места Уровня 3 (Важные) — подъём Простых вверх; опускание Главных вниз только по кнопке
+    const maxTier3 = displacedByMain ? Math.max(0, 3 - 1) : 3;
+    if (tier3.length < maxTier3) {
+      tier3.push(...takeFromPool('important', maxTier3 - tier3.length));
+      if (allowCascadeDown && tier3.length < maxTier3) {
+        tier3.push(...takeFromPool('main', maxTier3 - tier3.length));
+      }
+      if (tier3.length < maxTier3) {
+        tier3.push(...takeFromPool('simple', maxTier3 - tier3.length));
+      }
+    }
+
+    // 3. Заполняем свободные места Уровня 5 (Простые) — опускание Главных и Важных вниз только по кнопке
+    if (tier5.length < 5) {
+      tier5.push(...takeFromPool('simple', 5 - tier5.length));
+      if (allowCascadeDown && tier5.length < 5) {
+        tier5.push(...takeFromPool('important', 5 - tier5.length));
+      }
+      if (allowCascadeDown && tier5.length < 5) {
+        tier5.push(...takeFromPool('main', 5 - tier5.length));
+      }
+    }
+
+    const overflow = activePool
+      .filter((t) => !usedIds.has(t.id))
+      .sort(compareTasksByTimePriority);
+
+    return {
+      tier1,
+      tier3,
+      tier5,
+      overflow,
+      allowCascadeDown,
+      doneTodayCount: doneToday.length
+    };
+  }
+  // --- Часть 2/3: История, стили, управление задачами и Шаг 1/3 мастера ---
   function buildHistoryEntry(statusId, prevStatusId) {
     const label = KANBAN_COLS.find((c) => c.id === statusId)?.label || statusId;
     const isRework = prevStatusId === 'review' && statusId === 'work';
@@ -193,26 +392,27 @@
     return `<span class="ft-hist-badge ${isRework ? 'is-rework' : ''}" title="${fullTooltip}">🕒 ${esc(last.note)} · ${fmtStamp(last.at)}</span>`;
   }
 
-  function renderKanbanQuickBtns(item) {
+  function renderKanbanQuickBtns(item, pyramidTier = null) {
+    const tierAttr = pyramidTier ? ` data-pyr-tier="${pyramidTier}"` : '';
     if (item.kanban === 'plan') {
       return `
-        <button type="button" class="ft-mini-act prim" data-move="${item.id}" data-to="work">⚡ В работу</button>
-        <button type="button" class="ft-mini-act warn" data-move="${item.id}" data-to="review" title="Передать на согласование / ждать ответ">💬 Соглас.</button>
+        <button type="button" class="ft-mini-act prim" data-move="${item.id}" data-to="work"${tierAttr}>⚡ В работу</button>
+        <button type="button" class="ft-mini-act warn" data-move="${item.id}" data-to="review"${tierAttr} title="Передать на согласование / ждать ответ">💬 Соглас.</button>
       `;
     }
     if (item.kanban === 'work') {
       return `
-        <button type="button" class="ft-mini-act warn" data-move="${item.id}" data-to="review" title="Передать на согласование / ждать ответ">💬 Соглас.</button>
-        <button type="button" class="ft-mini-act rest" data-move="${item.id}" data-to="done">✓ Готово</button>
+        <button type="button" class="ft-mini-act warn" data-move="${item.id}" data-to="review"${tierAttr} title="Передать на согласование / ждать ответ">💬 Соглас.</button>
+        <button type="button" class="ft-mini-act rest" data-move="${item.id}" data-to="done"${tierAttr}>✓ Готово</button>
       `;
     }
     if (item.kanban === 'review') {
       return `
-        <button type="button" class="ft-mini-act prim" data-move="${item.id}" data-to="work" title="Вернуть в работу с фиксацией времени">← В работу</button>
-        <button type="button" class="ft-mini-act rest" data-move="${item.id}" data-to="done">✓ Готово</button>
+        <button type="button" class="ft-mini-act prim" data-move="${item.id}" data-to="work"${tierAttr} title="Вернуть в работу с фиксацией времени">← В работу</button>
+        <button type="button" class="ft-mini-act rest" data-move="${item.id}" data-to="done"${tierAttr}>✓ Готово</button>
       `;
     }
-    return `<button type="button" class="ft-mini-act" data-move="${item.id}" data-to="work">↺ В работу</button>`;
+    return `<button type="button" class="ft-mini-act" data-move="${item.id}" data-to="work"${tierAttr}>↺ В работу</button>`;
   }
 
   function polarPoint(cx, cy, r, deg) {
@@ -234,6 +434,7 @@
       'Z'
     ].join(' ');
   }
+
   function injectStyles() {
     if (document.getElementById('fw-tasks-styles')) return;
     const st = document.createElement('style');
@@ -283,9 +484,14 @@
         border-radius: 11px; padding: 6px 8px; border: 1px solid var(--brd);
         display: flex; flex-direction: column; justify-content: space-between; gap: 4px; text-align: left;
       }
-      .ft-stk.is-done { opacity: .55; }
+      .ft-stk.is-done, .ft-kcard.is-done {
+        opacity: .56;
+        background: rgba(255, 255, 255, .035) !important;
+        border-color: rgba(255, 255, 255, .14) !important;
+        filter: grayscale(.85);
+      }
+      .ft-stk.is-done .ft-stk-txt, .ft-kcard.is-done .ft-kcard-title { text-decoration: line-through; color: var(--muted); }
       .ft-stk-txt { font-size: 11.5px; font-weight: 600; color: var(--text); line-height: 1.28; word-break: break-word; }
-      .ft-stk.is-done .ft-stk-txt { text-decoration: line-through; }
       .ft-stk-meta { display: flex; flex-wrap: wrap; gap: 3px; align-items: center; font-size: 9.5px; color: var(--muted); }
       .ft-pill { padding: 1px 5px; border-radius: 5px; background: rgba(0, 0, 0, .36); border: 1px solid rgba(255, 255, 255, .08); line-height: 1.25; }
       .ft-hist-badge {
@@ -318,11 +524,35 @@
       }
       .ft-kcard.is-dragging-card { opacity: .42; }
 
-      .ft-focus { display: flex; flex-direction: column; gap: 6px; }
-      .ft-fsec { border-radius: 11px; background: rgba(10, 14, 22, .46); border: 1px solid var(--brd); padding: 6px 8px; display: flex; flex-direction: column; gap: 4px; text-align: left; }
-      .ft-fhdr { font-size: 11px; font-weight: 700; display: flex; justify-content: space-between; }
+      /* Пирамида 1 - 3 - 5 (ряды сверху вниз: 1 центр -> 3 колонки -> 5 колонок) */
+      .ft-pyramid { display: flex; flex-direction: column; gap: 9px; padding: 2px 0 6px; }
+      .ft-pyr-toolbar {
+        display: flex; align-items: center; justify-content: space-between; gap: 8px;
+        padding: 5px 9px; border-radius: 10px; background: rgba(10, 14, 22, .52);
+        border: 1px solid var(--brd); font-size: 11px; color: var(--muted);
+      }
+      .ft-pyr-tier {
+        display: flex; flex-direction: column; gap: 5px;
+        padding: 7px 9px; border-radius: 12px;
+        background: rgba(10, 14, 22, .44); border: 1px solid var(--brd);
+      }
+      .ft-pyr-hdr { display: flex; justify-content: space-between; align-items: center; font-size: 11px; font-weight: 700; }
+      .ft-pyr-row-1 { display: grid; grid-template-columns: minmax(220px, 420px); justify-content: center; }
+      .ft-pyr-row-3 { display: grid; grid-template-columns: repeat(3, minmax(150px, 1fr)); gap: 6px; }
+      .ft-pyr-row-5 { display: grid; grid-template-columns: repeat(5, minmax(125px, 1fr)); gap: 6px; }
+      @media (max-width: 960px) { .ft-pyr-row-5 { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); } }
+      @media (max-width: 640px) { .ft-pyr-row-3 { grid-template-columns: 1fr; } }
+      .ft-pyr-slot-empty {
+        min-height: 54px; border-radius: 8px; border: 1px dashed rgba(255, 255, 255, .1);
+        background: rgba(255, 255, 255, .015); display: flex; align-items: center;
+        justify-content: center; font-size: 10px; color: var(--muted); opacity: .65;
+      }
+      .ft-pyr-overflow {
+        display: flex; flex-direction: column; gap: 5px; padding: 7px 9px;
+        border-radius: 11px; background: rgba(229, 192, 91, .07); border: 1px dashed rgba(229, 192, 91, .38);
+      }
 
-      /* Модальный мастер в едином стиле с виджетом таймера */
+      /* Модальный мастер */
       .ft-wiz-bg { position: fixed; inset: 0; z-index: 98000; background: rgba(6, 9, 15, .76); backdrop-filter: blur(8px); display: flex; align-items: center; justify-content: center; padding: 14px; }
       .ft-wiz-card {
         width: 100%; max-width: 450px; background: var(--card); backdrop-filter: blur(22px) saturate(140%);
@@ -333,13 +563,19 @@
       .ft-wiz-hdr { display: flex; justify-content: space-between; align-items: center; padding-bottom: 6px; border-bottom: 1px solid rgba(255, 255, 255, .06); }
       .ft-wiz-task-pill { padding: 6px 12px; border-radius: 12px; background: rgba(10, 14, 22, .52); border: 1px solid var(--brd); font-size: 12.5px; font-weight: 600; }
 
-      /* Концентрическое колесо 6 секторов x 4 кольца */
-      .ft-wheel-box { width: 376px; height: 376px; margin: 0 auto; user-select: none; }
+      /* Колесо 3 секторов с раскрытием колец только при наведении на цвет */
+      .ft-wheel-box { width: 368px; height: 368px; margin: 0 auto; user-select: none; }
       .ft-wheel-svg { width: 100%; height: 100%; overflow: visible; }
-      .ft-cell-arc { cursor: pointer; transition: filter .14s ease, stroke-width .14s ease; }
+      .ft-sector-base { cursor: pointer; transition: filter .16s ease; }
+      .ft-sector-group:hover .ft-sector-base { filter: brightness(1.18); }
+      .ft-sector-rings { opacity: 0; pointer-events: none; transition: opacity .18s ease; }
+      .ft-sector-group.is-hovered .ft-sector-rings { opacity: 1; pointer-events: auto; }
+      .ft-sector-group.is-hovered .ft-sector-summary { opacity: 0; }
+      .ft-sector-summary { pointer-events: none; transition: opacity .15s ease; }
+      .ft-cell-arc { cursor: pointer; transition: filter .12s ease, stroke-width .12s ease; }
       .ft-cell-arc:hover { filter: brightness(1.38); stroke: #ffffff; stroke-width: 1.8; }
-      .ft-cell-lbl { pointer-events: none; font-size: 8.2px; font-weight: 600; fill: #eef4fc; text-anchor: middle; dominant-baseline: central; }
-      .ft-rim-lbl { pointer-events: none; font-size: 10.5px; font-weight: 700; text-anchor: middle; dominant-baseline: central; }
+      .ft-cell-lbl { pointer-events: none; font-size: 9.2px; font-weight: 600; fill: #f1f6fc; text-anchor: middle; dominant-baseline: central; }
+      .ft-rim-lbl { pointer-events: none; font-size: 12px; font-weight: 700; text-anchor: middle; dominant-baseline: central; }
 
       .ft-presets-row { display: flex; flex-wrap: wrap; gap: 5px; justify-content: center; }
       .ft-day-agenda {
@@ -369,13 +605,15 @@
       id: 'tsk_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5),
       text,
       isThought: true,
-      color: 'blue',
+      color: 'simple',
       alertMode: 'none',
       startAt: null,
       dueAt: null,
       notified: false,
       eisenhower: 'do',
       kanban: 'plan',
+      doneAt: null,
+      doneTier: null,
       history: [],
       createdAt: Date.now()
     });
@@ -390,15 +628,49 @@
     render();
   }
 
-  function updateItem(id, patch) {
+  function updateItem(id, patch, meta = {}) {
     const it = state.items.find((x) => x.id === id);
     if (!it) return;
     if (!Array.isArray(it.history)) it.history = [];
     if (patch.kanban && (patch.kanban !== it.kanban || it.isThought)) {
       const prevStatus = it.isThought ? null : it.kanban;
       it.history.push(buildHistoryEntry(patch.kanban, prevStatus));
+      if (patch.kanban === 'done') {
+        patch.doneAt = Date.now();
+        patch.doneTier = meta.pyramidTier || normalizeColorId(patch.color || it.color);
+      } else {
+        patch.doneAt = null;
+        patch.doneTier = null;
+      }
     }
+    if (patch.color) patch.color = normalizeColorId(patch.color);
     Object.assign(it, patch);
+    saveState();
+    render();
+  }
+
+  function deferOverflowToNextWorkday(overflowIds) {
+    if (!Array.isArray(overflowIds) || !overflowIds.length) return;
+    const nextStart = getNextWorkdayStartTs();
+    overflowIds.forEach((id) => {
+      const it = state.items.find((x) => x.id === id);
+      if (!it) return;
+      const dur = (it.startAt && it.dueAt && it.dueAt > it.startAt) ? (it.dueAt - it.startAt) : 3600000;
+      if (it.alertMode === 'start') {
+        it.startAt = nextStart;
+      } else if (it.alertMode === 'end') {
+        it.dueAt = nextStart;
+      } else if (it.alertMode === 'both') {
+        it.startAt = nextStart;
+        it.dueAt = nextStart + dur;
+      } else {
+        it.alertMode = 'start';
+        it.startAt = nextStart;
+      }
+      it.notified = false;
+      if (!Array.isArray(it.history)) it.history = [];
+      it.history.push({ status: it.kanban, at: Date.now(), note: 'Перенос на след. день' });
+    });
     saveState();
     render();
   }
@@ -411,10 +683,10 @@
       .map((it) => {
         const primaryTs = it.startAt || it.dueAt;
         const time = fmtTimeOnly(primaryTs);
-        const qTitle = QUADRANTS.find((q) => q.id === it.eisenhower)?.title || '';
+        const cLabel = getColorObj(it.color).label;
         const kLabel = KANBAN_COLS.find((k) => k.id === it.kanban)?.label || '';
         const rangeInfo = (it.startAt && it.dueAt) ? ` (${fmtTimeOnly(it.startAt)}–${fmtTimeOnly(it.dueAt)})` : '';
-        return { id: it.id, time, title: it.text, desc: `Задача${rangeInfo} · ${qTitle} · ${kLabel}` };
+        return { id: it.id, time, title: it.text, desc: `${cLabel}${rangeInfo} · ${kLabel}` };
       });
   }
 
@@ -434,14 +706,14 @@
       }
     });
     if (changed) saveState();
-    if (bodyEl && state.view === 'stickers') {
+    if (bodyEl && (state.view === 'stickers' || state.view === 'focus')) {
       bodyEl.querySelectorAll('[data-cd-id]').forEach((el) => {
         const it = state.items.find((x) => x.id === el.dataset.cdId);
         if (it && it.dueAt) el.textContent = '⏳ ' + fmtCountdown(it.dueAt);
       });
     }
   }
-  // --- 3. Трёхшаговый мастер (6 клиньев x 4 кольца -> Дата/Время -> Матрица) ---
+  // --- Часть 3/3: Трёхшаговый мастер (Рабочие часы / 24ч), Пирамида 1–3–5 и инициализация ---
   function closeWizard() {
     if (wizardEl) {
       wizardEl.remove();
@@ -458,12 +730,13 @@
     const defaultEnd = item.dueAt || (defaultStart + 3600000);
     const draft = {
       step: 1,
-      color: item.color || 'blue',
+      color: normalizeColorId(item.color),
       alertMode: item.alertMode || 'none',
       startAt: defaultStart,
       dueAt: defaultEnd,
       rangeTarget: 'start',
-      clockMode: 'h'
+      clockMode: 'h',
+      fullDayDial: false
     };
 
     wizardEl = document.createElement('div');
@@ -476,36 +749,49 @@
       const colObj = getColorObj(draft.color);
 
       if (draft.step === 1) {
-        const cx = 188, cy = 188;
+        const cx = 184, cy = 184;
         let sectorsSvg = '';
-        let rimLabelsSvg = '';
 
         COLORS.forEach((c, cIdx) => {
-          const a0 = cIdx * 60 + 1.2;
-          const a1 = (cIdx + 1) * 60 - 1.2;
+          const a0 = cIdx * 120 + 2.0;
+          const a1 = (cIdx + 1) * 120 - 2.0;
           const aMid = (a0 + a1) * 0.5;
-          const rimPt = polarPoint(cx, cy, 178, aMid);
-          rimLabelsSvg += `<text x="${rimPt.x.toFixed(1)}" y="${rimPt.y.toFixed(1)}" class="ft-rim-lbl" style="fill:${c.hex}">${c.label}</text>`;
+          const isSelectedColor = c.id === draft.color;
 
+          const fullSectorPath = sectorArcPath(cx, cy, 48, 168, a0, a1);
+          const sumPt = polarPoint(cx, cy, 112, aMid);
+
+          let ringsHtml = '';
           WHEEL_RINGS.forEach((ring) => {
             const d = sectorArcPath(cx, cy, ring.rIn, ring.rOut, a0, a1);
             const rMid = (ring.rIn + ring.rOut) * 0.5;
             const lblPt = polarPoint(cx, cy, rMid, aMid);
-            let rot = aMid - 90;
-            if (aMid > 180) rot += 180;
-            const isSel = c.id === draft.color && ring.id === draft.alertMode;
+            const isSelCell = isSelectedColor && ring.id === draft.alertMode;
 
-            sectorsSvg += `
+            ringsHtml += `
               <g data-pick-col="${c.id}" data-pick-ring="${ring.id}" data-ring-full="${ring.full}">
                 <path class="ft-cell-arc" d="${d}"
                   fill="rgba(${c.rgb}, ${ring.alpha})"
-                  stroke="${isSel ? '#ffffff' : `rgba(${c.rgb}, 0.55)`}"
-                  stroke-width="${isSel ? 2 : 1.1}"></path>
-                <text x="${lblPt.x.toFixed(1)}" y="${lblPt.y.toFixed(1)}" class="ft-cell-lbl"
-                  transform="rotate(${rot.toFixed(1)} ${lblPt.x.toFixed(1)} ${lblPt.y.toFixed(1)})">${ring.short}</text>
+                  stroke="${isSelCell ? '#ffffff' : `rgba(${c.rgb}, 0.65)`}"
+                  stroke-width="${isSelCell ? 2 : 1.1}"></path>
+                <text x="${lblPt.x.toFixed(1)}" y="${lblPt.y.toFixed(1)}" class="ft-cell-lbl">${ring.short}</text>
               </g>
             `;
           });
+
+          sectorsSvg += `
+            <g class="ft-sector-group" data-sector-color="${c.id}">
+              <path class="ft-sector-base" d="${fullSectorPath}"
+                fill="rgba(${c.rgb}, ${isSelectedColor ? 0.28 : 0.18})"
+                stroke="${isSelectedColor ? c.hex : `rgba(${c.rgb}, 0.62)`}"
+                stroke-width="${isSelectedColor ? 2.2 : 1.4}"></path>
+              <g class="ft-sector-summary">
+                <text x="${sumPt.x.toFixed(1)}" y="${(sumPt.y - 7).toFixed(1)}" class="ft-rim-lbl" style="fill:${c.hex}">${c.label}</text>
+                <text x="${sumPt.x.toFixed(1)}" y="${(sumPt.y + 8).toFixed(1)}" class="ft-cell-lbl" style="fill:#cbd5e1;font-size:8.5px">${c.sub}</text>
+              </g>
+              <g class="ft-sector-rings">${ringsHtml}</g>
+            </g>
+          `;
         });
 
         const curRingObj = WHEEL_RINGS.find((r) => r.id === draft.alertMode) || WHEEL_RINGS[0];
@@ -513,21 +799,20 @@
         wizardEl.innerHTML = `
           <div class="ft-wiz-card">
             <div class="ft-wiz-hdr">
-              <span class="fw-badge" style="background:rgba(91,155,213,.16);color:#9ac6ee">Шаг 1/3 · Сектор цвета и отметки</span>
+              <span class="fw-badge" style="background:rgba(91,155,213,.16);color:#9ac6ee">Шаг 1/3 · Тип задачи и отметка времени</span>
               <button type="button" class="fw-w-icon-btn" id="ft-w-close">✕</button>
             </div>
             <div class="ft-wiz-task-pill" style="border-color:${colObj.brd};color:${colObj.hex}">${esc(item.text)}</div>
             <div class="ft-wheel-box">
-              <svg class="ft-wheel-svg" viewBox="0 0 376 376">
+              <svg class="ft-wheel-svg" viewBox="0 0 368 368">
                 ${sectorsSvg}
-                ${rimLabelsSvg}
-                <circle cx="${cx}" cy="${cy}" r="33" fill="rgba(10,14,22,.94)" stroke="${colObj.brd}" stroke-width="1.5"></circle>
-                <text id="ft-c-col" x="${cx}" y="${cy - 6}" class="ft-cell-lbl" style="font-size:10px;fill:${colObj.hex}">${colObj.label}</text>
-                <text id="ft-c-mod" x="${cx}" y="${cy + 7}" class="ft-cell-lbl" style="font-size:8px;fill:#9aa1b0">${curRingObj.short}</text>
+                <circle cx="${cx}" cy="${cy}" r="43" fill="rgba(10,14,22,.95)" stroke="${colObj.brd}" stroke-width="1.6"></circle>
+                <text id="ft-c-col" x="${cx}" y="${cy - 6}" class="ft-cell-lbl" style="font-size:11px;fill:${colObj.hex}">${colObj.label}</text>
+                <text id="ft-c-mod" x="${cx}" y="${cy + 9}" class="ft-cell-lbl" style="font-size:8.5px;fill:#9aa1b0">${curRingObj.short}</text>
               </svg>
             </div>
             <div id="ft-wheel-hint" style="font-size:11px;color:var(--muted)">
-              Выбрано: <strong style="color:${colObj.hex}">${colObj.label}</strong> · ${curRingObj.full}
+              Наведите на цвет задачи, чтобы выбрать отметку времени
             </div>
           </div>
         `;
@@ -537,6 +822,22 @@
         const cModEl = wizardEl.querySelector('#ft-c-mod');
         const hintEl = wizardEl.querySelector('#ft-wheel-hint');
 
+        wizardEl.querySelectorAll('.ft-sector-group').forEach((grp) => {
+          const activateHover = () => {
+            wizardEl.querySelectorAll('.ft-sector-group').forEach((g) => g.classList.remove('is-hovered'));
+            grp.classList.add('is-hovered');
+            const cObj = getColorObj(grp.dataset.sectorColor);
+            if (cColEl) { cColEl.textContent = cObj.label; cColEl.style.fill = cObj.hex; }
+          };
+          grp.onmouseenter = activateHover;
+          grp.onclick = (e) => {
+            if (!grp.classList.contains('is-hovered')) {
+              e.stopPropagation();
+              activateHover();
+            }
+          };
+        });
+
         wizardEl.querySelectorAll('[data-pick-col]').forEach((cell) => {
           cell.onmouseenter = () => {
             const cObj = getColorObj(cell.dataset.pickCol);
@@ -545,7 +846,8 @@
             if (cModEl) cModEl.textContent = rShort;
             if (hintEl) hintEl.innerHTML = `Выбор: <strong style="color:${cObj.hex}">${cObj.label}</strong> · ${cell.dataset.ringFull}`;
           };
-          cell.onclick = () => {
+          cell.onclick = (e) => {
+            e.stopPropagation();
             draft.color = cell.dataset.pickCol;
             draft.alertMode = cell.dataset.pickRing;
             draft.rangeTarget = 'start';
@@ -564,6 +866,12 @@
         let selH = dObj.getHours();
         let selM = dObj.getMinutes();
         const dateStr = toIsoDate(dObj);
+        const workHours = getWorkHoursList();
+
+        // Если выбранный час вне рабочих часов — автоматически включаем 24ч, иначе стартуем с разгруженного рабочего циферблата
+        if (!workHours.includes(selH) && !draft.fullDayDial) {
+          selH = workHours[0];
+        }
 
         const stepLabel = isBoth
           ? (draft.rangeTarget === 'start' ? 'Шаг 2/3 · Время начала (1/2)' : 'Шаг 2/3 · Время окончания (2/2)')
@@ -593,7 +901,7 @@
               <span>:</span>
               <button type="button" id="ft-cp-m" class="fw-top-btn" style="font-size:20px;height:34px">${String(selM).padStart(2, '0')}</button>
             </div>
-            <div id="ft-cp-dial" style="position:relative;width:196px;height:196px;margin:0 auto;border-radius:50%;background:rgba(10,14,22,.56);border:1px solid rgba(255,255,255,.14);touch-action:none;cursor:pointer"></div>
+            <div id="ft-cp-dial" style="position:relative;width:210px;height:210px;margin:0 auto;border-radius:50%;background:rgba(10,14,22,.56);border:1px solid rgba(255,255,255,.14);touch-action:none;cursor:pointer"></div>
             <div class="ft-day-agenda" id="ft-day-agenda"></div>
             <div style="display:flex;gap:8px">
               <button type="button" class="fw-btn-sec" id="ft-w-back" style="flex:1;height:32px">← Назад</button>
@@ -664,31 +972,72 @@
           mBtn.textContent = String(selM).padStart(2, '0');
           hBtn.style.borderColor = draft.clockMode === 'h' ? 'var(--work)' : 'var(--brd)';
           mBtn.style.borderColor = draft.clockMode === 'm' ? 'var(--work)' : 'var(--brd)';
-          const isInner = draft.clockMode === 'h' && (selH === 0 || selH > 12);
-          const deg = draft.clockMode === 'h' ? (selH % 12) * 30 : selM * 6;
-          const len = draft.clockMode === 'h' ? (isInner ? 48 : 76) : 76;
-          const tip = polarPoint(98, 98, len, deg);
 
+          const cx = 105, cy = 105;
+          let deg = 0;
+          let len = 80;
+
+          if (draft.clockMode === 'h' && !draft.fullDayDial) {
+            const idx = Math.max(0, workHours.indexOf(selH));
+            deg = (idx / workHours.length) * 360;
+            len = 80;
+          } else if (draft.clockMode === 'h' && draft.fullDayDial) {
+            const isInner = selH === 0 || selH > 12;
+            deg = (selH % 12) * 30;
+            len = isInner ? 56 : 82;
+          } else {
+            deg = selM * 6;
+            len = 80;
+          }
+
+          const tip = polarPoint(cx, cy, len, deg);
           let html = `
-            <div style="position:absolute;left:50%;bottom:50%;width:2px;height:${len}px;background:var(--work);transform-origin:bottom center;transform:translateX(-50%) rotate(${deg}deg)"></div>
-            <div style="position:absolute;left:${tip.x}px;top:${tip.y}px;width:24px;height:24px;border-radius:50%;background:rgba(91,155,213,.32);border:1.5px solid var(--work);transform:translate(-50%,-50%);pointer-events:none"></div>
+            <div style="position:absolute;left:50%;bottom:50%;width:2px;height:${len}px;background:var(--work);transform-origin:bottom center;transform:translateX(-50%) rotate(${deg}deg);pointer-events:none"></div>
+            <div style="position:absolute;left:${tip.x}px;top:${tip.y}px;width:26px;height:26px;border-radius:50%;background:rgba(91,155,213,.32);border:1.5px solid var(--work);transform:translate(-50%,-50%);pointer-events:none"></div>
           `;
-          if (draft.clockMode === 'h') {
+
+          if (draft.clockMode === 'h' && !draft.fullDayDial) {
+            workHours.forEach((hr, idx) => {
+              const a = ((idx / workHours.length) * 360 - 90) * Math.PI / 180;
+              const x = cx + Math.cos(a) * 80;
+              const y = cy + Math.sin(a) * 80;
+              const act = selH === hr;
+              html += `<div style="position:absolute;left:${x}px;top:${y}px;transform:translate(-50%,-50%);font-size:12px;font-weight:${act ? 700 : 500};color:${act ? '#fff' : 'var(--text)'};pointer-events:none">${String(hr).padStart(2, '0')}</div>`;
+            });
+          } else if (draft.clockMode === 'h' && draft.fullDayDial) {
             for (let i = 1; i <= 12; i++) {
               const a = (i * 30 - 90) * Math.PI / 180;
-              html += `<div style="position:absolute;left:${98 + Math.cos(a) * 76}px;top:${98 + Math.sin(a) * 76}px;transform:translate(-50%,-50%);font-size:11px;font-weight:${selH === i ? 700 : 400};color:${selH === i ? '#fff' : 'var(--text)'}">${i}</div>`;
+              html += `<div style="position:absolute;left:${cx + Math.cos(a) * 82}px;top:${cy + Math.sin(a) * 82}px;transform:translate(-50%,-50%);font-size:11px;font-weight:${selH === i ? 700 : 400};color:${selH === i ? '#fff' : 'var(--text)'};pointer-events:none">${i}</div>`;
             }
             for (let i = 0; i < 12; i++) {
               const v = i === 0 ? 0 : i + 12, a = (i * 30 - 90) * Math.PI / 180;
-              html += `<div style="position:absolute;left:${98 + Math.cos(a) * 48}px;top:${98 + Math.sin(a) * 48}px;transform:translate(-50%,-50%);font-size:10px;font-weight:${selH === v ? 700 : 400};color:${selH === v ? '#fff' : 'var(--muted)'}">${String(v).padStart(2, '0')}</div>`;
+              html += `<div style="position:absolute;left:${cx + Math.cos(a) * 56}px;top:${cy + Math.sin(a) * 56}px;transform:translate(-50%,-50%);font-size:9.5px;font-weight:${selH === v ? 700 : 400};color:${selH === v ? '#fff' : 'var(--muted)'};pointer-events:none">${String(v).padStart(2, '0')}</div>`;
             }
           } else {
             for (let i = 0; i < 60; i += 5) {
               const a = (i * 6 - 90) * Math.PI / 180;
-              html += `<div style="position:absolute;left:${98 + Math.cos(a) * 76}px;top:${98 + Math.sin(a) * 76}px;transform:translate(-50%,-50%);font-size:11px;font-weight:${selM === i ? 700 : 400};color:${selM === i ? '#fff' : 'var(--text)'}">${String(i).padStart(2, '0')}</div>`;
+              html += `<div style="position:absolute;left:${cx + Math.cos(a) * 80}px;top:${cy + Math.sin(a) * 80}px;transform:translate(-50%,-50%);font-size:11px;font-weight:${selM === i ? 700 : 400};color:${selM === i ? '#fff' : 'var(--text)'};pointer-events:none">${String(i).padStart(2, '0')}</div>`;
             }
           }
+
+          // Центральная кнопка переключения «Полный день» / «Рабочие часы»
+          html += `
+            <button type="button" id="ft-dial-mode-btn" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:64px;height:64px;border-radius:50%;background:rgba(13,18,28,.95);border:1px solid rgba(91,155,213,.55);color:#9ac6ee;font-size:9.5px;font-weight:700;line-height:1.15;padding:4px;z-index:5;box-shadow:0 4px 14px rgba(0,0,0,.6)">
+              ${draft.fullDayDial ? 'Рабочие<br>часы' : 'Полный<br>день'}
+            </button>
+          `;
+
           dial.innerHTML = html;
+          const modeBtn = dial.querySelector('#ft-dial-mode-btn');
+          if (modeBtn) {
+            modeBtn.onclick = (ev) => {
+              ev.stopPropagation();
+              draft.fullDayDial = !draft.fullDayDial;
+              draft.clockMode = 'h';
+              if (!draft.fullDayDial && !workHours.includes(selH)) selH = workHours[0];
+              drawDial();
+            };
+          }
           renderDayAgenda();
         };
 
@@ -696,19 +1045,26 @@
           const r = dial.getBoundingClientRect();
           const dx = clientX - (r.left + r.width / 2);
           const dy = clientY - (r.top + r.height / 2);
+          const dist = Math.hypot(dx, dy);
+          if (dist < 34) return false; // Игнорируем наведение на центральную кнопку
           let deg = (Math.atan2(dy, dx) * 180 / Math.PI) + 90;
           if (deg < 0) deg += 360;
-          if (draft.clockMode === 'h') {
+          if (draft.clockMode === 'h' && !draft.fullDayDial) {
+            const idx = Math.round((deg / 360) * workHours.length) % workHours.length;
+            selH = workHours[idx];
+          } else if (draft.clockMode === 'h' && draft.fullDayDial) {
             const idx = Math.round(deg / 30) % 12;
-            selH = Math.hypot(dx, dy) < 62 ? (idx === 0 ? 0 : idx + 12) : (idx === 0 ? 12 : idx);
+            selH = dist < 68 ? (idx === 0 ? 0 : idx + 12) : (idx === 0 ? 12 : idx);
           } else {
             selM = Math.round(deg / 6) % 60;
           }
+          return true;
         };
 
-        dial.onpointermove = (e) => { calcPointerTime(e.clientX, e.clientY); drawDial(); };
+        dial.onpointermove = (e) => { if (calcPointerTime(e.clientX, e.clientY)) drawDial(); };
         dial.onclick = (e) => {
-          calcPointerTime(e.clientX, e.clientY);
+          if (e.target.closest('#ft-dial-mode-btn')) return;
+          if (!calcPointerTime(e.clientX, e.clientY)) return;
           if (draft.clockMode === 'h') {
             draft.clockMode = 'm';
             drawDial();
@@ -742,6 +1098,7 @@
             dateInp.value = toIsoDate(target);
             selH = target.getHours();
             selM = target.getMinutes();
+            if (!workHours.includes(selH)) draft.fullDayDial = true;
             drawDial();
           };
         });
@@ -806,7 +1163,37 @@
 
     renderStep();
   }
-  // --- 4. Отрисовка представлений и Drag-and-Drop ---
+
+  // --- Единый рендер карточки в стиле Канбан (для Матрицы, Канбана и Пирамиды 1–3–5) ---
+  function renderKanbanStyleCard(t, draggable = true, pyramidTier = null) {
+    const c = getColorObj(t.color);
+    const kObj = KANBAN_COLS.find((x) => x.id === t.kanban);
+    const timingLbl = fmtTaskTiming(t);
+    const isDone = t.kanban === 'done';
+    const showCd = t.dueAt && (t.alertMode === 'end' || t.alertMode === 'both') && !isDone;
+
+    return `
+      <div class="ft-kcard ${isDone ? 'is-done' : ''}" ${draggable ? `draggable="true" data-drag-task="${t.id}"` : ''} style="background:${c.bg};border-color:${c.brd}">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:6px">
+          <div class="ft-kcard-title" style="font-weight:600;color:var(--text);line-height:1.3;word-break:break-word">${esc(t.text)}</div>
+          <span class="ft-pill" style="color:${c.hex};border-color:${c.brd};flex-shrink:0">${c.label}</span>
+        </div>
+        ${(timingLbl || showCd || kObj) ? `
+          <div class="ft-stk-meta">
+            ${kObj ? `<span class="ft-pill">${kObj.label}</span>` : ''}
+            ${timingLbl ? `<span class="ft-pill">${timingLbl}</span>` : ''}
+            ${showCd ? `<span class="ft-pill" data-cd-id="${t.id}">⏳ ${fmtCountdown(t.dueAt)}</span>` : ''}
+          </div>
+        ` : ''}
+        ${getHistoryBadgeHtml(t)}
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:3px;border-top:1px solid rgba(255,255,255,.07);padding-top:4px">
+          <div style="display:flex;gap:3px;flex-wrap:wrap">${renderKanbanQuickBtns(t, pyramidTier)}</div>
+          <button type="button" class="ft-mini-act" data-edit="${t.id}" title="Настроить">⚙</button>
+        </div>
+      </div>
+    `;
+  }
+
   function renderViewContent(tasks) {
     if (!tasks.length) {
       return '<div class="ft-empty">Нажмите на любую мысль сверху, чтобы превратить её в стикер-задачу</div>';
@@ -824,6 +1211,7 @@
           <div class="ft-stk ${isDone ? 'is-done' : ''}" style="background:${c.bg};border-color:${c.brd}">
             <div class="ft-stk-txt">${esc(t.text)}</div>
             <div class="ft-stk-meta">
+              <span class="ft-pill" style="color:${c.hex};border-color:${c.brd}">${c.label}</span>
               <span class="ft-pill" style="color:${q?.accent || '#fff'}">${q?.title || ''}</span>
               <span class="ft-pill">${k?.label || ''}</span>
               ${timingLbl ? `<span class="ft-pill">${timingLbl}</span>` : ''}
@@ -849,17 +1237,7 @@
           <div class="ft-qbox" data-drop-ez="${q.id}" style="border-color:${q.accent}44">
             <div class="ft-qhdr" style="color:${q.accent}"><span>${q.title}</span><span>${qTasks.length}</span></div>
             <div class="ft-qlist">
-              ${qTasks.map((t) => {
-                const c = getColorObj(t.color);
-                return `<div class="ft-kcard" draggable="true" data-drag-task="${t.id}" style="background:${c.bg};border-color:${c.brd}">
-                  <div style="font-weight:500;${t.kanban === 'done' ? 'text-decoration:line-through;opacity:.6' : ''}">${esc(t.text)}</div>
-                  ${getHistoryBadgeHtml(t)}
-                  <div style="display:flex;justify-content:space-between;align-items:center;gap:3px">
-                    <div style="display:flex;gap:3px">${renderKanbanQuickBtns(t)}</div>
-                    <button type="button" class="ft-mini-act" data-edit="${t.id}">⚙</button>
-                  </div>
-                </div>`;
-              }).join('')}
+              ${qTasks.map((t) => renderKanbanStyleCard(t, true)).join('')}
             </div>
           </div>
         `;
@@ -873,50 +1251,65 @@
           <div class="ft-kcol" data-drop-kb="${col.id}">
             <div class="ft-khdr"><span>${col.label}</span><span style="color:var(--muted)">${cTasks.length}</span></div>
             <div class="ft-klist">
-              ${cTasks.map((t) => {
-                const c = getColorObj(t.color);
-                return `<div class="ft-kcard" draggable="true" data-drag-task="${t.id}" style="background:${c.bg};border-color:${c.brd}">
-                  <div style="font-weight:500">${esc(t.text)}</div>
-                  ${getHistoryBadgeHtml(t)}
-                  <div style="display:flex;justify-content:space-between;align-items:center;gap:3px">
-                    <div style="display:flex;gap:3px">${renderKanbanQuickBtns(t)}</div>
-                    <button type="button" class="ft-mini-act" data-edit="${t.id}">⚙</button>
-                  </div>
-                </div>`;
-              }).join('')}
+              ${cTasks.map((t) => renderKanbanStyleCard(t, true)).join('')}
             </div>
           </div>
         `;
       }).join('')}</div>`;
     }
 
-    const active = tasks.filter((t) => t.kanban !== 'done');
-    const p1 = active.filter((t) => t.eisenhower === 'do');
-    const p2 = active.filter((t) => t.eisenhower === 'schedule');
-    const p3 = active.filter((t) => t.eisenhower === 'delegate' || t.eisenhower === 'drop');
-    const poolHigh = [...p1, ...p2];
-    const big1 = poolHigh.slice(0, 1);
-    const med3 = poolHigh.slice(1, 4);
-    const sml5 = [...poolHigh.slice(4), ...p3].slice(0, 5);
+    // Пирамида 1–3–5
+    const plan = computePyramidPlan(tasks);
 
-    const renderFocusSec = (title, accent, list) => `
-      <div class="ft-fsec" style="border-color:${accent}44">
-        <div class="ft-fhdr" style="color:${accent}"><span>${title}</span><span>${list.length}</span></div>
-        ${list.length ? list.map((t) => `
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;padding:4px 7px;border-radius:8px;background:rgba(255,255,255,.04)">
-            <span style="font-size:11.5px">${esc(t.text)}</span>
-            <div style="display:flex;gap:3px">${renderKanbanQuickBtns(t)}</div>
+    const renderPyramidTier = (title, cObj, tierId, list, capacity, rowClass) => {
+      const slots = [];
+      for (let i = 0; i < capacity; i++) {
+        if (list[i]) {
+          slots.push(renderKanbanStyleCard(list[i], false, tierId));
+        } else {
+          slots.push(`<div class="ft-pyr-slot-empty">Свободный слот #${i + 1}</div>`);
+        }
+      }
+      return `
+        <div class="ft-pyr-tier" style="border-color:${cObj.brd}">
+          <div class="ft-pyr-hdr" style="color:${cObj.hex}">
+            <span>${title}</span>
+            <span>${list.length} / ${capacity}</span>
           </div>
-        `).join('') : '<div style="font-size:10.5px;color:var(--muted)">Свободный слот</div>'}
+          <div class="${rowClass}">${slots.join('')}</div>
+        </div>
+      `;
+    };
+
+    const overflowHtml = plan.overflow.length ? `
+      <div class="ft-pyr-overflow">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:11px;color:#fde68a">
+          <span>⏳ Вне дневной квоты (${plan.overflow.length} шт.) — можно перенести на следующий рабочий день</span>
+          <button type="button" class="fw-btn-warn" id="ft-defer-overflow" style="height:24px;padding:0 9px;font-size:10.5px">➡ Перенести на завтра</button>
+        </div>
+      </div>
+    ` : '';
+
+    return `
+      <div class="ft-pyramid">
+        <div class="ft-pyr-toolbar">
+          <span>
+            ${plan.allowCascadeDown
+              ? '🔓 Режим добора активен: задачи могут опускаться по уровням'
+              : `🛡 Защита баланса сил · Выполнено сегодня: <strong>${plan.doneTodayCount}</strong>`}
+          </span>
+          <button type="button" class="${plan.allowCascadeDown ? 'fw-btn-rest' : 'fw-btn-prim'}" id="ft-extra-tasks-btn" style="height:25px;padding:0 10px;font-size:10.5px">
+            ${plan.allowCascadeDown ? '✓ Добор включён' : '+ Добавить ещё задач'}
+          </button>
+        </div>
+        ${renderPyramidTier('1 · Главная задача дня', getColorObj('main'), 'main', plan.tier1, 1, 'ft-pyr-row-1')}
+        ${renderPyramidTier('3 · Важные задачи', getColorObj('important'), 'important', plan.tier3, 3, 'ft-pyr-row-3')}
+        ${renderPyramidTier('5 · Простые дела', getColorObj('simple'), 'simple', plan.tier5, 5, 'ft-pyr-row-5')}
+        ${overflowHtml}
       </div>
     `;
-
-    return `<div class="ft-focus">
-      ${renderFocusSec('1 · Главная задача дня', '#e06c75', big1)}
-      ${renderFocusSec('3 · Важные задачи', '#5b9bd5', med3)}
-      ${renderFocusSec('5 · Мелкие дела', '#68b88e', sml5)}
-    </div>`;
   }
+
   function bindDragAndDrop() {
     if (!bodyEl) return;
     bodyEl.querySelectorAll('[data-drag-task]').forEach((card) => {
@@ -1012,7 +1405,20 @@
     bodyEl.querySelectorAll('[data-del]').forEach((el) => { el.onclick = (e) => deleteItem(el.dataset.del, e); });
     bodyEl.querySelectorAll('[data-view]').forEach((btn) => { btn.onclick = () => { state.view = btn.dataset.view; saveState(); render(); }; });
     bodyEl.querySelectorAll('[data-edit]').forEach((btn) => { btn.onclick = () => openTaskWizard(btn.dataset.edit); });
-    bodyEl.querySelectorAll('[data-move]').forEach((btn) => { btn.onclick = () => updateItem(btn.dataset.move, { kanban: btn.dataset.to }); });
+    bodyEl.querySelectorAll('[data-move]').forEach((btn) => {
+      btn.onclick = () => updateItem(btn.dataset.move, { kanban: btn.dataset.to }, { pyramidTier: btn.dataset.pyrTier || null });
+    });
+
+    bodyEl.querySelector('#ft-extra-tasks-btn')?.addEventListener('click', () => {
+      state.extraModeDate = isExtraTasksEnabledToday() ? '' : getTodayKey();
+      saveState();
+      render();
+    });
+
+    bodyEl.querySelector('#ft-defer-overflow')?.addEventListener('click', () => {
+      const plan = computePyramidPlan(tasks);
+      deferOverflowToNextWorkday(plan.overflow.map((x) => x.id));
+    });
 
     bindDragAndDrop();
   }
