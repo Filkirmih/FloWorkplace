@@ -58,7 +58,7 @@
   const preloadedAssets = [];
   function preloadBoardAssets() {
     if (preloadedAssets.length) return;
-    ['sticker-main.png', 'sticker-important.png', 'sticker-simple.png', 'cork-board.webp'].forEach((file) => {
+      ['sticker-main.png', 'sticker-important.png', 'sticker-simple.png'].forEach((file) => {
       const img = new Image();
       img.decoding = 'async';
       img.src = `${ASSETS_BASE}${file}`;
@@ -423,12 +423,12 @@
       if (!it.isThought && !it.archived) itemMap.set(it.id, it);
     });
 
-    const isDoneToday = (t) => t && t.kanban === 'done' && isSameDayTs(t.doneAt);
+    const isDoneCard = (t) => Boolean(t && !t.archived && t.kanban === 'done');
     const keepDoneByTier = (ids, colorId, maxCap) => {
       const out = [];
       (Array.isArray(ids) ? ids : []).forEach((id) => {
         const t = itemMap.get(id);
-        if (t && isDoneToday(t) && normalizeColorId(t.color) === colorId && out.length < maxCap) {
+        if (isDoneCard(t) && normalizeColorId(t.color) === colorId && out.length < maxCap) {
           out.push(id);
         }
       });
@@ -439,7 +439,7 @@
     const nextImp  = keepDoneByTier(state.dailyPlan.important, 'important', 3);
     const nextSim  = keepDoneByTier(state.dailyPlan.simple, 'simple', 5);
     const nextExtraDone = (Array.isArray(state.dailyPlan.extra) ? state.dailyPlan.extra : [])
-      .filter((id) => isDoneToday(itemMap.get(id)));
+      .filter((id) => isDoneCard(itemMap.get(id)));
 
     const usedIds = new Set([...nextMain, ...nextImp, ...nextSim, ...nextExtraDone]);
     const activePool = [...itemMap.values()].filter((t) => t.kanban !== 'done' && !usedIds.has(t.id));
@@ -679,20 +679,47 @@
       .ft-board { flex: 1 1 0; min-height: 0; overflow-y: auto; overflow-x: hidden; padding-right: 2px; }
       .ft-empty { height: 100%; min-height: 70px; display: flex; align-items: center; justify-content: center; text-align: center; font-size: 11.5px; color: var(--muted); padding: 10px; }
 
-      /* Реалистичная пробковая доска cork-board.webp + сетка активных ячеек во всю площадь */
+      /* Обычный прозрачный интерфейс + аккуратная сетка ячеек без лишнего скролла */
       .fw-widget[data-widget-id="tasks"] .ft-cork-surface {
         min-height: 100%;
-        border-radius: 10px;
-        padding: 20px 22px 24px;
+        padding: 4px 2px 4px;
         position: relative;
-        background-color: #b58456;
-        background-image: url("${ASSETS_BASE}cork-board.webp");
-        background-size: 100% 100%;
-        background-position: center;
-        background-repeat: no-repeat;
-        box-shadow: 0 10px 26px rgba(0, 0, 0, .52);
         display: flex;
         flex-direction: column;
+      }
+
+      .fw-widget[data-widget-id="tasks"] .ft-stickers {
+        display: grid !important;
+        grid-template-columns: repeat(auto-fill, 184px) !important;
+        justify-content: start !important;
+        gap: 12px !important;
+        align-content: start !important;
+        flex: 1;
+      }
+
+      .fw-widget[data-widget-id="tasks"] .ft-stk-slot {
+        width: 184px;
+        height: 184px;
+        border-radius: 14px;
+        position: relative;
+        transition: background .16s ease, border-color .16s ease, box-shadow .16s ease;
+      }
+      .fw-widget[data-widget-id="tasks"] .ft-stk-slot.is-empty {
+        border: 1px dashed rgba(255, 255, 255, .10);
+        background: rgba(10, 14, 22, .22);
+      }
+      .fw-widget[data-widget-id="tasks"] .ft-stk-slot.is-empty:hover {
+        border-color: rgba(91, 155, 213, .42);
+        background: rgba(91, 155, 213, .08);
+      }
+      .fw-widget[data-widget-id="tasks"].is-dragging-sticker .ft-stk-slot.is-empty {
+        border-color: rgba(91, 155, 213, .55);
+        background: rgba(91, 155, 213, .11);
+      }
+      .fw-widget[data-widget-id="tasks"] .ft-stk-slot.is-slot-over {
+        background: rgba(104, 184, 142, .20) !important;
+        border-color: var(--rest) !important;
+        box-shadow: 0 0 0 2px rgba(104, 184, 142, .55), inset 0 0 14px rgba(104, 184, 142, .22) !important;
       }
 
       .fw-widget[data-widget-id="tasks"] .ft-stickers {
@@ -1704,13 +1731,13 @@
       if (cursor > maxSlot) maxSlot = cursor;
     });
 
-    // Вычисляем количество ячеек по реальным размерам доски, чтобы заполнить весь экран
+    // Точный расчёт рядов под видимую высоту .ft-board (184px слот + 12px gap = 196px), чтобы не было скролла
     const boardBox = bodyEl?.querySelector('.ft-board');
-    const availW = Math.max(380, (boardBox?.clientWidth || 840) - 48);
-    const availH = Math.max(240, (boardBox?.clientHeight || 460) - 44);
-    const cols = Math.max(2, Math.floor((availW + 14) / 198));
-    const visibleRows = Math.max(2, Math.floor((availH + 14) / 198));
-    const neededRows = Math.max(visibleRows, Math.ceil((maxSlot + 2) / cols));
+    const availW = Math.max(380, (boardBox?.clientWidth || 840) - 8);
+    const availH = Math.max(190, (boardBox?.clientHeight || 420) - 10);
+    const cols = Math.max(2, Math.floor((availW + 12) / 196));
+    const visibleRows = Math.max(1, Math.floor((availH + 12) / 196));
+    const neededRows = Math.max(visibleRows, Math.ceil((maxSlot + 1) / cols));
     const totalCells = cols * neededRows;
 
     const cellsHtml = [];
