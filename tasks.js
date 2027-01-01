@@ -531,45 +531,50 @@
       .ft-board { flex: 1 1 0; min-height: 0; overflow-y: auto; overflow-x: hidden; padding-right: 2px; }
       .ft-empty { height: 100%; min-height: 70px; display: flex; align-items: center; justify-content: center; text-align: center; font-size: 11.5px; color: var(--muted); padding: 10px; }
 
-      /* Фотореалистичные канцелярские стикеры с кнопкой (PNG-подложки 184x184 как в пробнике) */
-      .ft-stickers {
-        display: grid;
-        grid-template-columns: repeat(auto-fill, 184px);
-        justify-content: start;
-        gap: 16px 14px;
-        padding: 8px 6px 14px;
-        align-content: start;
+      /* Фотореалистичные канцелярские стикеры с кнопкой (высокая специфичность + быстрый рендер) */
+      .fw-widget[data-widget-id="tasks"] .ft-stickers {
+        display: grid !important;
+        grid-template-columns: repeat(auto-fill, 184px) !important;
+        justify-content: start !important;
+        gap: 16px 14px !important;
+        padding: 8px 6px 14px !important;
+        align-content: start !important;
       }
-      .ft-stk {
-        position: relative;
-        width: 184px;
-        height: 184px;
-        min-height: 184px;
-        padding: 36px 18px 18px 26px;
-        display: flex;
-        flex-direction: column;
-        justify-content: space-between;
-        gap: 6px;
-        text-align: left;
-      }
-      .ft-stk-bg {
-        position: absolute !important;
-        inset: 0 !important;
+      .fw-widget[data-widget-id="tasks"] .ft-stk {
+        position: relative !important;
         width: 184px !important;
         height: 184px !important;
-        max-width: none !important;
-        max-height: none !important;
-        object-fit: fill !important;
-        pointer-events: none;
-        z-index: 0;
-        transform-origin: 54% 12%;
-        will-change: transform;
-        filter: drop-shadow(0 12px 16px rgba(0, 0, 0, .58)) drop-shadow(0 3px 5px rgba(0, 0, 0, .38));
-        transition: transform .35s cubic-bezier(.22, .68, 0, 1.2), filter .28s ease;
+        min-height: 184px !important;
+        padding: 36px 18px 18px 26px !important;
+        display: flex !important;
+        flex-direction: column !important;
+        justify-content: space-between !important;
+        gap: 6px !important;
+        text-align: left !important;
       }
-      .ft-stk:hover .ft-stk-bg {
-        transform: rotate(1.15deg);
-        filter: drop-shadow(0 16px 20px rgba(0, 0, 0, .68)) drop-shadow(0 5px 8px rgba(0, 0, 0, .42));
+      .fw-widget[data-widget-id="tasks"] .ft-stk-bg {
+        position: absolute !important;
+        top: 0 !important;
+        left: 0 !important;
+        right: 0 !important;
+        bottom: 0 !important;
+        width: 184px !important;
+        height: 184px !important;
+        min-width: 184px !important;
+        max-width: 184px !important;
+        min-height: 184px !important;
+        max-height: 184px !important;
+        object-fit: fill !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        pointer-events: none !important;
+        z-index: 0 !important;
+        transform-origin: 54% 12% !important;
+        filter: drop-shadow(0 8px 10px rgba(0, 0, 0, .48)) !important;
+        transition: transform .28s ease !important;
+      }
+      .fw-widget[data-widget-id="tasks"] .ft-stk:hover .ft-stk-bg {
+        transform: rotate(1.15deg) !important;
       }
       .ft-stk.is-done .ft-stk-bg {
         opacity: .68;
