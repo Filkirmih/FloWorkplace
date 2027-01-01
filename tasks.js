@@ -129,7 +129,7 @@
 
   function sanitizeDailyPlan(rawPlan, items) {
     const todayKey = getTodayKey();
-    if (!rawPlan || rawPlan.dateKey !== todayKey) {
+    if (!rawPlan || typeof rawPlan !== 'object') {
       return createEmptyDailyPlan(todayKey);
     }
     const validIds = new Set(items.filter((x) => !x.isThought && !x.archived).map((x) => x.id));
@@ -139,7 +139,7 @@
       main: filterList(rawPlan.main, 1),
       important: filterList(rawPlan.important, 3),
       simple: filterList(rawPlan.simple, 5),
-      extra: Array.isArray(rawPlan.extra) ? rawPlan.extra.filter((id) => validIds.has(id)) : []
+      extra: []
     };
   }
 
@@ -726,47 +726,11 @@
         display: flex;
         flex-direction: column;
       }
-
       .fw-widget[data-widget-id="tasks"] .ft-stk-slot.is-slot-over {
         background: rgba(104, 184, 142, .20) !important;
         border-color: var(--rest) !important;
         box-shadow: 0 0 0 2px rgba(104, 184, 142, .55), inset 0 0 14px rgba(104, 184, 142, .22) !important;
       }
-
-      .fw-widget[data-widget-id="tasks"] .ft-stickers {
-        display: grid !important;
-        grid-template-columns: repeat(auto-fill, 184px) !important;
-        justify-content: start !important;
-        gap: 14px !important;
-        align-content: start !important;
-        flex: 1;
-      }
-
-      .fw-widget[data-widget-id="tasks"] .ft-stk-slot {
-        width: 184px;
-        height: 184px;
-        border-radius: 12px;
-        position: relative;
-        transition: background .16s ease, border-color .16s ease, box-shadow .16s ease;
-      }
-      .fw-widget[data-widget-id="tasks"] .ft-stk-slot.is-empty {
-        border: 1px dashed rgba(56, 30, 12, .34);
-        background: rgba(56, 30, 12, .07);
-      }
-      .fw-widget[data-widget-id="tasks"] .ft-stk-slot.is-empty:hover {
-        border-color: rgba(255, 250, 235, .65);
-        background: rgba(255, 250, 235, .14);
-      }
-      .fw-widget[data-widget-id="tasks"].is-dragging-sticker .ft-stk-slot.is-empty {
-        border-color: rgba(255, 248, 220, .72);
-        background: rgba(255, 248, 220, .16);
-      }
-      .fw-widget[data-widget-id="tasks"] .ft-stk-slot.is-slot-over {
-        background: rgba(255, 248, 220, .32) !important;
-        border-color: #ffffff !important;
-        box-shadow: 0 0 0 2px rgba(255, 255, 255, .9), inset 0 0 16px rgba(255, 255, 255, .3) !important;
-      }
-
       /* Минималистичный стикер без инфо-плашек */
       .fw-widget[data-widget-id="tasks"] .ft-stk {
         position: relative !important;
@@ -1927,16 +1891,6 @@
         </div>
       `;
     };
-
-    const extraTierHtml = plan.extraTier.length ? `
-      <div class="ft-pyr-tier" style="border-color:rgba(104, 184, 142, .45)">
-        <div class="ft-pyr-hdr" style="color:#8ce0b3">
-          <span>+ Дополнительные задачи (от простых к сложным)</span>
-          <span>+${plan.extraTier.length} шт.</span>
-        </div>
-        <div class="ft-pyr-row-3">${plan.extraTier.map((t) => renderKanbanStyleCard(t, false, 'extra')).join('')}</div>
-      </div>
-    ` : '';
 
     const overflowQueueHtml = plan.overflow.length ? `
       <div class="ft-pyr-tier" style="border-color:rgba(229, 192, 91, .45);background:rgba(229, 192, 91, .05)">
