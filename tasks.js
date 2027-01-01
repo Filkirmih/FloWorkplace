@@ -7,6 +7,7 @@
   'use strict';
 
   const STORAGE_KEY = 'flow_tasks_hub_v1';
+  const ASSETS_BASE = (document.currentScript?.src || '').replace(/[^/]*$/, '') || './';
 
   // 3 типа задач: Красный (Главная), Жёлтый (Важная), Бирюзовый/Лазурный (Простая — не путается с зелёным «Готово»)
   // 3 типа задач: Красный (Главная), Оранжевый (Важная), Синий (Простая)
@@ -1398,7 +1399,7 @@
 
         return `
           <div class="ft-stk ${isDone ? 'is-done' : ''}">
-            <img class="ft-stk-bg" src="./sticker-${c.id}.png" alt="" />
+            <img class="ft-stk-bg" src="${ASSETS_BASE}sticker-${c.id}.png" alt="" onerror="this.style.display='none'" />
             <div class="ft-stk-body">
               <div class="ft-stk-txt">${esc(t.text)}</div>
               <div class="ft-stk-meta">
