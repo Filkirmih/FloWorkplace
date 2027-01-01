@@ -1409,7 +1409,7 @@
 
         return `
           <div class="ft-stk ${isDone ? 'is-done' : ''}">
-            <img class="ft-stk-bg" src="${ASSETS_BASE}sticker-${c.id}.png" alt="" onerror="this.style.display='none'" />
+            <div class="ft-stk-bg" style="background: url('./sticker-${c.id}.png') center / 100% 100% no-repeat;"></div>
             <div class="ft-stk-body">
               <div class="ft-stk-txt">${esc(t.text)}</div>
               <div class="ft-stk-meta">
