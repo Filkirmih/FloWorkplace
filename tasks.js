@@ -1358,11 +1358,11 @@
         const showCd = t.dueAt && (t.alertMode === 'end' || t.alertMode === 'both') && !isDone;
         const timingLbl = fmtTaskTiming(t);
         return `
-          <div class="ft-stk ${isDone ? 'is-done' : ''}" style="background:${c.bg};border-color:${c.brd}">
+          <div class="ft-stk paper-${c.id} ${isDone ? 'is-done' : ''}">
             <div class="ft-stk-txt">${esc(t.text)}</div>
             <div class="ft-stk-meta">
-              <span class="ft-pill" style="color:${c.hex};border-color:${c.brd}">${c.label}</span>
-              <span class="ft-pill" style="color:${q?.accent || '#fff'}">${q?.title || ''}</span>
+              <span class="ft-pill">${c.label}</span>
+              <span class="ft-pill">${q?.title || ''}</span>
               <span class="ft-pill">${k?.label || ''}</span>
               ${timingLbl ? `<span class="ft-pill">${timingLbl}</span>` : ''}
               ${showCd ? `<span class="ft-pill" data-cd-id="${t.id}">⏳ ${fmtCountdown(t.dueAt)}</span>` : ''}
