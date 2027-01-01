@@ -1342,33 +1342,28 @@
       </div>
     ` : '';
 
-    const overflowHtml = plan.overflow.length ? `
-      <div class="ft-pyr-overflow">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:11px;color:#fde68a">
-          <span>⏳ Ожидают очереди (${plan.overflow.length} шт.): ${plan.overflow.slice(0, 2).map((x) => `«${esc(x.text)}»`).join(', ')}${plan.overflow.length > 2 ? '…' : ''}</span>
-          <button type="button" class="fw-btn-warn" id="ft-defer-overflow" style="height:24px;padding:0 9px;font-size:10.5px;flex-shrink:0">➡ Перенести на завтра</button>
-        </div>
-      </div>
-    ` : '';
+    const queueInfoHtml = plan.overflow.length
+      ? ` · <span style="color:#fde68a">⏳ В очереди (${plan.overflow.length}): ${plan.overflow.slice(0, 2).map((x) => `«${esc(x.text)}»`).join(', ')}${plan.overflow.length > 2 ? '…' : ''}</span>`
+      : '';
 
     return `
       <div class="ft-pyramid">
-        <div class="ft-pyr-toolbar">
+        <div class="ft-pyr-toolbar" style="flex-wrap:wrap">
           <span>
-            🛡 Выполнено: <strong>${plan.doneTodayCount}</strong>${plan.extraAddedCount > 0 ? ` · Добавлено слотов: <strong>+${plan.extraAddedCount}</strong>` : ''}
+            🛡 Выполнено: <strong>${plan.doneTodayCount}</strong>${plan.extraAddedCount > 0 ? ` · Доп. слотов: <strong>+${plan.extraAddedCount}</strong>` : ''}${queueInfoHtml}
           </span>
-          <div style="display:flex;align-items:center;gap:5px">
+          <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
             <button type="button" class="fw-btn-prim" id="ft-extra-tasks-btn" style="height:25px;padding:0 10px;font-size:10.5px">
               + Добавить ещё задач${plan.extraAddedCount > 0 ? ` (+${plan.extraAddedCount})` : ''}
             </button>
             ${plan.extraAddedCount > 0 ? `<button type="button" class="fw-btn-sec" id="ft-extra-reset-btn" style="height:25px;padding:0 8px;font-size:10.5px" title="Убрать 1 добавленный слот">↶ −1</button>` : ''}
+            ${plan.overflow.length ? `<button type="button" class="fw-btn-warn" id="ft-defer-overflow" style="height:25px;padding:0 9px;font-size:10.5px" title="Перенести оставшиеся в очереди задачи на следующий рабочий день">➡ Перенести на завтра</button>` : ''}
           </div>
         </div>
         ${renderPyramidTier('1 · Главная задача дня', getColorObj('main'), 'main', plan.tier1, 1, 'ft-pyr-row-1')}
         ${renderPyramidTier('3 · Важные задачи', getColorObj('important'), 'important', plan.tier3, 3, 'ft-pyr-row-3', hasBlockedImportant ? 'Свободно (спуск сверху — по кнопке «+ Добавить ещё»)' : '')}
         ${renderPyramidTier('5 · Простые дела', getColorObj('simple'), 'simple', plan.tier5, 5, 'ft-pyr-row-5', hasBlockedImportant ? 'Для простых дел (или «+ Добавить ещё»)' : '')}
         ${extraTierHtml}
-        ${overflowHtml}
       </div>
     `;
   }
