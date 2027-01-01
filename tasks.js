@@ -1,5 +1,5 @@
 /**
- * Универсальный модуль задач Flow Workplace (tasks.js) — Часть 1/3
+ * Универсальный модуль задач Flow Workplace (tasks.js) — Часть 1/2
  * Парковка мыслей -> 3 сектора важности (Главная / Важная / Простая) с раскрывающимися при наведении кольцами времени
  * -> Умная дата и время (рабочие часы / 24ч) -> Матрица + Канбан (DnD + история) -> Пирамида 1–3–5 с пошаговым добором.
  */
@@ -9,7 +9,6 @@
   const STORAGE_KEY = 'flow_tasks_hub_v1';
   const ASSETS_BASE = (document.currentScript?.src || '').replace(/[^/]*$/, '') || './';
 
-  // 3 типа задач: Красный (Главная), Жёлтый (Важная), Бирюзовый/Лазурный (Простая — не путается с зелёным «Готово»)
   // 3 типа задач: Красный (Главная), Оранжевый (Важная), Синий (Простая)
   const COLORS = [
     {
@@ -50,6 +49,21 @@
     blue: 'simple',
     mint: 'simple'
   };
+
+  // Предзагрузка и декодирование PNG-стикеров один раз в память браузера
+  const preloadedStickerImgs = [];
+  function preloadStickerAssets() {
+    if (preloadedStickerImgs.length) return;
+    COLORS.forEach((c) => {
+      const img = new Image();
+      img.decoding = 'async';
+      img.src = `${ASSETS_BASE}sticker-${c.id}.png`;
+      if (typeof img.decode === 'function') {
+        img.decode().catch(() => {});
+      }
+      preloadedStickerImgs.push(img);
+    });
+  }
 
   // 4 кольца отметок времени (появляются при наведении курсора на сектор цвета)
   const WHEEL_RINGS = [
@@ -209,7 +223,6 @@
     return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
   }
 
-  // Приоритет времени для пирамиды 1-3-5: 1) Время начала -> 2) Время окончания -> 3) Время создания
   function compareTasksByTimePriority(a, b) {
     const aStart = Number(a.startAt) || 0;
     const bStart = Number(b.startAt) || 0;
@@ -314,7 +327,6 @@
     return fallback.getTime();
   }
 
-  // --- Расчёт пирамиды 1–3–5 с пошаговым добором (+1 слот за клик) ---
   function computePyramidPlan(tasks) {
     let extraBudget = getExtraSlotsToday();
     const doneToday = tasks.filter((t) => t.kanban === 'done' && isSameDayTs(t.doneAt));
@@ -364,7 +376,6 @@
       }
     };
 
-    // 1. Уровень 1 (Главная, 1 слот): подъём вверх всегда; замещение выполненной — за счёт extraBudget
     replaceDoneIfBudget(tier1, ['main', 'important', 'simple']);
     if (tier1.length < 1) {
       tier1.push(...takeFromPool('main', 1));
@@ -372,7 +383,6 @@
       if (tier1.length < 1) tier1.push(...takeFromPool('simple', 1));
     }
 
-    // 2. Уровень 3 (Важные, 3 слота): базово Важные + подъём Простых; спуск Главных — по 1 за клик extraBudget
     const maxTier3 = displacedByMain ? 2 : 3;
     replaceDoneIfBudget(tier3, extraBudget > 0 ? ['important', 'main', 'simple'] : ['important', 'simple']);
     if (tier3.length < maxTier3) {
@@ -388,7 +398,6 @@
       }
     }
 
-    // 3. Уровень 5 (Простые, 5 слотов): базово Простые; спуск Важных/Главных — по 1 за клик extraBudget
     replaceDoneIfBudget(tier5, extraBudget > 0 ? ['simple', 'important', 'main'] : ['simple']);
     if (tier5.length < 5) {
       tier5.push(...takeFromPool('simple', 5 - tier5.length));
@@ -401,7 +410,6 @@
       }
     }
 
-    // 4. Сверх базовых 9 слотов: каждый следующий клик добавляет +1 слот в доп. блок
     const extraTier = [];
     while (extraBudget > 0) {
       const nextExtra = takeFromPool('main', 1)[0] || takeFromPool('important', 1)[0] || takeFromPool('simple', 1)[0];
@@ -424,7 +432,7 @@
       doneTodayCount: doneToday.length
     };
   }
-  // --- Часть 2/3: История, стили, управление задачами и проверка оповещений ---
+  // --- Часть 2/3: История, стили (жёсткая геометрия PNG) и оповещения ---
   function buildHistoryEntry(statusId, prevStatusId) {
     const label = KANBAN_COLS.find((c) => c.id === statusId)?.label || statusId;
     const isRework = prevStatusId === 'review' && statusId === 'work';
@@ -531,7 +539,7 @@
       .ft-board { flex: 1 1 0; min-height: 0; overflow-y: auto; overflow-x: hidden; padding-right: 2px; }
       .ft-empty { height: 100%; min-height: 70px; display: flex; align-items: center; justify-content: center; text-align: center; font-size: 11.5px; color: var(--muted); padding: 10px; }
 
-      /* Фотореалистичные канцелярские стикеры с кнопкой (высокая специфичность + быстрый рендер) */
+      /* Жёсткая геометрия PNG-стикеров 184x184 без сжатия и вылезания плашек */
       .fw-widget[data-widget-id="tasks"] .ft-stickers {
         display: grid !important;
         grid-template-columns: repeat(auto-fill, 184px) !important;
@@ -542,29 +550,34 @@
       }
       .fw-widget[data-widget-id="tasks"] .ft-stk {
         position: relative !important;
+        box-sizing: border-box !important;
         width: 184px !important;
+        min-width: 184px !important;
+        max-width: 184px !important;
         height: 184px !important;
         min-height: 184px !important;
-        padding: 36px 18px 18px 26px !important;
+        max-height: 184px !important;
+        aspect-ratio: 1 / 1 !important;
+        padding: 36px 16px 15px 22px !important;
         display: flex !important;
         flex-direction: column !important;
         justify-content: space-between !important;
-        gap: 6px !important;
+        gap: 4px !important;
         text-align: left !important;
+        overflow: hidden !important;
       }
       .fw-widget[data-widget-id="tasks"] .ft-stk-bg {
         position: absolute !important;
-        top: 0 !important;
-        left: 0 !important;
-        right: 0 !important;
-        bottom: 0 !important;
+        inset: 0 !important;
         width: 184px !important;
         height: 184px !important;
         min-width: 184px !important;
         max-width: 184px !important;
         min-height: 184px !important;
         max-height: 184px !important;
-        object-fit: fill !important;
+        background-position: center center !important;
+        background-size: 184px 184px !important;
+        background-repeat: no-repeat !important;
         margin: 0 !important;
         padding: 0 !important;
         pointer-events: none !important;
@@ -572,6 +585,15 @@
         transform-origin: 54% 12% !important;
         filter: drop-shadow(0 8px 10px rgba(0, 0, 0, .48)) !important;
         transition: transform .28s ease !important;
+      }
+      .fw-widget[data-widget-id="tasks"] .ft-stk-bg.is-color-main {
+        background-image: url('${ASSETS_BASE}sticker-main.png') !important;
+      }
+      .fw-widget[data-widget-id="tasks"] .ft-stk-bg.is-color-important {
+        background-image: url('${ASSETS_BASE}sticker-important.png') !important;
+      }
+      .fw-widget[data-widget-id="tasks"] .ft-stk-bg.is-color-simple {
+        background-image: url('${ASSETS_BASE}sticker-simple.png') !important;
       }
       .fw-widget[data-widget-id="tasks"] .ft-stk:hover .ft-stk-bg {
         transform: rotate(1.15deg) !important;
@@ -581,19 +603,25 @@
         filter: grayscale(.75) brightness(.85) drop-shadow(0 6px 8px rgba(0, 0, 0, .4));
       }
 
-      /* Изолированная геометрия текста и кнопок (ни один пиксель не плывёт при качании бумаги) */
-      .ft-stk-body, .ft-stk-acts {
+      .ft-stk-body {
         position: relative;
         z-index: 2;
-        contain: layout style;
+        flex: 1 1 auto;
+        min-width: 0;
+        max-width: 100%;
+        min-height: 0;
+        overflow-y: auto;
+        overflow-x: hidden;
+        padding-right: 2px;
       }
       .ft-stk-txt {
-        font-size: 11.5px;
+        font-size: 11px;
         font-weight: 700;
-        line-height: 1.26;
+        line-height: 1.24;
         word-break: break-word;
+        overflow-wrap: anywhere;
         color: #ffffff;
-        text-shadow: 0 1px 2px rgba(0, 0, 0, .52);
+        text-shadow: 0 1px 2px rgba(0, 0, 0, .58);
       }
       .ft-stk.is-done .ft-stk-txt {
         text-decoration: line-through;
@@ -604,10 +632,11 @@
         flex-wrap: wrap;
         gap: 3px;
         align-items: center;
-        margin-top: 5px;
+        margin-top: 4px;
+        max-width: 100%;
       }
       .ft-stk .ft-pill {
-        font-size: 8.8px;
+        font-size: 8.5px;
         font-weight: 700;
         padding: 1px 4px;
         border-radius: 3px;
@@ -615,40 +644,49 @@
         border: 1px solid rgba(0, 0, 0, .2);
         color: #121720;
         line-height: 1.2;
+        max-width: 100%;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
         box-shadow: 0 1px 2px rgba(0, 0, 0, .14);
-        transition: background .2s ease, box-shadow .22s ease;
       }
       .ft-stk:hover .ft-pill {
         background: #ffffff;
-        box-shadow: 0 3px 6px rgba(0, 0, 0, .28), 0 1px 2px rgba(0, 0, 0, .18);
+        box-shadow: 0 3px 6px rgba(0, 0, 0, .28);
       }
       .ft-stk .ft-hist-badge {
         display: inline-block;
-        font-size: 8.5px;
+        max-width: 100%;
+        font-size: 8.2px;
         font-weight: 600;
         color: #ffffff;
-        background: rgba(0, 0, 0, .26);
+        background: rgba(0, 0, 0, .32);
         padding: 1px 4px;
         border-radius: 3px;
         border: 1px dashed rgba(255, 255, 255, .36);
         margin-top: 3px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
         cursor: help;
       }
       .ft-stk .ft-hist-badge.is-rework {
-        background: rgba(180, 83, 9, .65);
+        background: rgba(180, 83, 9, .68);
         border-color: rgba(253, 230, 138, .6);
       }
 
-      /* Кнопки собраны справа внизу, чтобы не перекрывать загнутый левый нижний уголок */
       .ft-stk-acts {
+        position: relative;
+        z-index: 2;
+        flex-shrink: 0;
         display: flex;
         align-items: center;
         justify-content: flex-end;
         gap: 3px;
-        padding-top: 4px;
-        margin-left: 32px;
+        padding-top: 3px;
+        margin-left: 28px;
         border-top: 1px dashed rgba(255, 255, 255, .44);
-        flex-wrap: wrap;
+        flex-wrap: nowrap;
       }
       .ft-stk .ft-mini-act {
         height: 18px;
@@ -662,18 +700,15 @@
         line-height: 1;
         white-space: nowrap;
         box-shadow: 0 1px 2px rgba(0, 0, 0, .16);
-        transition: background .18s ease, box-shadow .22s ease;
       }
       .ft-stk:hover .ft-mini-act {
         background: #ffffff;
-        box-shadow: 0 3px 6px rgba(0, 0, 0, .30), 0 1px 2px rgba(0, 0, 0, .18);
+        box-shadow: 0 3px 6px rgba(0, 0, 0, .30);
       }
       .ft-stk .ft-mini-act:hover {
         background: #eef5fc;
-        box-shadow: 0 4px 8px rgba(0, 0, 0, .36), 0 1px 3px rgba(0, 0, 0, .22);
       }
-
-      /* Общие стили для Канбана, Матрицы и Пирамиды (тёмные стеклянные карточки) */
+      /* Общие стили для Канбана, Матрицы и Пирамиды */
       .ft-kcard.is-done {
         opacity: .56;
         background: rgba(255, 255, 255, .035) !important;
@@ -711,7 +746,7 @@
       }
       .ft-kcard.is-dragging-card { opacity: .42; }
 
-      /* Пирамида 1 - 3 - 5 (ряды сверху вниз: 1 центр -> 3 колонки -> 5 колонок) */
+      /* Пирамида 1 - 3 - 5 */
       .ft-pyramid { display: flex; flex-direction: column; gap: 9px; padding: 2px 0 6px; }
       .ft-pyr-toolbar {
         display: flex; align-items: center; justify-content: space-between; gap: 8px;
@@ -734,10 +769,6 @@
         background: rgba(255, 255, 255, .015); display: flex; align-items: center;
         justify-content: center; font-size: 10px; color: var(--muted); opacity: .72;
       }
-      .ft-pyr-overflow {
-        display: flex; flex-direction: column; gap: 5px; padding: 7px 9px;
-        border-radius: 11px; background: rgba(229, 192, 91, .07); border: 1px dashed rgba(229, 192, 91, .38);
-      }
 
       /* Модальный мастер */
       .ft-wiz-bg { position: fixed; inset: 0; z-index: 98000; background: rgba(6, 9, 15, .76); backdrop-filter: blur(8px); display: flex; align-items: center; justify-content: center; padding: 14px; }
@@ -750,7 +781,6 @@
       .ft-wiz-hdr { display: flex; justify-content: space-between; align-items: center; padding-bottom: 6px; border-bottom: 1px solid rgba(255, 255, 255, .06); }
       .ft-wiz-task-pill { padding: 6px 12px; border-radius: 12px; background: rgba(10, 14, 22, .52); border: 1px solid var(--brd); font-size: 12.5px; font-weight: 600; }
 
-      /* Колесо 3 секторов с раскрытием колец только при наведении на цвет */
       .ft-wheel-box { width: 368px; height: 368px; margin: 0 auto; user-select: none; }
       .ft-wheel-svg { width: 100%; height: 100%; overflow: visible; }
       .ft-sector-base { cursor: pointer; transition: filter .16s ease; }
@@ -900,752 +930,3 @@
       });
     }
   }
-  // --- Часть 3/3: Трёхшаговый мастер (Рабочие часы / 24ч), Пирамида 1–3–5 и инициализация ---
-  function closeWizard() {
-    if (wizardEl) {
-      wizardEl.remove();
-      wizardEl = null;
-    }
-  }
-
-  function openTaskWizard(itemId) {
-    const item = state.items.find((x) => x.id === itemId);
-    if (!item) return;
-    closeWizard();
-
-    const defaultStart = item.startAt || (Date.now() + 3600000);
-    const defaultEnd = item.dueAt || (defaultStart + 3600000);
-    const draft = {
-      step: 1,
-      color: normalizeColorId(item.color),
-      alertMode: item.alertMode || 'none',
-      startAt: defaultStart,
-      dueAt: defaultEnd,
-      rangeTarget: 'start',
-      clockMode: 'h',
-      fullDayDial: false
-    };
-
-    wizardEl = document.createElement('div');
-    wizardEl.className = 'ft-wiz-bg';
-    wizardEl.onclick = (e) => { if (e.target === wizardEl) closeWizard(); };
-    document.body.appendChild(wizardEl);
-
-    const renderStep = () => {
-      if (!wizardEl) return;
-      const colObj = getColorObj(draft.color);
-
-      if (draft.step === 1) {
-        const cx = 184, cy = 184;
-        let sectorsSvg = '';
-
-        COLORS.forEach((c, cIdx) => {
-          const a0 = cIdx * 120 + 2.0;
-          const a1 = (cIdx + 1) * 120 - 2.0;
-          const aMid = (a0 + a1) * 0.5;
-          const isSelectedColor = c.id === draft.color;
-
-          const fullSectorPath = sectorArcPath(cx, cy, 48, 168, a0, a1);
-          const sumPt = polarPoint(cx, cy, 112, aMid);
-
-          let ringsHtml = '';
-          WHEEL_RINGS.forEach((ring) => {
-            const d = sectorArcPath(cx, cy, ring.rIn, ring.rOut, a0, a1);
-            const rMid = (ring.rIn + ring.rOut) * 0.5;
-            const lblPt = polarPoint(cx, cy, rMid, aMid);
-            const isSelCell = isSelectedColor && ring.id === draft.alertMode;
-
-            ringsHtml += `
-              <g data-pick-col="${c.id}" data-pick-ring="${ring.id}" data-ring-full="${ring.full}">
-                <path class="ft-cell-arc" d="${d}"
-                  fill="rgba(${c.rgb}, ${ring.alpha})"
-                  stroke="${isSelCell ? '#ffffff' : `rgba(${c.rgb}, 0.65)`}"
-                  stroke-width="${isSelCell ? 2 : 1.1}"></path>
-                <text x="${lblPt.x.toFixed(1)}" y="${lblPt.y.toFixed(1)}" class="ft-cell-lbl">${ring.short}</text>
-              </g>
-            `;
-          });
-
-          sectorsSvg += `
-            <g class="ft-sector-group" data-sector-color="${c.id}">
-              <path class="ft-sector-base" d="${fullSectorPath}"
-                fill="rgba(${c.rgb}, ${isSelectedColor ? 0.28 : 0.18})"
-                stroke="${isSelectedColor ? c.hex : `rgba(${c.rgb}, 0.62)`}"
-                stroke-width="${isSelectedColor ? 2.2 : 1.4}"></path>
-              <g class="ft-sector-summary">
-                <text x="${sumPt.x.toFixed(1)}" y="${(sumPt.y - 7).toFixed(1)}" class="ft-rim-lbl" style="fill:${c.hex}">${c.label}</text>
-                <text x="${sumPt.x.toFixed(1)}" y="${(sumPt.y + 8).toFixed(1)}" class="ft-cell-lbl" style="fill:#cbd5e1;font-size:8.5px">${c.sub}</text>
-              </g>
-              <g class="ft-sector-rings">${ringsHtml}</g>
-            </g>
-          `;
-        });
-
-        const curRingObj = WHEEL_RINGS.find((r) => r.id === draft.alertMode) || WHEEL_RINGS[0];
-
-        wizardEl.innerHTML = `
-          <div class="ft-wiz-card">
-            <div class="ft-wiz-hdr">
-              <span class="fw-badge" style="background:rgba(91,155,213,.16);color:#9ac6ee">Шаг 1/3 · Тип задачи и отметка времени</span>
-              <button type="button" class="fw-w-icon-btn" id="ft-w-close">✕</button>
-            </div>
-            <div class="ft-wiz-task-pill" style="border-color:${colObj.brd};color:${colObj.hex}">${esc(item.text)}</div>
-            <div class="ft-wheel-box">
-              <svg class="ft-wheel-svg" viewBox="0 0 368 368">
-                ${sectorsSvg}
-                <circle cx="${cx}" cy="${cy}" r="43" fill="rgba(10,14,22,.95)" stroke="${colObj.brd}" stroke-width="1.6"></circle>
-                <text id="ft-c-col" x="${cx}" y="${cy - 6}" class="ft-cell-lbl" style="font-size:11px;fill:${colObj.hex}">${colObj.label}</text>
-                <text id="ft-c-mod" x="${cx}" y="${cy + 9}" class="ft-cell-lbl" style="font-size:8.5px;fill:#9aa1b0">${curRingObj.short}</text>
-              </svg>
-            </div>
-            <div id="ft-wheel-hint" style="font-size:11px;color:var(--muted)">
-              Наведите на цвет задачи, чтобы выбрать отметку времени
-            </div>
-          </div>
-        `;
-
-        wizardEl.querySelector('#ft-w-close').onclick = closeWizard;
-        const cColEl = wizardEl.querySelector('#ft-c-col');
-        const cModEl = wizardEl.querySelector('#ft-c-mod');
-        const hintEl = wizardEl.querySelector('#ft-wheel-hint');
-
-        wizardEl.querySelectorAll('.ft-sector-group').forEach((grp) => {
-          const activateHover = () => {
-            wizardEl.querySelectorAll('.ft-sector-group').forEach((g) => g.classList.remove('is-hovered'));
-            grp.classList.add('is-hovered');
-            const cObj = getColorObj(grp.dataset.sectorColor);
-            if (cColEl) { cColEl.textContent = cObj.label; cColEl.style.fill = cObj.hex; }
-          };
-          grp.onmouseenter = activateHover;
-          grp.onclick = (e) => {
-            if (!grp.classList.contains('is-hovered')) {
-              e.stopPropagation();
-              activateHover();
-            }
-          };
-        });
-
-        wizardEl.querySelectorAll('[data-pick-col]').forEach((cell) => {
-          cell.onmouseenter = () => {
-            const cObj = getColorObj(cell.dataset.pickCol);
-            const rShort = WHEEL_RINGS.find((r) => r.id === cell.dataset.pickRing)?.short || '';
-            if (cColEl) { cColEl.textContent = cObj.label; cColEl.style.fill = cObj.hex; }
-            if (cModEl) cModEl.textContent = rShort;
-            if (hintEl) hintEl.innerHTML = `Выбор: <strong style="color:${cObj.hex}">${cObj.label}</strong> · ${cell.dataset.ringFull}`;
-          };
-          cell.onclick = (e) => {
-            e.stopPropagation();
-            draft.color = cell.dataset.pickCol;
-            draft.alertMode = cell.dataset.pickRing;
-            draft.rangeTarget = 'start';
-            draft.clockMode = 'h';
-            draft.step = draft.alertMode === 'none' ? 3 : 2;
-            renderStep();
-          };
-        });
-      } else if (draft.step === 2) {
-        const isBoth = draft.alertMode === 'both';
-        const activeTs = isBoth
-          ? (draft.rangeTarget === 'start' ? draft.startAt : draft.dueAt)
-          : (draft.alertMode === 'start' ? draft.startAt : draft.dueAt);
-
-        const dObj = new Date(activeTs);
-        let selH = dObj.getHours();
-        let selM = dObj.getMinutes();
-        const dateStr = toIsoDate(dObj);
-        const workHours = getWorkHoursList();
-
-        if (!workHours.includes(selH) && !draft.fullDayDial) {
-          selH = workHours[0];
-        }
-
-        const stepLabel = isBoth
-          ? (draft.rangeTarget === 'start' ? 'Шаг 2/3 · Время начала (1/2)' : 'Шаг 2/3 · Время окончания (2/2)')
-          : (draft.alertMode === 'start' ? 'Шаг 2/3 · Начало задачи' : 'Шаг 2/3 · Конец задачи');
-
-        wizardEl.innerHTML = `
-          <div class="ft-wiz-card">
-            <div class="ft-wiz-hdr">
-              <span class="fw-badge" style="background:rgba(91,155,213,.16);color:#9ac6ee">${stepLabel}</span>
-              <button type="button" class="fw-w-icon-btn" id="ft-w-close">✕</button>
-            </div>
-            ${isBoth ? `
-              <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
-                <button type="button" class="ft-tab ${draft.rangeTarget === 'start' ? 'active' : ''}" id="ft-rng-start">🟢 Старт: ${fmtTimeOnly(draft.startAt)}</button>
-                <button type="button" class="ft-tab ${draft.rangeTarget === 'end' ? 'active' : ''}" id="ft-rng-end">🏁 Конец: ${fmtTimeOnly(draft.dueAt)}</button>
-              </div>
-            ` : ''}
-            <div class="ft-presets-row">
-              <button type="button" class="fw-top-btn" data-qdate="tomorrow">Завтра</button>
-              <button type="button" class="fw-top-btn" data-qdate="week_end">В конце недели</button>
-              <button type="button" class="fw-top-btn" data-qdate="next_week">На след. неделе</button>
-              <button type="button" class="fw-top-btn" data-qdate="plus1h">+1 час</button>
-              <input type="date" id="ft-w-date" value="${dateStr}" style="height:27px;border-radius:8px;background:rgba(10,14,22,.65);border:1px solid var(--brd);color:var(--text);padding:0 6px;font-size:11px;color-scheme:dark">
-            </div>
-            <div style="display:flex;align-items:center;justify-content:center;gap:6px;font-size:24px;font-weight:700">
-              <button type="button" id="ft-cp-h" class="fw-top-btn" style="font-size:20px;height:34px">${String(selH).padStart(2, '0')}</button>
-              <span>:</span>
-              <button type="button" id="ft-cp-m" class="fw-top-btn" style="font-size:20px;height:34px">${String(selM).padStart(2, '0')}</button>
-            </div>
-            <div id="ft-cp-dial" style="position:relative;width:210px;height:210px;margin:0 auto;border-radius:50%;background:rgba(10,14,22,.56);border:1px solid rgba(255,255,255,.14);touch-action:none;cursor:pointer"></div>
-            <div class="ft-day-agenda" id="ft-day-agenda"></div>
-            <div style="display:flex;gap:8px">
-              <button type="button" class="fw-btn-sec" id="ft-w-back" style="flex:1;height:32px">← Назад</button>
-              <button type="button" class="fw-btn-rest" id="ft-w-next" style="flex:1;height:32px">В матрицу →</button>
-            </div>
-          </div>
-        `;
-
-        const dial = wizardEl.querySelector('#ft-cp-dial');
-        const hBtn = wizardEl.querySelector('#ft-cp-h');
-        const mBtn = wizardEl.querySelector('#ft-cp-m');
-        const dateInp = wizardEl.querySelector('#ft-w-date');
-        const agendaEl = wizardEl.querySelector('#ft-day-agenda');
-
-        const commitCurrentStamp = () => {
-          const [yy, mm, dd] = (dateInp.value || dateStr).split('-').map(Number);
-          const stamp = new Date(yy, (mm || 1) - 1, dd || 1, selH, selM, 0).getTime();
-          if (draft.alertMode === 'start') {
-            draft.startAt = stamp;
-            draft.dueAt = null;
-          } else if (draft.alertMode === 'end') {
-            draft.startAt = null;
-            draft.dueAt = stamp;
-          } else if (draft.alertMode === 'both') {
-            if (draft.rangeTarget === 'start') {
-              draft.startAt = stamp;
-              if (draft.dueAt <= stamp) draft.dueAt = stamp + 3600000;
-            } else {
-              draft.dueAt = stamp < draft.startAt ? stamp + 86400000 : stamp;
-            }
-          }
-        };
-
-        const renderDayAgenda = () => {
-          const targetDate = dateInp.value || dateStr;
-          const selMins = selH * 60 + selM;
-          const planned = state.items
-            .filter((x) => x.id !== item.id && !x.isThought && x.kanban !== 'done' && (x.startAt || x.dueAt))
-            .filter((x) => toIsoDate(new Date(x.startAt || x.dueAt)) === targetDate)
-            .map((x) => {
-              const dt = new Date(x.startAt || x.dueAt);
-              const tLabel = (x.startAt && x.dueAt) ? `${fmtTimeOnly(x.startAt)}–${fmtTimeOnly(x.dueAt)}` : fmtTimeOnly(dt);
-              return { time: tLabel, mins: dt.getHours() * 60 + dt.getMinutes(), text: x.text };
-            });
-
-          if (targetDate === toIsoDate(new Date())) {
-            const swEvents = window.FlowShiftWalk?.getState?.()?.events || [];
-            swEvents.forEach((ev) => {
-              const [eh, em] = String(ev.time || '00:00').split(':').map(Number);
-              planned.push({ time: ev.time, mins: (eh || 0) * 60 + (em || 0), text: `📌 ${ev.title}` });
-            });
-          }
-
-          planned.sort((a, b) => a.mins - b.mins);
-          if (!planned.length) {
-            agendaEl.innerHTML = `<div style="font-size:10.5px;color:var(--muted)">На выбранную дату (${targetDate}) задач пока нет — время свободно</div>`;
-            return;
-          }
-          agendaEl.innerHTML = `<div style="font-size:10px;color:var(--muted);font-weight:600">Уже запланировано на ${targetDate}:</div>` +
-            planned.map((p) => {
-              const isClash = Math.abs(p.mins - selMins) <= 30;
-              return `<div class="ft-ag-item ${isClash ? 'is-clash' : ''}"><span>${isClash ? '⚠️' : '•'} <strong>${p.time}</strong></span><span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(p.text)}</span></div>`;
-            }).join('');
-        };
-
-        const drawDial = () => {
-          hBtn.textContent = String(selH).padStart(2, '0');
-          mBtn.textContent = String(selM).padStart(2, '0');
-          hBtn.style.borderColor = draft.clockMode === 'h' ? 'var(--work)' : 'var(--brd)';
-          mBtn.style.borderColor = draft.clockMode === 'm' ? 'var(--work)' : 'var(--brd)';
-
-          const cx = 105, cy = 105;
-          let deg = 0;
-          let len = 80;
-
-          if (draft.clockMode === 'h' && !draft.fullDayDial) {
-            const idx = Math.max(0, workHours.indexOf(selH));
-            deg = (idx / workHours.length) * 360;
-            len = 80;
-          } else if (draft.clockMode === 'h' && draft.fullDayDial) {
-            const isInner = selH === 0 || selH > 12;
-            deg = (selH % 12) * 30;
-            len = isInner ? 56 : 82;
-          } else {
-            deg = selM * 6;
-            len = 80;
-          }
-
-          const tip = polarPoint(cx, cy, len, deg);
-          let html = `
-            <div style="position:absolute;left:50%;bottom:50%;width:2px;height:${len}px;background:var(--work);transform-origin:bottom center;transform:translateX(-50%) rotate(${deg}deg);pointer-events:none"></div>
-            <div style="position:absolute;left:${tip.x}px;top:${tip.y}px;width:26px;height:26px;border-radius:50%;background:rgba(91,155,213,.32);border:1.5px solid var(--work);transform:translate(-50%,-50%);pointer-events:none"></div>
-          `;
-
-          if (draft.clockMode === 'h' && !draft.fullDayDial) {
-            workHours.forEach((hr, idx) => {
-              const a = ((idx / workHours.length) * 360 - 90) * Math.PI / 180;
-              const x = cx + Math.cos(a) * 80;
-              const y = cy + Math.sin(a) * 80;
-              const act = selH === hr;
-              html += `<div style="position:absolute;left:${x}px;top:${y}px;transform:translate(-50%,-50%);font-size:12px;font-weight:${act ? 700 : 500};color:${act ? '#fff' : 'var(--text)'};pointer-events:none">${String(hr).padStart(2, '0')}</div>`;
-            });
-          } else if (draft.clockMode === 'h' && draft.fullDayDial) {
-            for (let i = 1; i <= 12; i++) {
-              const a = (i * 30 - 90) * Math.PI / 180;
-              html += `<div style="position:absolute;left:${cx + Math.cos(a) * 82}px;top:${cy + Math.sin(a) * 82}px;transform:translate(-50%,-50%);font-size:11px;font-weight:${selH === i ? 700 : 400};color:${selH === i ? '#fff' : 'var(--text)'};pointer-events:none">${i}</div>`;
-            }
-            for (let i = 0; i < 12; i++) {
-              const v = i === 0 ? 0 : i + 12, a = (i * 30 - 90) * Math.PI / 180;
-              html += `<div style="position:absolute;left:${cx + Math.cos(a) * 56}px;top:${cy + Math.sin(a) * 56}px;transform:translate(-50%,-50%);font-size:9.5px;font-weight:${selH === v ? 700 : 400};color:${selH === v ? '#fff' : 'var(--muted)'};pointer-events:none">${String(v).padStart(2, '0')}</div>`;
-            }
-          } else {
-            for (let i = 0; i < 60; i += 5) {
-              const a = (i * 6 - 90) * Math.PI / 180;
-              html += `<div style="position:absolute;left:${cx + Math.cos(a) * 80}px;top:${cy + Math.sin(a) * 80}px;transform:translate(-50%,-50%);font-size:11px;font-weight:${selM === i ? 700 : 400};color:${selM === i ? '#fff' : 'var(--text)'};pointer-events:none">${String(i).padStart(2, '0')}</div>`;
-            }
-          }
-
-          // Центральная кнопка переключения «Полный день» / «Рабочие часы»
-          html += `
-            <button type="button" id="ft-dial-mode-btn" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:64px;height:64px;border-radius:50%;background:rgba(13,18,28,.95);border:1px solid rgba(91,155,213,.55);color:#9ac6ee;font-size:9.5px;font-weight:700;line-height:1.15;padding:4px;z-index:5;box-shadow:0 4px 14px rgba(0,0,0,.6)">
-              ${draft.fullDayDial ? 'Рабочие<br>часы' : 'Полный<br>день'}
-            </button>
-          `;
-
-          dial.innerHTML = html;
-          const modeBtn = dial.querySelector('#ft-dial-mode-btn');
-          if (modeBtn) {
-            modeBtn.onclick = (ev) => {
-              ev.stopPropagation();
-              draft.fullDayDial = !draft.fullDayDial;
-              draft.clockMode = 'h';
-              if (!draft.fullDayDial && !workHours.includes(selH)) selH = workHours[0];
-              drawDial();
-            };
-          }
-          renderDayAgenda();
-        };
-
-        const calcPointerTime = (clientX, clientY) => {
-          const r = dial.getBoundingClientRect();
-          const dx = clientX - (r.left + r.width / 2);
-          const dy = clientY - (r.top + r.height / 2);
-          const dist = Math.hypot(dx, dy);
-          if (dist < 34) return false;
-          let deg = (Math.atan2(dy, dx) * 180 / Math.PI) + 90;
-          if (deg < 0) deg += 360;
-          if (draft.clockMode === 'h' && !draft.fullDayDial) {
-            const idx = Math.round((deg / 360) * workHours.length) % workHours.length;
-            selH = workHours[idx];
-          } else if (draft.clockMode === 'h' && draft.fullDayDial) {
-            const idx = Math.round(deg / 30) % 12;
-            selH = dist < 68 ? (idx === 0 ? 0 : idx + 12) : (idx === 0 ? 12 : idx);
-          } else {
-            selM = Math.round(deg / 6) % 60;
-          }
-          return true;
-        };
-
-        dial.onpointermove = (e) => { if (calcPointerTime(e.clientX, e.clientY)) drawDial(); };
-        dial.onclick = (e) => {
-          if (e.target.closest('#ft-dial-mode-btn')) return;
-          if (!calcPointerTime(e.clientX, e.clientY)) return;
-          if (draft.clockMode === 'h') {
-            draft.clockMode = 'm';
-            drawDial();
-            return;
-          }
-          commitCurrentStamp();
-          if (isBoth && draft.rangeTarget === 'start') {
-            draft.rangeTarget = 'end';
-            draft.clockMode = 'h';
-            renderStep();
-          } else {
-            draft.step = 3;
-            renderStep();
-          }
-        };
-
-        wizardEl.querySelector('#ft-rng-start')?.addEventListener('click', () => {
-          commitCurrentStamp(); draft.rangeTarget = 'start'; draft.clockMode = 'h'; renderStep();
-        });
-        wizardEl.querySelector('#ft-rng-end')?.addEventListener('click', () => {
-          commitCurrentStamp(); draft.rangeTarget = 'end'; draft.clockMode = 'h'; renderStep();
-        });
-
-        hBtn.onclick = () => { draft.clockMode = 'h'; drawDial(); };
-        mBtn.onclick = () => { draft.clockMode = 'm'; drawDial(); };
-        dateInp.onchange = () => renderDayAgenda();
-
-        wizardEl.querySelectorAll('[data-qdate]').forEach((b) => {
-          b.onclick = () => {
-            const target = calcSmartDatePreset(b.dataset.qdate);
-            dateInp.value = toIsoDate(target);
-            selH = target.getHours();
-            selM = target.getMinutes();
-            if (!workHours.includes(selH)) draft.fullDayDial = true;
-            drawDial();
-          };
-        });
-
-        wizardEl.querySelector('#ft-w-close').onclick = closeWizard;
-        wizardEl.querySelector('#ft-w-back').onclick = () => { draft.step = 1; renderStep(); };
-        wizardEl.querySelector('#ft-w-next').onclick = () => {
-          commitCurrentStamp();
-          draft.step = 3;
-          renderStep();
-        };
-        drawDial();
-      } else {
-        const PLACE_STATUSES = [
-          { id: 'plan',   label: '📋 В планах' },
-          { id: 'work',   label: '⚡ В работе' },
-          { id: 'review', label: '💬 На согласовании' }
-        ];
-
-        wizardEl.innerHTML = `
-          <div class="ft-wiz-card" style="max-width:440px">
-            <div class="ft-wiz-hdr">
-              <span class="fw-badge" style="background:rgba(104,184,142,.16);color:#8ce0b3">Шаг 3/3 · Матрица и этап Канбан</span>
-              <button type="button" class="fw-w-icon-btn" id="ft-w-close">✕</button>
-            </div>
-            <div class="ft-ez-grid">
-              ${QUADRANTS.map((q) => `
-                <div class="ft-ez-cell" style="border-color:${q.accent}55">
-                  <div>
-                    <div style="font-size:11.5px;font-weight:700;color:${q.accent}">${q.title}</div>
-                    <div style="font-size:10px;color:var(--muted)">${q.sub}</div>
-                  </div>
-                  <div class="ft-ez-kbtns">
-                    ${PLACE_STATUSES.map((st) => `<button type="button" class="ft-ez-kbtn" data-ez="${q.id}" data-kb="${st.id}">${st.label}</button>`).join('')}
-                  </div>
-                </div>
-              `).join('')}
-            </div>
-            <button type="button" class="fw-btn-sec" id="ft-w-back" style="height:32px">← Назад</button>
-          </div>
-        `;
-
-        wizardEl.querySelector('#ft-w-close').onclick = closeWizard;
-        wizardEl.querySelector('#ft-w-back').onclick = () => { draft.step = draft.alertMode === 'none' ? 1 : 2; renderStep(); };
-        wizardEl.querySelectorAll('[data-ez]').forEach((btn) => {
-          btn.onclick = () => {
-            updateItem(item.id, {
-              isThought: false,
-              color: draft.color,
-              alertMode: draft.alertMode,
-              startAt: draft.alertMode === 'none' ? null : draft.startAt,
-              dueAt: draft.alertMode === 'none' ? null : draft.dueAt,
-              notified: false,
-              eisenhower: btn.dataset.ez,
-              kanban: btn.dataset.kb
-            });
-            closeWizard();
-          };
-        });
-      }
-    };
-
-    renderStep();
-  }
-
-  // --- Единый рендер карточки в стиле Канбан (для Матрицы, Канбана и Пирамиды 1–3–5) ---
-  function renderKanbanStyleCard(t, draggable = true, pyramidTier = null) {
-    const c = getColorObj(t.color);
-    const kObj = KANBAN_COLS.find((x) => x.id === t.kanban);
-    const timingLbl = fmtTaskTiming(t);
-    const isDone = t.kanban === 'done';
-    const showCd = t.dueAt && (t.alertMode === 'end' || t.alertMode === 'both') && !isDone;
-
-    return `
-      <div class="ft-kcard ${isDone ? 'is-done' : ''}" ${draggable ? `draggable="true" data-drag-task="${t.id}"` : ''} style="background:${c.bg};border-color:${c.brd}">
-        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:6px">
-          <div class="ft-kcard-title" style="font-weight:600;color:var(--text);line-height:1.3;word-break:break-word">${esc(t.text)}</div>
-          <span class="ft-pill" style="color:${c.hex};border-color:${c.brd};flex-shrink:0">${c.label}</span>
-        </div>
-        ${(timingLbl || showCd || kObj) ? `
-          <div class="ft-stk-meta">
-            ${kObj ? `<span class="ft-pill">${kObj.label}</span>` : ''}
-            ${timingLbl ? `<span class="ft-pill">${timingLbl}</span>` : ''}
-            ${showCd ? `<span class="ft-pill" data-cd-id="${t.id}">⏳ ${fmtCountdown(t.dueAt)}</span>` : ''}
-          </div>
-        ` : ''}
-        ${getHistoryBadgeHtml(t)}
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:3px;border-top:1px solid rgba(255,255,255,.07);padding-top:4px">
-          <div style="display:flex;gap:3px;flex-wrap:wrap">${renderKanbanQuickBtns(t, pyramidTier)}</div>
-          <button type="button" class="ft-mini-act" data-edit="${t.id}" title="Настроить">⚙</button>
-        </div>
-      </div>
-    `;
-  }
-
-  function renderViewContent(tasks) {
-    if (!tasks.length) {
-      return '<div class="ft-empty">Нажмите на любую мысль сверху, чтобы превратить её в стикер-задачу</div>';
-    }
-
-    if (state.view === 'stickers') {
-      return `<div class="ft-stickers">${tasks.map((t) => {
-        const c = getColorObj(t.color);
-        const q = QUADRANTS.find((x) => x.id === t.eisenhower);
-        const k = KANBAN_COLS.find((x) => x.id === t.kanban);
-        const isDone = t.kanban === 'done';
-        const showCd = t.dueAt && (t.alertMode === 'end' || t.alertMode === 'both') && !isDone;
-        const timingLbl = fmtTaskTiming(t);
-
-        let quickBtnHtml = '';
-        if (t.kanban === 'plan') {
-          quickBtnHtml = `<button type="button" class="ft-mini-act" data-move="${t.id}" data-to="work" title="В работу">⚡</button>`;
-        } else if (t.kanban === 'work') {
-          quickBtnHtml = `<button type="button" class="ft-mini-act" data-move="${t.id}" data-to="review" title="На согласование">💬</button>
-                          <button type="button" class="ft-mini-act" data-move="${t.id}" data-to="done" title="Готово">✓</button>`;
-        } else if (t.kanban === 'review') {
-          quickBtnHtml = `<button type="button" class="ft-mini-act" data-move="${t.id}" data-to="work" title="Вернуть в работу">←</button>
-                          <button type="button" class="ft-mini-act" data-move="${t.id}" data-to="done" title="Готово">✓</button>`;
-        } else {
-          quickBtnHtml = `<button type="button" class="ft-mini-act" data-move="${t.id}" data-to="work" title="Вернуть в работу">↺</button>`;
-        }
-
-        return `
-          <div class="ft-stk ${isDone ? 'is-done' : ''}">
-            <div class="ft-stk-bg" style="background: url('./sticker-${c.id}.png') center / 100% 100% no-repeat;"></div>
-            <div class="ft-stk-body">
-              <div class="ft-stk-txt">${esc(t.text)}</div>
-              <div class="ft-stk-meta">
-                <span class="ft-pill">${c.label}</span>
-                <span class="ft-pill">${q?.title || ''}</span>
-                <span class="ft-pill">${k?.label || ''}</span>
-                ${timingLbl ? `<span class="ft-pill">${timingLbl}</span>` : ''}
-                ${showCd ? `<span class="ft-pill" data-cd-id="${t.id}">⏳ ${fmtCountdown(t.dueAt)}</span>` : ''}
-              </div>
-              ${getHistoryBadgeHtml(t)}
-            </div>
-            <div class="ft-stk-acts">
-              ${quickBtnHtml}
-              <button type="button" class="ft-mini-act" data-edit="${t.id}" title="Настроить">⚙</button>
-              <button type="button" class="ft-mini-act" data-del="${t.id}" title="Удалить">✕</button>
-            </div>
-          </div>
-        `;
-      }).join('')}</div>`;
-    }
-
-    if (state.view === 'matrix') {
-      return `<div class="ft-matrix">${QUADRANTS.map((q) => {
-        const qTasks = tasks.filter((t) => t.eisenhower === q.id);
-        return `
-          <div class="ft-qbox" data-drop-ez="${q.id}" style="border-color:${q.accent}44">
-            <div class="ft-qhdr" style="color:${q.accent}"><span>${q.title}</span><span>${qTasks.length}</span></div>
-            <div class="ft-qlist">
-              ${qTasks.map((t) => renderKanbanStyleCard(t, true)).join('')}
-            </div>
-          </div>
-        `;
-      }).join('')}</div>`;
-    }
-
-    if (state.view === 'kanban') {
-      return `<div class="ft-kanban">${KANBAN_COLS.map((col) => {
-        const cTasks = tasks.filter((t) => t.kanban === col.id);
-        return `
-          <div class="ft-kcol" data-drop-kb="${col.id}">
-            <div class="ft-khdr"><span>${col.label}</span><span style="color:var(--muted)">${cTasks.length}</span></div>
-            <div class="ft-klist">
-              ${cTasks.map((t) => renderKanbanStyleCard(t, true)).join('')}
-            </div>
-          </div>
-        `;
-      }).join('')}</div>`;
-    }
-
-    // Пирамида 1–3–5
-    const plan = computePyramidPlan(tasks);
-    const hasBlockedImportant = plan.overflow.some((t) => ['main', 'important'].includes(normalizeColorId(t.color)));
-
-    const renderPyramidTier = (title, cObj, tierId, list, capacity, rowClass, emptyHint = '') => {
-      const slots = [];
-      for (let i = 0; i < capacity; i++) {
-        if (list[i]) {
-          slots.push(renderKanbanStyleCard(list[i], false, tierId));
-        } else {
-          const hintTxt = emptyHint || `Свободный слот #${i + 1}`;
-          slots.push(`<div class="ft-pyr-slot-empty" style="padding:4px 6px;text-align:center">${hintTxt}</div>`);
-        }
-      }
-      return `
-        <div class="ft-pyr-tier" style="border-color:${cObj.brd}">
-          <div class="ft-pyr-hdr" style="color:${cObj.hex}">
-            <span>${title}</span>
-            <span>${list.length} / ${capacity}</span>
-          </div>
-          <div class="${rowClass}">${slots.join('')}</div>
-        </div>
-      `;
-    };
-
-    const extraTierHtml = plan.extraTier.length ? `
-      <div class="ft-pyr-tier" style="border-color:rgba(104, 184, 142, .45)">
-        <div class="ft-pyr-hdr" style="color:#8ce0b3">
-          <span>+ Дополнительные задачи на сегодня</span>
-          <span>+${plan.extraTier.length} шт.</span>
-        </div>
-        <div class="ft-pyr-row-3">${plan.extraTier.map((t) => renderKanbanStyleCard(t, false, 'extra')).join('')}</div>
-      </div>
-    ` : '';
-
-    const queueInfoHtml = plan.overflow.length
-      ? ` · <span style="color:#fde68a">⏳ В очереди (${plan.overflow.length}): ${plan.overflow.slice(0, 2).map((x) => `«${esc(x.text)}»`).join(', ')}${plan.overflow.length > 2 ? '…' : ''}</span>`
-      : '';
-
-    return `
-      <div class="ft-pyramid">
-        <div class="ft-pyr-toolbar" style="flex-wrap:wrap">
-          <span>
-            🛡 Выполнено: <strong>${plan.doneTodayCount}</strong>${plan.extraAddedCount > 0 ? ` · Доп. слотов: <strong>+${plan.extraAddedCount}</strong>` : ''}${queueInfoHtml}
-          </span>
-          <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
-            <button type="button" class="fw-btn-prim" id="ft-extra-tasks-btn" style="height:25px;padding:0 10px;font-size:10.5px">
-              + Добавить ещё задач${plan.extraAddedCount > 0 ? ` (+${plan.extraAddedCount})` : ''}
-            </button>
-            ${plan.extraAddedCount > 0 ? `<button type="button" class="fw-btn-sec" id="ft-extra-reset-btn" style="height:25px;padding:0 8px;font-size:10.5px" title="Убрать 1 добавленный слот">↶ −1</button>` : ''}
-            ${plan.overflow.length ? `<button type="button" class="fw-btn-warn" id="ft-defer-overflow" style="height:25px;padding:0 9px;font-size:10.5px" title="Перенести оставшиеся в очереди задачи на следующий рабочий день">➡ Перенести на завтра</button>` : ''}
-          </div>
-        </div>
-        ${renderPyramidTier('1 · Главная задача дня', getColorObj('main'), 'main', plan.tier1, 1, 'ft-pyr-row-1')}
-        ${renderPyramidTier('3 · Важные задачи', getColorObj('important'), 'important', plan.tier3, 3, 'ft-pyr-row-3', hasBlockedImportant ? 'Свободно (спуск сверху — по кнопке «+ Добавить ещё»)' : '')}
-        ${renderPyramidTier('5 · Простые дела', getColorObj('simple'), 'simple', plan.tier5, 5, 'ft-pyr-row-5', hasBlockedImportant ? 'Для простых дел (или «+ Добавить ещё»)' : '')}
-        ${extraTierHtml}
-      </div>
-    `;
-  }
-
-  function bindDragAndDrop() {
-    if (!bodyEl) return;
-    bodyEl.querySelectorAll('[data-drag-task]').forEach((card) => {
-      card.ondragstart = (e) => {
-        e.stopPropagation();
-        draggedTaskId = card.dataset.dragTask;
-        card.classList.add('is-dragging-card');
-        if (e.dataTransfer) { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', draggedTaskId); }
-      };
-      card.ondragend = () => {
-        draggedTaskId = null;
-        card.classList.remove('is-dragging-card');
-        bodyEl.querySelectorAll('.is-drop-target').forEach((z) => z.classList.remove('is-drop-target'));
-      };
-    });
-
-    bodyEl.querySelectorAll('[data-drop-ez]').forEach((zone) => {
-      zone.ondragover = (e) => { if (draggedTaskId) { e.preventDefault(); e.stopPropagation(); zone.classList.add('is-drop-target'); } };
-      zone.ondragleave = (e) => { if (!zone.contains(e.relatedTarget)) zone.classList.remove('is-drop-target'); };
-      zone.ondrop = (e) => {
-        if (!draggedTaskId) return;
-        e.preventDefault(); e.stopPropagation();
-        const tid = draggedTaskId; draggedTaskId = null;
-        zone.classList.remove('is-drop-target');
-        updateItem(tid, { eisenhower: zone.dataset.dropEz });
-      };
-    });
-
-    bodyEl.querySelectorAll('[data-drop-kb]').forEach((zone) => {
-      zone.ondragover = (e) => { if (draggedTaskId) { e.preventDefault(); e.stopPropagation(); zone.classList.add('is-drop-target'); } };
-      zone.ondragleave = (e) => { if (!zone.contains(e.relatedTarget)) zone.classList.remove('is-drop-target'); };
-      zone.ondrop = (e) => {
-        if (!draggedTaskId) return;
-        e.preventDefault(); e.stopPropagation();
-        const tid = draggedTaskId; draggedTaskId = null;
-        zone.classList.remove('is-drop-target');
-        updateItem(tid, { kanban: zone.dataset.dropKb });
-      };
-    });
-  }
-
-  function render() {
-    if (!bodyEl) return;
-    const prevInp = bodyEl.querySelector('#ft-thought-inp');
-    const hadFocus = document.activeElement === prevInp;
-    const thoughts = state.items.filter((x) => x.isThought);
-    const tasks = state.items.filter((x) => !x.isThought);
-
-    const views = [
-      ['stickers', `🗒 Стикеры (${tasks.length})`],
-      ['matrix', '⊞ Матрица'],
-      ['kanban', '📊 Канбан'],
-      ['focus', '🎯 1–3–5']
-    ];
-
-    bodyEl.innerHTML = `
-      <div class="ft-shell">
-        <div class="ft-park">
-          <div class="ft-search-row">
-            <span style="font-size:13px">💡</span>
-            <input type="text" class="ft-search-inp" id="ft-thought-inp" placeholder="Записать мысль и нажать Enter..." autocomplete="off">
-            <span style="font-size:10px;color:var(--muted)">${thoughts.length} в парковке</span>
-          </div>
-          ${thoughts.length ? `<div class="ft-thoughts">${thoughts.map((th) => `
-            <div class="ft-thought-chip" data-th-id="${th.id}" title="Нажмите, чтобы превратить в стикер">
-              <span>${esc(th.text)}</span>
-              <span class="ft-thought-del" data-del="${th.id}">✕</span>
-            </div>
-          `).join('')}</div>` : ''}
-        </div>
-
-        <div class="ft-tabs">
-          ${views.map(([vid, vlbl]) => `<button type="button" class="ft-tab ${state.view === vid ? 'active' : ''}" data-view="${vid}">${vlbl}</button>`).join('')}
-        </div>
-
-        <div class="ft-board">${renderViewContent(tasks)}</div>
-      </div>
-    `;
-
-    const inp = bodyEl.querySelector('#ft-thought-inp');
-    if (inp) {
-      inp.onkeydown = (e) => {
-        if (e.key === 'Enter' && inp.value.trim()) {
-          e.preventDefault();
-          addThought(inp.value);
-          bodyEl.querySelector('#ft-thought-inp')?.focus();
-        }
-      };
-      if (hadFocus) inp.focus();
-    }
-
-    bodyEl.querySelectorAll('[data-th-id]').forEach((el) => { el.onclick = () => openTaskWizard(el.dataset.thId); });
-    bodyEl.querySelectorAll('[data-del]').forEach((el) => { el.onclick = (e) => deleteItem(el.dataset.del, e); });
-    bodyEl.querySelectorAll('[data-view]').forEach((btn) => { btn.onclick = () => { state.view = btn.dataset.view; saveState(); render(); }; });
-    bodyEl.querySelectorAll('[data-edit]').forEach((btn) => { btn.onclick = () => openTaskWizard(btn.dataset.edit); });
-    bodyEl.querySelectorAll('[data-move]').forEach((btn) => {
-      btn.onclick = () => updateItem(btn.dataset.move, { kanban: btn.dataset.to }, { pyramidTier: btn.dataset.pyrTier || null });
-    });
-
-    bodyEl.querySelector('#ft-extra-tasks-btn')?.addEventListener('click', addOneExtraSlotToday);
-    bodyEl.querySelector('#ft-extra-reset-btn')?.addEventListener('click', removeOneExtraSlotToday);
-
-    bodyEl.querySelector('#ft-defer-overflow')?.addEventListener('click', () => {
-      const plan = computePyramidPlan(tasks);
-      deferOverflowToNextWorkday(plan.overflow.map((x) => x.id));
-    });
-
-    bindDragAndDrop();
-  }
-
-  window.FlowTasks = {
-    getTodayScheduleItems,
-    getState: () => structuredClone(state)
-  };
-
-  window.FlowWorkspace?.registerWidget({
-    id: 'tasks',
-    title: 'Задачи и Парковка мыслей',
-    defaultSpan: 3,
-    defaultVisible: true,
-    minHeight: 160,
-    mount(container) {
-      injectStyles();
-      bodyEl = container;
-      render();
-      if (!tickTimer) tickTimer = setInterval(checkTaskAlerts, 1000);
-    }
-  });
-})();
