@@ -52,16 +52,60 @@
 
   // Предзагрузка и декодирование PNG-стикеров в память браузера (1 раз при старте)
   const preloadedStickers = [];
+  const stickerDataUrls = {};
+  let stickersLoaded = false;
+
+  function cropPngTransparentMargins(img) {
+    const w = img.naturalWidth || 184;
+    const h = img.naturalHeight || 184;
+    const cv = document.createElement('canvas');
+    cv.width = w;
+    cv.height = h;
+    const ctx = cv.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(img, 0, 0);
+
+    const d = ctx.getImageData(0, 0, w, h).data;
+    let minX = w, minY = h, maxX = 0, maxY = 0;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        if (d[(y * w + x) * 4 + 3] > 25) {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+    if (maxX <= minX || maxY <= minY) return cv.toDataURL('image/png');
+
+    const cw = maxX - minX + 1;
+    const ch = maxY - minY + 1;
+    const out = document.createElement('canvas');
+    out.width = 368;
+    out.height = 368;
+    const octx = out.getContext('2d');
+    octx.imageSmoothingEnabled = true;
+    octx.imageSmoothingQuality = 'high';
+    octx.drawImage(cv, minX, minY, cw, ch, 0, 0, 368, 368);
+    return out.toDataURL('image/png');
+  }
+
   function preloadStickerAssets() {
-    if (preloadedStickers.length) return;
+    if (stickersLoaded) return;
+    stickersLoaded = true;
     COLORS.forEach((c) => {
       const img = new Image();
-      img.decoding = 'async';
+      img.crossOrigin = 'anonymous';
+      img.onload = () => {
+        try {
+          const cleanUrl = cropPngTransparentMargins(img);
+          stickerDataUrls[c.id] = cleanUrl;
+          bodyEl?.querySelectorAll(`.ft-stk-bg[data-stk-col="${c.id}"]`).forEach((el) => {
+            el.src = cleanUrl;
+          });
+        } catch (e) {}
+      };
       img.src = `${ASSETS_BASE}sticker-${c.id}.png`;
-      if (typeof img.decode === 'function') {
-        img.decode().catch(() => {});
-      }
-      preloadedStickers.push(img);
     });
   }
 
@@ -1397,7 +1441,7 @@
 
         return `
           <div class="ft-stk ${isDone ? 'is-done' : ''}">
-            <img class="ft-stk-bg" src="${ASSETS_BASE}sticker-${c.id}.png" decoding="async" alt="" />
+            <img class="ft-stk-bg" data-stk-col="${c.id}" src="${stickerDataUrls[c.id] || `${ASSETS_BASE}sticker-${c.id}.png`}" decoding="async" alt="" />
             <div class="ft-stk-body">
               <div class="ft-stk-txt">${esc(t.text)}</div>
               <div class="ft-stk-meta">
