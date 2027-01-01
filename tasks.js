@@ -488,26 +488,57 @@
     };
   }
 
-  function addOneExtraTaskToDailyPlan() {
+  function replaceOneDoneSlotInDailyPlan() {
     syncDailyPlanWithPriorities();
-    const usedIds = new Set([
+
+    const itemMap = new Map();
+    state.items.forEach((it) => {
+      if (!it.isThought && !it.archived) itemMap.set(it.id, it);
+    });
+
+    const boardIds = [
       ...state.dailyPlan.main,
       ...state.dailyPlan.important,
-      ...state.dailyPlan.simple,
-      ...state.dailyPlan.extra
-    ]);
-    const activePool = state.items.filter((t) => !t.isThought && !t.archived && t.kanban !== 'done' && !usedIds.has(t.id));
+      ...state.dailyPlan.simple
+    ];
+    const boardItems = boardIds.map((id) => itemMap.get(id)).filter(Boolean);
 
-    // Строго от простых к сложным: simple -> important -> main
-    const nextCand =
-      activePool.filter((t) => normalizeColorId(t.color) === 'simple').sort(compareTasksByTimePriority)[0] ||
-      activePool.filter((t) => normalizeColorId(t.color) === 'important').sort(compareTasksByTimePriority)[0] ||
-      activePool.filter((t) => normalizeColorId(t.color) === 'main').sort(compareTasksByTimePriority)[0];
+    // Разрешаем замену ТОЛЬКО если все текущие задачи в пирамиде 1-3-5 выполнены
+    if (!boardItems.length || !boardItems.every((t) => t.kanban === 'done')) return;
 
-    if (!nextCand) return;
-    state.dailyPlan.extra.push(nextCand.id);
-    saveState();
-    render();
+    const onBoardSet = new Set(boardIds);
+    const activeQueue = state.items
+      .filter((t) => !t.isThought && !t.archived && t.kanban !== 'done' && !onBoardSet.has(t.id))
+      .sort(compareTasksByTimePriority);
+
+    if (!activeQueue.length) return;
+
+    // Строго снизу вверх (от простых к сложным): simple -> important -> main
+    const tiersOrder = ['simple', 'important', 'main'];
+    for (const tierKey of tiersOrder) {
+      const nextTask = activeQueue.find((t) => normalizeColorId(t.color) === tierKey);
+      if (!nextTask) continue;
+
+      const tierIds = state.dailyPlan[tierKey] || [];
+      const doneIdx = tierIds.findIndex((id) => itemMap.get(id)?.kanban === 'done');
+      if (doneIdx === -1) continue;
+
+      const oldTask = itemMap.get(tierIds[doneIdx]);
+      if (oldTask) {
+        oldTask.archived = true;
+        oldTask.gridSlot = null;
+        if (!Array.isArray(oldTask.history)) oldTask.history = [];
+        oldTask.history.push({ status: 'done', at: Date.now(), note: 'Заменено новой задачей в 1–3–5' });
+      }
+
+      // Заменяем ровно одну ячейку на следующую задачу по приоритету
+      tierIds.splice(doneIdx, 1);
+      state.dailyPlan[tierKey] = tierIds;
+      syncDailyPlanWithPriorities();
+      saveState();
+      render();
+      return;
+    }
   }
 
   function computePyramidPlan() {
@@ -1937,8 +1968,9 @@
       </div>
     ` : '';
 
+    const totalDoneToday = allNonThoughts.filter((t) => t.kanban === 'done' && isSameDayTs(t.doneAt)).length;
     const addBtnTitle = plan.canAddMore
-      ? 'Добавить следующую задачу из очереди (от простых к сложным)'
+      ? 'Заменить 1 выполненную ячейку новой задачей из очереди (от простых к сложным)'
       : plan.hasUnfinishedOnBoard
         ? 'Сначала выполните все текущие задачи в блоках 1–3–5'
         : 'В очереди больше нет задач';
@@ -1948,17 +1980,15 @@
         ${renderPyramidTier('1 · Главная задача дня', getColorObj('main'), 'main', plan.tier1, 1, 'ft-pyr-row-1')}
         ${renderPyramidTier('3 · Важные задачи', getColorObj('important'), 'important', plan.tier3, 3, 'ft-pyr-row-3')}
         ${renderPyramidTier('5 · Простые дела', getColorObj('simple'), 'simple', plan.tier5, 5, 'ft-pyr-row-5')}
-        ${extraTierHtml}
         <div class="ft-pyr-toolbar" style="flex-wrap:wrap">
           <span>
-            🛡 Выполнено в плане: <strong>${plan.doneTodayCount}</strong>${plan.overflow.length ? ` · ⏳ В очереди: <strong>${plan.overflow.length}</strong>` : ''}
+            🛡 Выполнено за день: <strong>${totalDoneToday}</strong>${plan.overflow.length ? ` · ⏳ В очереди: <strong>${plan.overflow.length}</strong>` : ''}
           </span>
           <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
             <button type="button" class="fw-btn-prim" id="ft-extra-tasks-btn" style="height:25px;padding:0 10px;font-size:10.5px" ${plan.canAddMore ? '' : 'disabled'} title="${addBtnTitle}">
-              + Добавить задачи${plan.extraTier.length > 0 ? ` (+${plan.extraTier.length})` : ''}
+              + Добавить задачу
             </button>
             ${plan.overflow.length ? `<button type="button" class="fw-btn-warn" id="ft-defer-overflow" style="height:25px;padding:0 9px;font-size:10.5px" title="Перенести всю очередь на следующий рабочий день">➡ Очередь на завтра</button>` : ''}
-            ${doneTodayTasks.length ? `<button type="button" class="fw-btn-sec" id="ft-archive-now-btn" style="height:25px;padding:0 9px;font-size:10.5px" title="Отправить выполненные за сегодня задачи в архив сейчас">🗄 В архив (${doneTodayTasks.length})</button>` : ''}
           </div>
         </div>
         ${overflowQueueHtml}
@@ -2126,8 +2156,7 @@
       btn.onclick = () => deferTasksToNextWorkday([btn.dataset.deferOne]);
     });
 
-    bodyEl.querySelector('#ft-extra-tasks-btn')?.addEventListener('click', addOneExtraTaskToDailyPlan);
-    bodyEl.querySelector('#ft-archive-now-btn')?.addEventListener('click', archiveAllDoneNow);
+    bodyEl.querySelector('#ft-extra-tasks-btn')?.addEventListener('click', replaceOneDoneSlotInDailyPlan);
     bodyEl.querySelector('#ft-clear-archive')?.addEventListener('click', clearArchivedItems);
 
     bodyEl.querySelector('#ft-defer-overflow')?.addEventListener('click', () => {
