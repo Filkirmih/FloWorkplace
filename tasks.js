@@ -529,27 +529,128 @@
       .ft-board { flex: 1 1 0; min-height: 0; overflow-y: auto; overflow-x: hidden; padding-right: 2px; }
       .ft-empty { height: 100%; min-height: 70px; display: flex; align-items: center; justify-content: center; text-align: center; font-size: 11.5px; color: var(--muted); padding: 10px; }
 
-      .ft-stickers { display: grid; grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); gap: 6px; align-content: start; }
-      .ft-stk {
-        border-radius: 11px; padding: 6px 8px; border: 1px solid var(--brd);
-        display: flex; flex-direction: column; justify-content: space-between; gap: 4px; text-align: left;
+      /* Реалистичные бумажные канцелярские стикеры (Post-it) */
+      .ft-stickers {
+        display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+        gap: 14px 12px; padding: 8px 6px 14px; align-content: start;
       }
-      .ft-stk.is-done, .ft-kcard.is-done {
+      .ft-stk {
+        position: relative;
+        border-radius: 2px 2px 3px 3px;
+        padding: 20px 11px 9px;
+        border: none;
+        color: #1f242d;
+        display: flex; flex-direction: column; justify-content: space-between; gap: 6px;
+        text-align: left;
+        box-shadow: 0 3px 6px rgba(0, 0, 0, .34), inset 0 1px 0 rgba(255, 255, 255, .72);
+        background-image:
+          radial-gradient(rgba(0, 0, 0, .035) 1px, transparent 0),
+          linear-gradient(180deg, rgba(0, 0, 0, .075) 0px, rgba(0, 0, 0, .055) 15px, rgba(255, 255, 255, .38) 15px, rgba(255, 255, 255, .38) 16px, transparent 16px),
+          var(--stk-paper, linear-gradient(165deg, #fff5a8 0%, #f5df6e 100%));
+        background-size: 6px 6px, 100% 100%, 100% 100%;
+        transition: transform .18s cubic-bezier(.22, .68, 0, 1.2), box-shadow .18s ease, filter .18s ease;
+        transform-origin: 50% 8%;
+      }
+      .ft-stk:nth-child(4n+1) { transform: rotate(-1.15deg); }
+      .ft-stk:nth-child(4n+2) { transform: rotate(0.85deg); }
+      .ft-stk:nth-child(4n+3) { transform: rotate(-0.55deg); }
+      .ft-stk:nth-child(4n+4) { transform: rotate(1.1deg); }
+
+      /* Объёмные тени под слегка загнутыми нижними уголками бумаги */
+      .ft-stk::before, .ft-stk::after {
+        content: ""; position: absolute; bottom: 5px; width: 44%; height: 10px;
+        z-index: -1; box-shadow: 0 7px 9px rgba(0, 0, 0, .58);
+        transition: transform .18s ease, box-shadow .18s ease;
+      }
+      .ft-stk::before { left: 7px; transform: rotate(-2.8deg); }
+      .ft-stk::after { right: 7px; transform: rotate(2.8deg); }
+
+      .ft-stk:hover {
+        transform: translateY(-2px) rotate(0deg) scale(1.015);
+        box-shadow: 0 10px 20px rgba(0, 0, 0, .48), inset 0 1px 0 rgba(255, 255, 255, .85);
+        z-index: 4;
+      }
+      .ft-stk:hover::before { transform: rotate(-4deg) translateY(2px); }
+      .ft-stk:hover::after { transform: rotate(4deg) translateY(2px); }
+
+      /* 3 цвета бумаги: Розовый (Главная), Жёлтый (Важная), Голубой (Простая) */
+      .ft-stk.paper-main {
+        --stk-paper: linear-gradient(165deg, #ffd4d9 0%, #f5b4bc 100%);
+        color: #361016;
+      }
+      .ft-stk.paper-important {
+        --stk-paper: linear-gradient(165deg, #fff5a8 0%, #f4de6c 100%);
+        color: #2b2206;
+      }
+      .ft-stk.paper-simple {
+        --stk-paper: linear-gradient(165deg, #cceeff 0%, #a9dcf7 100%);
+        color: #0b2538;
+      }
+
+      /* Выполненный стикер (выцветшая примятая бумага) */
+      .ft-stk.is-done {
+        opacity: .72;
+        filter: grayscale(.55) brightness(.92);
+        box-shadow: 0 1px 3px rgba(0, 0, 0, .28), inset 0 1px 0 rgba(255, 255, 255, .45);
+      }
+      .ft-stk.is-done::before, .ft-stk.is-done::after { box-shadow: 0 3px 4px rgba(0, 0, 0, .32); }
+      .ft-stk.is-done .ft-stk-txt { text-decoration: line-through; opacity: .72; }
+
+      .ft-stk-txt {
+        font-size: 12px; font-weight: 700; color: inherit;
+        line-height: 1.32; word-break: break-word;
+      }
+      .ft-stk-meta {
+        display: flex; flex-wrap: wrap; gap: 3px; align-items: center;
+        font-size: 9.5px; color: rgba(20, 24, 31, .78);
+      }
+      .ft-stk .ft-pill {
+        padding: 1px 5px; border-radius: 3px;
+        background: rgba(255, 255, 255, .46);
+        border: 1px solid rgba(0, 0, 0, .14);
+        color: rgba(18, 22, 28, .88);
+        font-weight: 600; line-height: 1.25;
+      }
+      .ft-stk .ft-hist-badge {
+        display: inline-block; font-size: 9px;
+        color: rgba(20, 24, 31, .76);
+        background: rgba(0, 0, 0, .06);
+        padding: 1px 5px; border-radius: 3px;
+        border: 1px dashed rgba(0, 0, 0, .18);
+        cursor: help;
+      }
+      .ft-stk .ft-hist-badge.is-rework {
+        color: #7c2d12; background: rgba(217, 119, 6, .16); border-color: rgba(180, 83, 9, .35);
+      }
+      .ft-stk-acts {
+        display: flex; align-items: center; justify-content: space-between; gap: 3px;
+        border-top: 1px dashed rgba(0, 0, 0, .18); padding-top: 5px; flex-wrap: wrap;
+      }
+      .ft-stk .ft-mini-act {
+        height: 20px; padding: 0 6px; font-size: 9.5px; font-weight: 700; border-radius: 4px;
+        background: rgba(255, 255, 255, .52); border: 1px solid rgba(0, 0, 0, .18);
+        color: #18202c; white-space: nowrap;
+        box-shadow: 0 1px 1px rgba(0, 0, 0, .08);
+      }
+      .ft-stk .ft-mini-act:hover { background: rgba(255, 255, 255, .85); }
+      .ft-stk .ft-mini-act.prim { background: rgba(37, 99, 235, .16); border-color: rgba(37, 99, 235, .42); color: #1e3a8a; }
+      .ft-stk .ft-mini-act.warn { background: rgba(217, 119, 6, .18); border-color: rgba(217, 119, 6, .45); color: #78350f; }
+      .ft-stk .ft-mini-act.rest { background: rgba(22, 163, 74, .2); border-color: rgba(22, 163, 74, .45); color: #14532d; }
+
+      /* Общие стили для Канбана, Матрицы и Пирамиды (остаются тёмными стеклянными) */
+      .ft-kcard.is-done {
         opacity: .56;
         background: rgba(255, 255, 255, .035) !important;
         border-color: rgba(255, 255, 255, .14) !important;
         filter: grayscale(.85);
       }
-      .ft-stk.is-done .ft-stk-txt, .ft-kcard.is-done .ft-kcard-title { text-decoration: line-through; color: var(--muted); }
-      .ft-stk-txt { font-size: 11.5px; font-weight: 600; color: var(--text); line-height: 1.28; word-break: break-word; }
-      .ft-stk-meta { display: flex; flex-wrap: wrap; gap: 3px; align-items: center; font-size: 9.5px; color: var(--muted); }
+      .ft-kcard.is-done .ft-kcard-title { text-decoration: line-through; color: var(--muted); }
       .ft-pill { padding: 1px 5px; border-radius: 5px; background: rgba(0, 0, 0, .36); border: 1px solid rgba(255, 255, 255, .08); line-height: 1.25; }
       .ft-hist-badge {
         display: inline-block; font-size: 9.5px; color: #b8c2d4; background: rgba(0, 0, 0, .28);
         padding: 1px 5px; border-radius: 5px; border: 1px solid rgba(255, 255, 255, .07); cursor: help;
       }
       .ft-hist-badge.is-rework { color: #fde68a; border-color: rgba(229, 192, 91, .35); }
-      .ft-stk-acts { display: flex; align-items: center; justify-content: space-between; gap: 3px; border-top: 1px solid rgba(255, 255, 255, .07); padding-top: 4px; flex-wrap: wrap; }
       .ft-mini-act {
         height: 20px; padding: 0 5px; font-size: 9.5px; font-weight: 600; border-radius: 5px;
         background: rgba(255, 255, 255, .08); border: 1px solid rgba(255, 255, 255, .12); color: var(--text);
