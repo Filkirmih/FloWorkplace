@@ -757,16 +757,12 @@
         transition: background .16s ease, border-color .16s ease, box-shadow .16s ease;
       }
       .fw-widget[data-widget-id="tasks"] .ft-stk-slot.is-empty {
-        border: 1px dashed rgba(255, 255, 255, .10);
-        background: rgba(10, 14, 22, .22);
-      }
-      .fw-widget[data-widget-id="tasks"] .ft-stk-slot.is-empty:hover {
-        border-color: rgba(91, 155, 213, .42);
-        background: rgba(91, 155, 213, .08);
+        border: 1px dashed transparent;
+        background: transparent;
       }
       .fw-widget[data-widget-id="tasks"].is-dragging-sticker .ft-stk-slot.is-empty {
-        border-color: rgba(91, 155, 213, .55);
-        background: rgba(91, 155, 213, .11);
+        border-color: rgba(91, 155, 213, .48);
+        background: rgba(91, 155, 213, .09);
       }
       .fw-widget[data-widget-id="tasks"] .ft-stk-slot.is-slot-over {
         background: rgba(104, 184, 142, .20) !important;
