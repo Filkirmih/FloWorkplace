@@ -9,24 +9,25 @@
   const STORAGE_KEY = 'flow_tasks_hub_v1';
 
   // 3 типа задач: Красный (Главная), Жёлтый (Важная), Бирюзовый/Лазурный (Простая — не путается с зелёным «Готово»)
+  // 3 типа задач: Красный (Главная), Оранжевый (Важная), Синий (Простая)
   const COLORS = [
     {
       id: 'main',
       label: 'Главная',
       sub: 'Критический фокус',
-      hex: '#e06c75',
-      rgb: '224, 108, 117',
-      bg: 'rgba(224, 108, 117, .17)',
-      brd: 'rgba(224, 108, 117, .55)'
+      hex: '#ef4444',
+      rgb: '239, 68, 68',
+      bg: 'rgba(239, 68, 68, .18)',
+      brd: 'rgba(239, 68, 68, .56)'
     },
     {
       id: 'important',
       label: 'Важная',
       sub: 'Значимый результат',
-      hex: '#e5c05b',
-      rgb: '229, 192, 91',
-      bg: 'rgba(229, 192, 91, .17)',
-      brd: 'rgba(229, 192, 91, .55)'
+      hex: '#fb923c',
+      rgb: '251, 146, 60',
+      bg: 'rgba(251, 146, 60, .18)',
+      brd: 'rgba(251, 146, 60, .56)'
     },
     {
       id: 'simple',
@@ -34,8 +35,8 @@
       sub: 'Текущие и быстрые дела',
       hex: '#38bdf8',
       rgb: '56, 189, 248',
-      bg: 'rgba(56, 189, 248, .16)',
-      brd: 'rgba(56, 189, 248, .52)'
+      bg: 'rgba(56, 189, 248, .17)',
+      brd: 'rgba(56, 189, 248, .54)'
     }
   ];
 
@@ -529,115 +530,139 @@
       .ft-board { flex: 1 1 0; min-height: 0; overflow-y: auto; overflow-x: hidden; padding-right: 2px; }
       .ft-empty { height: 100%; min-height: 70px; display: flex; align-items: center; justify-content: center; text-align: center; font-size: 11.5px; color: var(--muted); padding: 10px; }
 
-      /* Реалистичные бумажные канцелярские стикеры (Post-it) */
+      /* Фотореалистичные канцелярские стикеры с кнопкой (PNG-подложки) */
       .ft-stickers {
-        display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
-        gap: 14px 12px; padding: 8px 6px 14px; align-content: start;
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
+        gap: 14px 12px;
+        padding: 6px 4px 12px;
+        align-content: start;
       }
       .ft-stk {
         position: relative;
-        border-radius: 2px 2px 3px 3px;
-        padding: 20px 11px 9px;
-        border: none;
-        color: #1f242d;
-        display: flex; flex-direction: column; justify-content: space-between; gap: 6px;
+        min-height: 178px;
+        padding: 35px 17px 17px 25px;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        gap: 6px;
         text-align: left;
-        box-shadow: 0 3px 6px rgba(0, 0, 0, .34), inset 0 1px 0 rgba(255, 255, 255, .72);
-        background-image:
-          radial-gradient(rgba(0, 0, 0, .035) 1px, transparent 0),
-          linear-gradient(180deg, rgba(0, 0, 0, .075) 0px, rgba(0, 0, 0, .055) 15px, rgba(255, 255, 255, .38) 15px, rgba(255, 255, 255, .38) 16px, transparent 16px),
-          var(--stk-paper, linear-gradient(165deg, #fff5a8 0%, #f5df6e 100%));
-        background-size: 6px 6px, 100% 100%, 100% 100%;
-        transition: transform .18s cubic-bezier(.22, .68, 0, 1.2), box-shadow .18s ease, filter .18s ease;
-        transform-origin: 50% 8%;
       }
-      .ft-stk:nth-child(4n+1) { transform: rotate(-1.15deg); }
-      .ft-stk:nth-child(4n+2) { transform: rotate(0.85deg); }
-      .ft-stk:nth-child(4n+3) { transform: rotate(-0.55deg); }
-      .ft-stk:nth-child(4n+4) { transform: rotate(1.1deg); }
-
-      /* Объёмные тени под слегка загнутыми нижними уголками бумаги */
-      .ft-stk::before, .ft-stk::after {
-        content: ""; position: absolute; bottom: 5px; width: 44%; height: 10px;
-        z-index: -1; box-shadow: 0 7px 9px rgba(0, 0, 0, .58);
-        transition: transform .18s ease, box-shadow .18s ease;
+      .ft-stk-bg {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        object-fit: fill;
+        pointer-events: none;
+        z-index: 0;
+        transform-origin: 54% 12%;
+        will-change: transform;
+        filter: drop-shadow(0 12px 16px rgba(0, 0, 0, .58)) drop-shadow(0 3px 5px rgba(0, 0, 0, .38));
+        transition: transform .35s cubic-bezier(.22, .68, 0, 1.2), filter .28s ease;
       }
-      .ft-stk::before { left: 7px; transform: rotate(-2.8deg); }
-      .ft-stk::after { right: 7px; transform: rotate(2.8deg); }
-
-      .ft-stk:hover {
-        transform: translateY(-2px) rotate(0deg) scale(1.015);
-        box-shadow: 0 10px 20px rgba(0, 0, 0, .48), inset 0 1px 0 rgba(255, 255, 255, .85);
-        z-index: 4;
+      .ft-stk:hover .ft-stk-bg {
+        transform: rotate(1.15deg);
+        filter: drop-shadow(0 16px 20px rgba(0, 0, 0, .68)) drop-shadow(0 5px 8px rgba(0, 0, 0, .42));
       }
-      .ft-stk:hover::before { transform: rotate(-4deg) translateY(2px); }
-      .ft-stk:hover::after { transform: rotate(4deg) translateY(2px); }
-
-      /* 3 цвета бумаги: Розовый (Главная), Жёлтый (Важная), Голубой (Простая) */
-      .ft-stk.paper-main {
-        --stk-paper: linear-gradient(165deg, #ffd4d9 0%, #f5b4bc 100%);
-        color: #361016;
-      }
-      .ft-stk.paper-important {
-        --stk-paper: linear-gradient(165deg, #fff5a8 0%, #f4de6c 100%);
-        color: #2b2206;
-      }
-      .ft-stk.paper-simple {
-        --stk-paper: linear-gradient(165deg, #cceeff 0%, #a9dcf7 100%);
-        color: #0b2538;
+      .ft-stk.is-done .ft-stk-bg {
+        opacity: .68;
+        filter: grayscale(.75) brightness(.85) drop-shadow(0 6px 8px rgba(0, 0, 0, .4));
       }
 
-      /* Выполненный стикер (выцветшая примятая бумага) */
-      .ft-stk.is-done {
-        opacity: .72;
-        filter: grayscale(.55) brightness(.92);
-        box-shadow: 0 1px 3px rgba(0, 0, 0, .28), inset 0 1px 0 rgba(255, 255, 255, .45);
+      /* Изолированная геометрия текста и кнопок (ни один пиксель не плывёт при качании бумаги) */
+      .ft-stk-body, .ft-stk-acts {
+        position: relative;
+        z-index: 2;
+        contain: layout style;
       }
-      .ft-stk.is-done::before, .ft-stk.is-done::after { box-shadow: 0 3px 4px rgba(0, 0, 0, .32); }
-      .ft-stk.is-done .ft-stk-txt { text-decoration: line-through; opacity: .72; }
-
       .ft-stk-txt {
-        font-size: 12px; font-weight: 700; color: inherit;
-        line-height: 1.32; word-break: break-word;
+        font-size: 11.5px;
+        font-weight: 700;
+        line-height: 1.26;
+        word-break: break-word;
+        color: #ffffff;
+        text-shadow: 0 1px 2px rgba(0, 0, 0, .52);
+      }
+      .ft-stk.is-done .ft-stk-txt {
+        text-decoration: line-through;
+        opacity: .78;
       }
       .ft-stk-meta {
-        display: flex; flex-wrap: wrap; gap: 3px; align-items: center;
-        font-size: 9.5px; color: rgba(20, 24, 31, .78);
+        display: flex;
+        flex-wrap: wrap;
+        gap: 3px;
+        align-items: center;
+        margin-top: 5px;
       }
       .ft-stk .ft-pill {
-        padding: 1px 5px; border-radius: 3px;
-        background: rgba(255, 255, 255, .46);
-        border: 1px solid rgba(0, 0, 0, .14);
-        color: rgba(18, 22, 28, .88);
-        font-weight: 600; line-height: 1.25;
+        font-size: 8.8px;
+        font-weight: 700;
+        padding: 1px 4px;
+        border-radius: 3px;
+        background: rgba(255, 255, 255, .92);
+        border: 1px solid rgba(0, 0, 0, .2);
+        color: #121720;
+        line-height: 1.2;
+        box-shadow: 0 1px 2px rgba(0, 0, 0, .14);
+        transition: background .2s ease, box-shadow .22s ease;
+      }
+      .ft-stk:hover .ft-pill {
+        background: #ffffff;
+        box-shadow: 0 3px 6px rgba(0, 0, 0, .28), 0 1px 2px rgba(0, 0, 0, .18);
       }
       .ft-stk .ft-hist-badge {
-        display: inline-block; font-size: 9px;
-        color: rgba(20, 24, 31, .76);
-        background: rgba(0, 0, 0, .06);
-        padding: 1px 5px; border-radius: 3px;
-        border: 1px dashed rgba(0, 0, 0, .18);
+        display: inline-block;
+        font-size: 8.5px;
+        font-weight: 600;
+        color: #ffffff;
+        background: rgba(0, 0, 0, .26);
+        padding: 1px 4px;
+        border-radius: 3px;
+        border: 1px dashed rgba(255, 255, 255, .36);
+        margin-top: 3px;
         cursor: help;
       }
       .ft-stk .ft-hist-badge.is-rework {
-        color: #7c2d12; background: rgba(217, 119, 6, .16); border-color: rgba(180, 83, 9, .35);
+        background: rgba(180, 83, 9, .65);
+        border-color: rgba(253, 230, 138, .6);
       }
+
+      /* Кнопки собраны справа внизу, чтобы не перекрывать загнутый левый нижний уголок */
       .ft-stk-acts {
-        display: flex; align-items: center; justify-content: space-between; gap: 3px;
-        border-top: 1px dashed rgba(0, 0, 0, .18); padding-top: 5px; flex-wrap: wrap;
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 3px;
+        padding-top: 4px;
+        margin-left: 32px;
+        border-top: 1px dashed rgba(255, 255, 255, .44);
+        flex-wrap: wrap;
       }
       .ft-stk .ft-mini-act {
-        height: 20px; padding: 0 6px; font-size: 9.5px; font-weight: 700; border-radius: 4px;
-        background: rgba(255, 255, 255, .52); border: 1px solid rgba(0, 0, 0, .18);
-        color: #18202c; white-space: nowrap;
-        box-shadow: 0 1px 1px rgba(0, 0, 0, .08);
+        height: 18px;
+        padding: 0 5px;
+        font-size: 9px;
+        font-weight: 700;
+        border-radius: 4px;
+        background: rgba(255, 255, 255, .92);
+        border: 1px solid rgba(0, 0, 0, .24);
+        color: #12161f;
+        line-height: 1;
+        white-space: nowrap;
+        box-shadow: 0 1px 2px rgba(0, 0, 0, .16);
+        transition: background .18s ease, box-shadow .22s ease;
       }
-      .ft-stk .ft-mini-act:hover { background: rgba(255, 255, 255, .85); }
-      .ft-stk .ft-mini-act.prim { background: rgba(37, 99, 235, .16); border-color: rgba(37, 99, 235, .42); color: #1e3a8a; }
-      .ft-stk .ft-mini-act.warn { background: rgba(217, 119, 6, .18); border-color: rgba(217, 119, 6, .45); color: #78350f; }
-      .ft-stk .ft-mini-act.rest { background: rgba(22, 163, 74, .2); border-color: rgba(22, 163, 74, .45); color: #14532d; }
+      .ft-stk:hover .ft-mini-act {
+        background: #ffffff;
+        box-shadow: 0 3px 6px rgba(0, 0, 0, .30), 0 1px 2px rgba(0, 0, 0, .18);
+      }
+      .ft-stk .ft-mini-act:hover {
+        background: #eef5fc;
+        box-shadow: 0 4px 8px rgba(0, 0, 0, .36), 0 1px 3px rgba(0, 0, 0, .22);
+      }
 
-      /* Общие стили для Канбана, Матрицы и Пирамиды (остаются тёмными стеклянными) */
+      /* Общие стили для Канбана, Матрицы и Пирамиды (тёмные стеклянные карточки) */
       .ft-kcard.is-done {
         opacity: .56;
         background: rgba(255, 255, 255, .035) !important;
@@ -1357,23 +1382,38 @@
         const isDone = t.kanban === 'done';
         const showCd = t.dueAt && (t.alertMode === 'end' || t.alertMode === 'both') && !isDone;
         const timingLbl = fmtTaskTiming(t);
+
+        let quickBtnHtml = '';
+        if (t.kanban === 'plan') {
+          quickBtnHtml = `<button type="button" class="ft-mini-act" data-move="${t.id}" data-to="work" title="В работу">⚡</button>`;
+        } else if (t.kanban === 'work') {
+          quickBtnHtml = `<button type="button" class="ft-mini-act" data-move="${t.id}" data-to="review" title="На согласование">💬</button>
+                          <button type="button" class="ft-mini-act" data-move="${t.id}" data-to="done" title="Готово">✓</button>`;
+        } else if (t.kanban === 'review') {
+          quickBtnHtml = `<button type="button" class="ft-mini-act" data-move="${t.id}" data-to="work" title="Вернуть в работу">←</button>
+                          <button type="button" class="ft-mini-act" data-move="${t.id}" data-to="done" title="Готово">✓</button>`;
+        } else {
+          quickBtnHtml = `<button type="button" class="ft-mini-act" data-move="${t.id}" data-to="work" title="Вернуть в работу">↺</button>`;
+        }
+
         return `
-          <div class="ft-stk paper-${c.id} ${isDone ? 'is-done' : ''}">
-            <div class="ft-stk-txt">${esc(t.text)}</div>
-            <div class="ft-stk-meta">
-              <span class="ft-pill">${c.label}</span>
-              <span class="ft-pill">${q?.title || ''}</span>
-              <span class="ft-pill">${k?.label || ''}</span>
-              ${timingLbl ? `<span class="ft-pill">${timingLbl}</span>` : ''}
-              ${showCd ? `<span class="ft-pill" data-cd-id="${t.id}">⏳ ${fmtCountdown(t.dueAt)}</span>` : ''}
-            </div>
-            ${getHistoryBadgeHtml(t)}
-            <div class="ft-stk-acts">
-              <div style="display:flex;gap:3px;flex-wrap:wrap">${renderKanbanQuickBtns(t)}</div>
-              <div style="display:flex;gap:3px">
-                <button type="button" class="ft-mini-act" data-edit="${t.id}" title="Настроить">⚙</button>
-                <button type="button" class="ft-mini-act" data-del="${t.id}" title="Удалить">✕</button>
+          <div class="ft-stk ${isDone ? 'is-done' : ''}">
+            <img class="ft-stk-bg" src="./sticker-${c.id}.png" alt="" />
+            <div class="ft-stk-body">
+              <div class="ft-stk-txt">${esc(t.text)}</div>
+              <div class="ft-stk-meta">
+                <span class="ft-pill">${c.label}</span>
+                <span class="ft-pill">${q?.title || ''}</span>
+                <span class="ft-pill">${k?.label || ''}</span>
+                ${timingLbl ? `<span class="ft-pill">${timingLbl}</span>` : ''}
+                ${showCd ? `<span class="ft-pill" data-cd-id="${t.id}">⏳ ${fmtCountdown(t.dueAt)}</span>` : ''}
               </div>
+              ${getHistoryBadgeHtml(t)}
+            </div>
+            <div class="ft-stk-acts">
+              ${quickBtnHtml}
+              <button type="button" class="ft-mini-act" data-edit="${t.id}" title="Настроить">⚙</button>
+              <button type="button" class="ft-mini-act" data-del="${t.id}" title="Удалить">✕</button>
             </div>
           </div>
         `;
