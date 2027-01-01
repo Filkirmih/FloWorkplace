@@ -602,7 +602,7 @@
         justify-content: space-between !important;
         gap: 4px !important;
         text-align: left !important;
-        overflow: hidden !important;
+        overflow: visible !important;
         background: transparent !important;
         border: none !important;
         box-shadow: none !important;
@@ -1560,15 +1560,44 @@
       </div>
     ` : '';
 
-    const queueInfoHtml = plan.overflow.length
-      ? ` · <span style="color:#fde68a">⏳ В очереди (${plan.overflow.length}): ${plan.overflow.slice(0, 2).map((x) => `«${esc(x.text)}»`).join(', ')}${plan.overflow.length > 2 ? '…' : ''}</span>`
-      : '';
+    const renderOverflowPreviewCard = (t) => {
+      const c = getColorObj(t.color);
+      const q = QUADRANTS.find((x) => x.id === t.eisenhower);
+      const kObj = KANBAN_COLS.find((x) => x.id === t.kanban);
+      const timingLbl = fmtTaskTiming(t);
+      const showCd = t.dueAt && (t.alertMode === 'end' || t.alertMode === 'both') && t.kanban !== 'done';
+
+      return `
+        <div class="ft-kcard" style="background:${c.bg};border-color:${c.brd};cursor:default">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:6px">
+            <div class="ft-kcard-title" style="font-weight:600;color:var(--text);line-height:1.3;word-break:break-word">${esc(t.text)}</div>
+            <span class="ft-pill" style="color:${c.hex};border-color:${c.brd};flex-shrink:0">${c.label}</span>
+          </div>
+          <div class="ft-stk-meta">
+            ${q ? `<span class="ft-pill">${q.title}</span>` : ''}
+            ${kObj ? `<span class="ft-pill">${kObj.label}</span>` : ''}
+            ${timingLbl ? `<span class="ft-pill">${timingLbl}</span>` : ''}
+            ${showCd ? `<span class="ft-pill" data-cd-id="${t.id}">⏳ ${fmtCountdown(t.dueAt)}</span>` : ''}
+          </div>
+          ${getHistoryBadgeHtml(t)}
+        </div>
+      `;
+    };
+    const overflowQueueHtml = plan.overflow.length ? `
+      <div class="ft-pyr-tier" style="border-color:rgba(229, 192, 91, .45);background:rgba(229, 192, 91, .05)">
+        <div class="ft-pyr-hdr" style="color:#fde68a">
+          <span>⏳ Задачи в очереди (можно добавить в план или перенести на завтра)</span>
+          <span>${plan.overflow.length} шт.</span>
+        </div>
+        <div class="ft-pyr-row-3">${plan.overflow.map(renderOverflowPreviewCard).join('')}</div>
+      </div>
+    ` : '';
 
     return `
       <div class="ft-pyramid">
         <div class="ft-pyr-toolbar" style="flex-wrap:wrap">
           <span>
-            🛡 Выполнено: <strong>${plan.doneTodayCount}</strong>${plan.extraAddedCount > 0 ? ` · Доп. слотов: <strong>+${plan.extraAddedCount}</strong>` : ''}${queueInfoHtml}
+            🛡 Выполнено: <strong>${plan.doneTodayCount}</strong>${plan.extraAddedCount > 0 ? ` · Доп. слотов: <strong>+${plan.extraAddedCount}</strong>` : ''}${plan.overflow.length ? ` · ⏳ В очереди: <strong>${plan.overflow.length}</strong>` : ''}
           </span>
           <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
             <button type="button" class="fw-btn-prim" id="ft-extra-tasks-btn" style="height:25px;padding:0 10px;font-size:10.5px">
@@ -1578,6 +1607,7 @@
             ${plan.overflow.length ? `<button type="button" class="fw-btn-warn" id="ft-defer-overflow" style="height:25px;padding:0 9px;font-size:10.5px" title="Перенести оставшиеся в очереди задачи на следующий рабочий день">➡ Перенести на завтра</button>` : ''}
           </div>
         </div>
+        ${overflowQueueHtml}
         ${renderPyramidTier('1 · Главная задача дня', getColorObj('main'), 'main', plan.tier1, 1, 'ft-pyr-row-1')}
         ${renderPyramidTier('3 · Важные задачи', getColorObj('important'), 'important', plan.tier3, 3, 'ft-pyr-row-3', hasBlockedImportant ? 'Свободно (спуск сверху — по кнопке «+ Добавить ещё»)' : '')}
         ${renderPyramidTier('5 · Простые дела', getColorObj('simple'), 'simple', plan.tier5, 5, 'ft-pyr-row-5', hasBlockedImportant ? 'Для простых дел (или «+ Добавить ещё»)' : '')}
