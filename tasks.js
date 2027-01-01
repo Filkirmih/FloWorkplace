@@ -1,5 +1,5 @@
 /**
- * Универсальный модуль задач Flow Workplace (tasks.js) — Часть 1/2
+ * Универсальный модуль задач Flow Workplace (tasks.js) — Часть 1/3
  * Парковка мыслей -> 3 сектора важности (Главная / Важная / Простая) с раскрывающимися при наведении кольцами времени
  * -> Умная дата и время (рабочие часы / 24ч) -> Матрица + Канбан (DnD + история) -> Пирамида 1–3–5 с пошаговым добором.
  */
@@ -50,10 +50,10 @@
     mint: 'simple'
   };
 
-  // Предзагрузка и декодирование PNG-стикеров один раз в память браузера
-  const preloadedStickerImgs = [];
+  // Предзагрузка и декодирование PNG-стикеров в память браузера (1 раз при старте)
+  const preloadedStickers = [];
   function preloadStickerAssets() {
-    if (preloadedStickerImgs.length) return;
+    if (preloadedStickers.length) return;
     COLORS.forEach((c) => {
       const img = new Image();
       img.decoding = 'async';
@@ -61,7 +61,7 @@
       if (typeof img.decode === 'function') {
         img.decode().catch(() => {});
       }
-      preloadedStickerImgs.push(img);
+      preloadedStickers.push(img);
     });
   }
 
@@ -263,7 +263,6 @@
     }
     return hours.length >= 2 ? hours : [9, 10, 11, 12, 13, 14, 15, 16, 17, 18];
   }
-
   function calcSmartDatePreset(presetKey) {
     const { startH, startM, workDays } = getWorkScheduleCfg();
     const base = new Date();
@@ -432,7 +431,7 @@
       doneTodayCount: doneToday.length
     };
   }
-  // --- Часть 2/3: История, стили (жёсткая геометрия PNG) и оповещения ---
+
   function buildHistoryEntry(statusId, prevStatusId) {
     const label = KANBAN_COLS.find((c) => c.id === statusId)?.label || statusId;
     const isRework = prevStatusId === 'review' && statusId === 'work';
@@ -494,7 +493,6 @@
       'Z'
     ].join(' ');
   }
-
   function injectStyles() {
     if (document.getElementById('fw-tasks-styles')) return;
     const st = document.createElement('style');
@@ -539,7 +537,7 @@
       .ft-board { flex: 1 1 0; min-height: 0; overflow-y: auto; overflow-x: hidden; padding-right: 2px; }
       .ft-empty { height: 100%; min-height: 70px; display: flex; align-items: center; justify-content: center; text-align: center; font-size: 11.5px; color: var(--muted); padding: 10px; }
 
-      /* Жёсткая геометрия PNG-стикеров 184x184 без сжатия и вылезания плашек */
+      /* Эталонная вёрстка стикеров 1-в-1 из пробника */
       .fw-widget[data-widget-id="tasks"] .ft-stickers {
         display: grid !important;
         grid-template-columns: repeat(auto-fill, 184px) !important;
@@ -550,78 +548,51 @@
       }
       .fw-widget[data-widget-id="tasks"] .ft-stk {
         position: relative !important;
-        box-sizing: border-box !important;
         width: 184px !important;
-        min-width: 184px !important;
-        max-width: 184px !important;
-        height: 184px !important;
         min-height: 184px !important;
-        max-height: 184px !important;
-        aspect-ratio: 1 / 1 !important;
-        padding: 36px 16px 15px 22px !important;
+        padding: 36px 18px 18px 26px !important;
         display: flex !important;
         flex-direction: column !important;
         justify-content: space-between !important;
-        gap: 4px !important;
+        gap: 6px !important;
         text-align: left !important;
-        overflow: hidden !important;
       }
       .fw-widget[data-widget-id="tasks"] .ft-stk-bg {
         position: absolute !important;
         inset: 0 !important;
-        width: 184px !important;
-        height: 184px !important;
-        min-width: 184px !important;
-        max-width: 184px !important;
-        min-height: 184px !important;
-        max-height: 184px !important;
-        background-position: center center !important;
-        background-size: 184px 184px !important;
-        background-repeat: no-repeat !important;
+        width: 100% !important;
+        height: 100% !important;
+        object-fit: fill !important;
         margin: 0 !important;
         padding: 0 !important;
         pointer-events: none !important;
         z-index: 0 !important;
         transform-origin: 54% 12% !important;
-        filter: drop-shadow(0 8px 10px rgba(0, 0, 0, .48)) !important;
-        transition: transform .28s ease !important;
-      }
-      .fw-widget[data-widget-id="tasks"] .ft-stk-bg.is-color-main {
-        background-image: url('${ASSETS_BASE}sticker-main.png') !important;
-      }
-      .fw-widget[data-widget-id="tasks"] .ft-stk-bg.is-color-important {
-        background-image: url('${ASSETS_BASE}sticker-important.png') !important;
-      }
-      .fw-widget[data-widget-id="tasks"] .ft-stk-bg.is-color-simple {
-        background-image: url('${ASSETS_BASE}sticker-simple.png') !important;
+        will-change: transform !important;
+        filter: drop-shadow(0 14px 18px rgba(0, 0, 0, .62)) drop-shadow(0 4px 6px rgba(0, 0, 0, .42)) !important;
+        transition: transform .35s cubic-bezier(.22, .68, 0, 1.2), filter .28s ease !important;
       }
       .fw-widget[data-widget-id="tasks"] .ft-stk:hover .ft-stk-bg {
         transform: rotate(1.15deg) !important;
+        filter: drop-shadow(0 18px 22px rgba(0, 0, 0, .72)) drop-shadow(0 6px 9px rgba(0, 0, 0, .45)) !important;
       }
       .ft-stk.is-done .ft-stk-bg {
         opacity: .68;
         filter: grayscale(.75) brightness(.85) drop-shadow(0 6px 8px rgba(0, 0, 0, .4));
       }
 
-      .ft-stk-body {
+      .ft-stk-body, .ft-stk-acts {
         position: relative;
         z-index: 2;
-        flex: 1 1 auto;
-        min-width: 0;
-        max-width: 100%;
-        min-height: 0;
-        overflow-y: auto;
-        overflow-x: hidden;
-        padding-right: 2px;
+        contain: layout style;
       }
       .ft-stk-txt {
-        font-size: 11px;
+        font-size: 11.5px;
         font-weight: 700;
-        line-height: 1.24;
+        line-height: 1.26;
         word-break: break-word;
-        overflow-wrap: anywhere;
         color: #ffffff;
-        text-shadow: 0 1px 2px rgba(0, 0, 0, .58);
+        text-shadow: 0 1px 2px rgba(0, 0, 0, .52);
       }
       .ft-stk.is-done .ft-stk-txt {
         text-decoration: line-through;
@@ -632,11 +603,10 @@
         flex-wrap: wrap;
         gap: 3px;
         align-items: center;
-        margin-top: 4px;
-        max-width: 100%;
+        margin-top: 5px;
       }
       .ft-stk .ft-pill {
-        font-size: 8.5px;
+        font-size: 8.8px;
         font-weight: 700;
         padding: 1px 4px;
         border-radius: 3px;
@@ -644,49 +614,39 @@
         border: 1px solid rgba(0, 0, 0, .2);
         color: #121720;
         line-height: 1.2;
-        max-width: 100%;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
         box-shadow: 0 1px 2px rgba(0, 0, 0, .14);
+        transition: background .2s ease, box-shadow .22s ease;
       }
       .ft-stk:hover .ft-pill {
         background: #ffffff;
-        box-shadow: 0 3px 6px rgba(0, 0, 0, .28);
+        box-shadow: 0 3px 6px rgba(0, 0, 0, .28), 0 1px 2px rgba(0, 0, 0, .18);
       }
       .ft-stk .ft-hist-badge {
         display: inline-block;
-        max-width: 100%;
-        font-size: 8.2px;
+        font-size: 8.5px;
         font-weight: 600;
         color: #ffffff;
-        background: rgba(0, 0, 0, .32);
+        background: rgba(0, 0, 0, .26);
         padding: 1px 4px;
         border-radius: 3px;
         border: 1px dashed rgba(255, 255, 255, .36);
         margin-top: 3px;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
         cursor: help;
       }
       .ft-stk .ft-hist-badge.is-rework {
-        background: rgba(180, 83, 9, .68);
+        background: rgba(180, 83, 9, .65);
         border-color: rgba(253, 230, 138, .6);
       }
 
       .ft-stk-acts {
-        position: relative;
-        z-index: 2;
-        flex-shrink: 0;
         display: flex;
         align-items: center;
         justify-content: flex-end;
-        gap: 3px;
-        padding-top: 3px;
-        margin-left: 28px;
+        gap: 4px;
+        padding-top: 4px;
+        margin-left: 34px;
         border-top: 1px dashed rgba(255, 255, 255, .44);
-        flex-wrap: nowrap;
+        flex-wrap: wrap;
       }
       .ft-stk .ft-mini-act {
         height: 18px;
@@ -700,14 +660,17 @@
         line-height: 1;
         white-space: nowrap;
         box-shadow: 0 1px 2px rgba(0, 0, 0, .16);
+        transition: background .18s ease, box-shadow .22s ease;
       }
       .ft-stk:hover .ft-mini-act {
         background: #ffffff;
-        box-shadow: 0 3px 6px rgba(0, 0, 0, .30);
+        box-shadow: 0 3px 6px rgba(0, 0, 0, .30), 0 1px 2px rgba(0, 0, 0, .18);
       }
       .ft-stk .ft-mini-act:hover {
         background: #eef5fc;
+        box-shadow: 0 4px 8px rgba(0, 0, 0, .36), 0 1px 3px rgba(0, 0, 0, .22);
       }
+
       /* Общие стили для Канбана, Матрицы и Пирамиды */
       .ft-kcard.is-done {
         opacity: .56;
@@ -746,7 +709,6 @@
       }
       .ft-kcard.is-dragging-card { opacity: .42; }
 
-      /* Пирамида 1 - 3 - 5 */
       .ft-pyramid { display: flex; flex-direction: column; gap: 9px; padding: 2px 0 6px; }
       .ft-pyr-toolbar {
         display: flex; align-items: center; justify-content: space-between; gap: 8px;
@@ -770,7 +732,6 @@
         justify-content: center; font-size: 10px; color: var(--muted); opacity: .72;
       }
 
-      /* Модальный мастер */
       .ft-wiz-bg { position: fixed; inset: 0; z-index: 98000; background: rgba(6, 9, 15, .76); backdrop-filter: blur(8px); display: flex; align-items: center; justify-content: center; padding: 14px; }
       .ft-wiz-card {
         width: 100%; max-width: 450px; background: var(--card); backdrop-filter: blur(22px) saturate(140%);
@@ -814,7 +775,6 @@
     `;
     document.head.appendChild(st);
   }
-
   function addThought(rawText) {
     const text = String(rawText || '').trim();
     if (!text) return;
@@ -930,6 +890,7 @@
       });
     }
   }
+
   function closeWizard() {
     if (wizardEl) {
       wizardEl.remove();
@@ -1072,7 +1033,8 @@
             renderStep();
           };
         });
-      } else if (draft.step === 2) {
+      }
+      else if (draft.step === 2) {
         const isBoth = draft.alertMode === 'both';
         const activeTs = isBoth
           ? (draft.rangeTarget === 'start' ? draft.startAt : draft.dueAt)
@@ -1435,7 +1397,7 @@
 
         return `
           <div class="ft-stk ${isDone ? 'is-done' : ''}">
-            <div class="ft-stk-bg is-color-${c.id}"></div>
+            <img class="ft-stk-bg" src="${ASSETS_BASE}sticker-${c.id}.png" decoding="async" alt="" />
             <div class="ft-stk-body">
               <div class="ft-stk-txt">${esc(t.text)}</div>
               <div class="ft-stk-meta">
