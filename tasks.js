@@ -1474,27 +1474,27 @@
           quickBtnHtml = `<button type="button" class="ft-mini-act" data-move="${t.id}" data-to="work" title="Вернуть в работу">↺</button>`;
         }
 
-    return `
-      <div class="ft-pyramid">
-        ${renderPyramidTier('1 · Главная задача дня', getColorObj('main'), 'main', plan.tier1, 1, 'ft-pyr-row-1')}
-        ${renderPyramidTier('3 · Важные задачи', getColorObj('important'), 'important', plan.tier3, 3, 'ft-pyr-row-3', hasBlockedImportant ? 'Свободно (спуск сверху — по кнопке «+ Добавить ещё»)' : '')}
-        ${renderPyramidTier('5 · Простые дела', getColorObj('simple'), 'simple', plan.tier5, 5, 'ft-pyr-row-5', hasBlockedImportant ? 'Для простых дел (или «+ Добавить ещё»)' : '')}
-        ${extraTierHtml}
-        <div class="ft-pyr-toolbar" style="flex-wrap:wrap">
-          <span>
-            🛡 Выполнено: <strong>${plan.doneTodayCount}</strong>${plan.extraAddedCount > 0 ? ` · Доп. слотов: <strong>+${plan.extraAddedCount}</strong>` : ''}${plan.overflow.length ? ` · ⏳ В очереди: <strong>${plan.overflow.length}</strong>` : ''}
-          </span>
-          <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
-            <button type="button" class="fw-btn-prim" id="ft-extra-tasks-btn" style="height:25px;padding:0 10px;font-size:10.5px">
-              + Добавить ещё задач${plan.extraAddedCount > 0 ? ` (+${plan.extraAddedCount})` : ''}
-            </button>
-            ${plan.extraAddedCount > 0 ? `<button type="button" class="fw-btn-sec" id="ft-extra-reset-btn" style="height:25px;padding:0 8px;font-size:10.5px" title="Убрать 1 добавленный слот">↶ −1</button>` : ''}
-            ${plan.overflow.length ? `<button type="button" class="fw-btn-warn" id="ft-defer-overflow" style="height:25px;padding:0 9px;font-size:10.5px" title="Перенести оставшиеся в очереди задачи на следующий рабочий день">➡ Перенести на завтра</button>` : ''}
+        return `
+          <div class="ft-stk ${isDone ? 'is-done' : ''}">
+            <img class="ft-stk-bg" data-stk-col="${c.id}" src="${stickerDataUrls[c.id] || `${ASSETS_BASE}sticker-${c.id}.png`}" decoding="async" alt="" />
+            <div class="ft-stk-body">
+              <div class="ft-stk-txt">${esc(t.text)}</div>
+              <div class="ft-stk-meta">
+                <span class="ft-pill">${c.label}</span>
+                <span class="ft-pill">${q?.title || ''}</span>
+                <span class="ft-pill">${k?.label || ''}</span>
+                ${timingLbl ? `<span class="ft-pill">${timingLbl}</span>` : ''}
+                ${showCd ? `<span class="ft-pill" data-cd-id="${t.id}">⏳ ${fmtCountdown(t.dueAt)}</span>` : ''}
+              </div>
+              ${getHistoryBadgeHtml(t)}
+            </div>
+            <div class="ft-stk-acts">
+              ${quickBtnHtml}
+              <button type="button" class="ft-mini-act" data-edit="${t.id}" title="Настроить">⚙</button>
+              <button type="button" class="ft-mini-act" data-del="${t.id}" title="Удалить">✕</button>
+            </div>
           </div>
-        </div>
-        ${overflowQueueHtml}
-      </div>
-    `;
+        `;
       }).join('')}</div>`;
     }
 
@@ -1583,6 +1583,7 @@
         </div>
       `;
     };
+
     const overflowQueueHtml = plan.overflow.length ? `
       <div class="ft-pyr-tier" style="border-color:rgba(229, 192, 91, .45);background:rgba(229, 192, 91, .05)">
         <div class="ft-pyr-hdr" style="color:#fde68a">
@@ -1595,6 +1596,10 @@
 
     return `
       <div class="ft-pyramid">
+        ${renderPyramidTier('1 · Главная задача дня', getColorObj('main'), 'main', plan.tier1, 1, 'ft-pyr-row-1')}
+        ${renderPyramidTier('3 · Важные задачи', getColorObj('important'), 'important', plan.tier3, 3, 'ft-pyr-row-3', hasBlockedImportant ? 'Свободно (спуск сверху — по кнопке «+ Добавить ещё»)' : '')}
+        ${renderPyramidTier('5 · Простые дела', getColorObj('simple'), 'simple', plan.tier5, 5, 'ft-pyr-row-5', hasBlockedImportant ? 'Для простых дел (или «+ Добавить ещё»)' : '')}
+        ${extraTierHtml}
         <div class="ft-pyr-toolbar" style="flex-wrap:wrap">
           <span>
             🛡 Выполнено: <strong>${plan.doneTodayCount}</strong>${plan.extraAddedCount > 0 ? ` · Доп. слотов: <strong>+${plan.extraAddedCount}</strong>` : ''}${plan.overflow.length ? ` · ⏳ В очереди: <strong>${plan.overflow.length}</strong>` : ''}
@@ -1608,14 +1613,10 @@
           </div>
         </div>
         ${overflowQueueHtml}
-        ${renderPyramidTier('1 · Главная задача дня', getColorObj('main'), 'main', plan.tier1, 1, 'ft-pyr-row-1')}
-        ${renderPyramidTier('3 · Важные задачи', getColorObj('important'), 'important', plan.tier3, 3, 'ft-pyr-row-3', hasBlockedImportant ? 'Свободно (спуск сверху — по кнопке «+ Добавить ещё»)' : '')}
-        ${renderPyramidTier('5 · Простые дела', getColorObj('simple'), 'simple', plan.tier5, 5, 'ft-pyr-row-5', hasBlockedImportant ? 'Для простых дел (или «+ Добавить ещё»)' : '')}
-        ${extraTierHtml}
       </div>
     `;
   }
-
+  
   function bindDragAndDrop() {
     if (!bodyEl) return;
     bodyEl.querySelectorAll('[data-drag-task]').forEach((card) => {
