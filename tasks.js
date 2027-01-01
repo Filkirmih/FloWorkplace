@@ -96,6 +96,7 @@
   let boardResizeObs = null;
   let draggedTaskId = null;
   let draggedStickerId = null;
+  let queueExpanded = false;
 
   function getTodayKey() {
     const d = new Date();
@@ -489,6 +490,7 @@
   }
 
   function replaceOneDoneSlotInDailyPlan() {
+    state.dailyPlan.extra = [];
     syncDailyPlanWithPriorities();
 
     const itemMap = new Map();
@@ -503,8 +505,8 @@
     ];
     const boardItems = boardIds.map((id) => itemMap.get(id)).filter(Boolean);
 
-    // Разрешаем замену ТОЛЬКО если все текущие задачи в пирамиде 1-3-5 выполнены
-    if (!boardItems.length || !boardItems.every((t) => t.kanban === 'done')) return;
+    // Разрешаем добавление ТОЛЬКО если все задачи на доске 1-3-5 выполнены
+    if (boardItems.some((t) => t.kanban !== 'done')) return;
 
     const onBoardSet = new Set(boardIds);
     const activeQueue = state.items
@@ -514,27 +516,35 @@
     if (!activeQueue.length) return;
 
     // Строго снизу вверх (от простых к сложным): simple -> important -> main
-    const tiersOrder = ['simple', 'important', 'main'];
-    for (const tierKey of tiersOrder) {
-      const nextTask = activeQueue.find((t) => normalizeColorId(t.color) === tierKey);
+    const tiersOrder = [
+      { key: 'simple',    cap: 5 },
+      { key: 'important', cap: 3 },
+      { key: 'main',      cap: 1 }
+    ];
+
+    for (const { key, cap } of tiersOrder) {
+      const nextTask = activeQueue.find((t) => normalizeColorId(t.color) === key);
       if (!nextTask) continue;
 
-      const tierIds = state.dailyPlan[tierKey] || [];
+      const tierIds = [...(state.dailyPlan[key] || [])];
       const doneIdx = tierIds.findIndex((id) => itemMap.get(id)?.kanban === 'done');
-      if (doneIdx === -1) continue;
 
-      const oldTask = itemMap.get(tierIds[doneIdx]);
-      if (oldTask) {
-        oldTask.archived = true;
-        oldTask.gridSlot = null;
-        if (!Array.isArray(oldTask.history)) oldTask.history = [];
-        oldTask.history.push({ status: 'done', at: Date.now(), note: 'Заменено новой задачей в 1–3–5' });
+      if (doneIdx !== -1) {
+        const oldTask = itemMap.get(tierIds[doneIdx]);
+        if (oldTask) {
+          oldTask.archived = true;
+          oldTask.gridSlot = null;
+          if (!Array.isArray(oldTask.history)) oldTask.history = [];
+          oldTask.history.push({ status: 'done', at: Date.now(), note: 'Заменено новой задачей в 1–3–5' });
+        }
+        tierIds.splice(doneIdx, 1, nextTask.id);
+      } else if (tierIds.length < cap) {
+        tierIds.push(nextTask.id);
+      } else {
+        continue;
       }
 
-      // Заменяем ровно одну ячейку на следующую задачу по приоритету
-      tierIds.splice(doneIdx, 1);
-      state.dailyPlan[tierKey] = tierIds;
-      syncDailyPlanWithPriorities();
+      state.dailyPlan[key] = tierIds;
       saveState();
       render();
       return;
@@ -542,6 +552,7 @@
   }
 
   function computePyramidPlan() {
+    state.dailyPlan.extra = [];
     syncDailyPlanWithPriorities();
     const itemMap = new Map();
     state.items.forEach((it) => {
@@ -552,31 +563,28 @@
     const tier1 = mapIds(state.dailyPlan.main);
     const tier3 = mapIds(state.dailyPlan.important);
     const tier5 = mapIds(state.dailyPlan.simple);
-    const extraTier = mapIds(state.dailyPlan.extra);
 
     const onBoardSet = new Set([
       ...state.dailyPlan.main,
       ...state.dailyPlan.important,
-      ...state.dailyPlan.simple,
-      ...state.dailyPlan.extra
+      ...state.dailyPlan.simple
     ]);
 
     const overflow = state.items
       .filter((t) => !t.isThought && !t.archived && t.kanban !== 'done' && !onBoardSet.has(t.id))
       .sort(compareTasksByTimePriority);
 
-    const boardItems = [...tier1, ...tier3, ...tier5, ...extraTier];
-    const allBoardDone = boardItems.length > 0 && boardItems.every((t) => t.kanban === 'done');
-    const canAddMore = overflow.length > 0 && allBoardDone;
+    const boardItems = [...tier1, ...tier3, ...tier5];
+    const hasUnfinishedOnBoard = boardItems.some((t) => t.kanban !== 'done');
+    const canAddMore = overflow.length > 0 && !hasUnfinishedOnBoard;
 
     return {
       tier1,
       tier3,
       tier5,
-      extraTier,
       overflow,
       canAddMore,
-      hasUnfinishedOnBoard: boardItems.some((t) => t.kanban !== 'done'),
+      hasUnfinishedOnBoard,
       doneTodayCount: boardItems.filter((t) => t.kanban === 'done').length
     };
   }
@@ -719,34 +727,6 @@
         flex-direction: column;
       }
 
-      .fw-widget[data-widget-id="tasks"] .ft-stickers {
-        display: grid !important;
-        grid-template-columns: repeat(auto-fill, 184px) !important;
-        justify-content: start !important;
-        gap: 12px !important;
-        align-content: start !important;
-        flex: 1;
-      }
-
-      .fw-widget[data-widget-id="tasks"] .ft-stk-slot {
-        width: 184px;
-        height: 184px;
-        border-radius: 14px;
-        position: relative;
-        transition: background .16s ease, border-color .16s ease, box-shadow .16s ease;
-      }
-      .fw-widget[data-widget-id="tasks"] .ft-stk-slot.is-empty {
-        border: 1px dashed rgba(255, 255, 255, .10);
-        background: rgba(10, 14, 22, .22);
-      }
-      .fw-widget[data-widget-id="tasks"] .ft-stk-slot.is-empty:hover {
-        border-color: rgba(91, 155, 213, .42);
-        background: rgba(91, 155, 213, .08);
-      }
-      .fw-widget[data-widget-id="tasks"].is-dragging-sticker .ft-stk-slot.is-empty {
-        border-color: rgba(91, 155, 213, .55);
-        background: rgba(91, 155, 213, .11);
-      }
       .fw-widget[data-widget-id="tasks"] .ft-stk-slot.is-slot-over {
         background: rgba(104, 184, 142, .20) !important;
         border-color: var(--rest) !important;
@@ -1960,11 +1940,11 @@
 
     const overflowQueueHtml = plan.overflow.length ? `
       <div class="ft-pyr-tier" style="border-color:rgba(229, 192, 91, .45);background:rgba(229, 192, 91, .05)">
-        <div class="ft-pyr-hdr" style="color:#fde68a">
-          <span>⏳ Очередь (откроется после выполнения всех задач выше: простые → важные → главные)</span>
-          <span>${plan.overflow.length} шт.</span>
+        <div class="ft-pyr-hdr" id="ft-toggle-queue" style="color:#fde68a;cursor:pointer;user-select:none" title="Нажмите, чтобы свернуть или развернуть очередь">
+          <span>${queueExpanded ? '▼' : '▶'} ⏳ Очередь (простые → важные → главные)</span>
+          <span>${plan.overflow.length} шт. · ${queueExpanded ? 'свернуть' : 'развернуть'}</span>
         </div>
-        <div class="ft-pyr-row-3">${plan.overflow.map((t) => renderKanbanStyleCard(t, false, 'queue')).join('')}</div>
+        ${queueExpanded ? `<div class="ft-pyr-row-3">${plan.overflow.map((t) => renderKanbanStyleCard(t, false, 'queue')).join('')}</div>` : ''}
       </div>
     ` : '';
 
@@ -2157,6 +2137,10 @@
     });
 
     bodyEl.querySelector('#ft-extra-tasks-btn')?.addEventListener('click', replaceOneDoneSlotInDailyPlan);
+    bodyEl.querySelector('#ft-toggle-queue')?.addEventListener('click', () => {
+      queueExpanded = !queueExpanded;
+      render();
+    });
     bodyEl.querySelector('#ft-clear-archive')?.addEventListener('click', clearArchivedItems);
 
     bodyEl.querySelector('#ft-defer-overflow')?.addEventListener('click', () => {
