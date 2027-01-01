@@ -1,7 +1,7 @@
 /**
- * Универсальный модуль задач Flow Workplace (tasks.js) — Часть 1/5
- * Парковка мыслей -> 3 сектора важности -> Умный циферблат -> Реалистичная пробковая доска с сеткой
- * -> Матрица + Канбан -> Пирамида 1–3–5 (добор от простых к сложным после закрытия блока) -> Архив дня.
+ * Универсальный модуль задач Flow Workplace (tasks.js) — Часть 1/4
+ * Парковка мыслей -> 3 сектора важности -> Умный циферблат -> Пробковая доска (cork-board.webp) с полной сеткой ячеек
+ * -> Матрица + Канбан -> Строгая пирамида 1–3–5 (без автоподмены при закрытии, с пересчётом при смене времени) -> Архив.
  */
 (() => {
   'use strict';
@@ -49,21 +49,21 @@
   };
 
   const PLANNER_DEFS = [
-    { id: 'stickers', label: '🗒 Стикеры' },
-    { id: 'matrix',   label: '⊞ Матрица' },
-    { id: 'kanban',   label: '📊 Канбан' },
-    { id: 'focus',    label: '🎯 1–3–5' }
+    { id: 'stickers', label: '🗒 Стикеры',  desc: 'Пробковая доска с сеткой записок' },
+    { id: 'matrix',   label: '⊞ Матрица',  desc: '4 квадранта срочности и важности' },
+    { id: 'kanban',   label: '📊 Канбан',   desc: 'Колонки этапов выполнения' },
+    { id: 'focus',    label: '🎯 1–3–5',    desc: 'Фиксированный фокус дня без перегруза' }
   ];
 
-  const preloadedStickers = [];
-  function preloadStickerAssets() {
-    if (preloadedStickers.length) return;
-    COLORS.forEach((c) => {
+  const preloadedAssets = [];
+  function preloadBoardAssets() {
+    if (preloadedAssets.length) return;
+    ['sticker-main.png', 'sticker-important.png', 'sticker-simple.png', 'cork-board.webp'].forEach((file) => {
       const img = new Image();
       img.decoding = 'async';
-      img.src = `${ASSETS_BASE}sticker-${c.id}.png`;
+      img.src = `${ASSETS_BASE}${file}`;
       if (typeof img.decode === 'function') img.decode().catch(() => {});
-      preloadedStickers.push(img);
+      preloadedAssets.push(img);
     });
   }
 
@@ -91,13 +91,19 @@
   let state = loadState();
   let bodyEl = null;
   let wizardEl = null;
-  let plannerMenuOpen = false;
+  let modesModalEl = null;
   let tickTimer = null;
+  let boardResizeObs = null;
   let draggedTaskId = null;
   let draggedStickerId = null;
 
   function getTodayKey() {
     const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
+  function getTodayKeyFromTs(ts) {
+    const d = new Date(ts);
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   }
 
@@ -108,6 +114,32 @@
 
   function getDefaultEnabledPlanners() {
     return { stickers: true, matrix: true, kanban: true, focus: true };
+  }
+
+  function createEmptyDailyPlan(dateKey = getTodayKey()) {
+    return {
+      dateKey,
+      main: [],
+      important: [],
+      simple: [],
+      extra: []
+    };
+  }
+
+  function sanitizeDailyPlan(rawPlan, items) {
+    const todayKey = getTodayKey();
+    if (!rawPlan || rawPlan.dateKey !== todayKey) {
+      return createEmptyDailyPlan(todayKey);
+    }
+    const validIds = new Set(items.filter((x) => !x.isThought && !x.archived).map((x) => x.id));
+    const filterList = (arr, limit) => (Array.isArray(arr) ? arr.filter((id) => validIds.has(id)).slice(0, limit) : []);
+    return {
+      dateKey: todayKey,
+      main: filterList(rawPlan.main, 1),
+      important: filterList(rawPlan.important, 3),
+      simple: filterList(rawPlan.simple, 5),
+      extra: Array.isArray(rawPlan.extra) ? rawPlan.extra.filter((id) => validIds.has(id)) : []
+    };
   }
 
   function loadState() {
@@ -129,7 +161,7 @@
               gridSlot: slot,
               archived: Boolean(it.archived),
               doneAt: it.kanban === 'done' ? (Number(it.doneAt) || Number(it.createdAt) || Date.now()) : null,
-              doneTier: ['main', 'important', 'simple'].includes(it.doneTier) ? it.doneTier : null
+              doneTier: ['main', 'important', 'simple', 'extra'].includes(it.doneTier) ? it.doneTier : null
             };
           })
         : [];
@@ -143,8 +175,7 @@
       return {
         view,
         enabledPlanners: ep,
-        extraDate: raw?.extraDate === todayKey ? todayKey : '',
-        extraCount: raw?.extraDate === todayKey ? Math.max(0, Number(raw.extraCount) || 0) : 0,
+        dailyPlan: sanitizeDailyPlan(raw?.dailyPlan, items),
         lastArchiveDate: typeof raw?.lastArchiveDate === 'string' ? raw.lastArchiveDate : '',
         items
       };
@@ -152,8 +183,7 @@
       return {
         view: 'stickers',
         enabledPlanners: getDefaultEnabledPlanners(),
-        extraDate: '',
-        extraCount: 0,
+        dailyPlan: createEmptyDailyPlan(),
         lastArchiveDate: '',
         items: []
       };
@@ -202,43 +232,11 @@
 
     if (changed) {
       state.lastArchiveDate = todayKey;
+      syncDailyPlanWithPriorities();
       saveState();
       if (shouldRender && bodyEl) render();
     }
     return changed;
-  }
-
-  function getTodayKeyFromTs(ts) {
-    const d = new Date(ts);
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-  }
-
-  function getExtraSlotsToday() {
-    return state.extraDate === getTodayKey() ? Math.max(0, Number(state.extraCount) || 0) : 0;
-  }
-
-  function addOneExtraSlotToday() {
-    const today = getTodayKey();
-    if (state.extraDate !== today) {
-      state.extraDate = today;
-      state.extraCount = 1;
-    } else {
-      state.extraCount = (Number(state.extraCount) || 0) + 1;
-    }
-    saveState();
-    render();
-  }
-
-  function removeOneExtraSlotToday() {
-    const cur = getExtraSlotsToday();
-    if (cur <= 1) {
-      state.extraDate = '';
-      state.extraCount = 0;
-    } else {
-      state.extraCount = cur - 1;
-    }
-    saveState();
-    render();
   }
 
   function esc(str) {
@@ -409,59 +407,136 @@
   }
 
   /**
-   * Алгоритм пирамиды 1–3–5:
-   * - Базово заполняет 1 Главную, 3 Важных, 5 Простых.
-   * - Кнопка «+ Добавить ещё задач» доступна ТОЛЬКО когда все текущие задачи на доске выполнены.
-   * - Добор при нажатии идёт строго от ПРОСТЫХ к СЛОЖНЫМ (simple -> important -> main).
+   * Синхронизация фиксированного плана дня 1–3–5 при изменении времени, цвета или состава задач:
+   * - Выполненные задачи дня ('done') ЖЁСТКО сохраняют свои места в блоках 1, 3, 5 и не заменяются.
+   * - Невыполненные слоты пересчитываются по приоритету (Время старта -> Время окончания -> Время создания).
+   * - Если задача в блоке добора (extra) теперь должна занять свободный слот основного блока, она поднимается вверх.
    */
-  function computePyramidPlan(activeAndTodayTasks) {
-    let extraBudget = getExtraSlotsToday();
-    const doneToday = activeAndTodayTasks.filter((t) => !t.archived && t.kanban === 'done' && isSameDayTs(t.doneAt));
-    const activePool = activeAndTodayTasks.filter((t) => !t.archived && t.kanban !== 'done');
-
-    const usedIds = new Set();
-    const takeFromPool = (colorId, limit) => {
-      if (limit <= 0) return [];
-      const candidates = activePool
-        .filter((t) => !usedIds.has(t.id) && normalizeColorId(t.color) === colorId)
-        .sort(compareTasksByTimePriority);
-      const picked = candidates.slice(0, limit);
-      picked.forEach((t) => usedIds.add(t.id));
-      return picked;
-    };
-
-    const doneMain = doneToday.filter((t) => (t.doneTier || normalizeColorId(t.color)) === 'main').slice(0, 1);
-    const doneImp  = doneToday.filter((t) => (t.doneTier || normalizeColorId(t.color)) === 'important').slice(0, 3);
-    const doneSim  = doneToday.filter((t) => (t.doneTier || normalizeColorId(t.color)) === 'simple').slice(0, 5);
-
-    const tier1 = [...doneMain];
-    if (tier1.length < 1) tier1.push(...takeFromPool('main', 1));
-
-    const tier3 = [...doneImp];
-    if (tier3.length < 3) tier3.push(...takeFromPool('important', 3 - tier3.length));
-
-    const tier5 = [...doneSim];
-    if (tier5.length < 5) tier5.push(...takeFromPool('simple', 5 - tier5.length));
-
-    // Дополнительные слоты заполняются строго от простых к сложным: simple -> important -> main
-    const extraTier = [];
-    while (extraBudget > 0) {
-      const nextEasyToHard =
-        takeFromPool('simple', 1)[0] ||
-        takeFromPool('important', 1)[0] ||
-        takeFromPool('main', 1)[0];
-      if (!nextEasyToHard) break;
-      extraTier.push(nextEasyToHard);
-      extraBudget -= 1;
+  function syncDailyPlanWithPriorities() {
+    const todayKey = getTodayKey();
+    if (!state.dailyPlan || state.dailyPlan.dateKey !== todayKey) {
+      state.dailyPlan = createEmptyDailyPlan(todayKey);
     }
 
-    const overflow = activePool
-      .filter((t) => !usedIds.has(t.id))
+    const itemMap = new Map();
+    state.items.forEach((it) => {
+      if (!it.isThought && !it.archived) itemMap.set(it.id, it);
+    });
+
+    const isDoneToday = (t) => t && t.kanban === 'done' && isSameDayTs(t.doneAt);
+    const keepDoneByTier = (ids, colorId, maxCap) => {
+      const out = [];
+      (Array.isArray(ids) ? ids : []).forEach((id) => {
+        const t = itemMap.get(id);
+        if (t && isDoneToday(t) && normalizeColorId(t.color) === colorId && out.length < maxCap) {
+          out.push(id);
+        }
+      });
+      return out;
+    };
+
+    const nextMain = keepDoneByTier(state.dailyPlan.main, 'main', 1);
+    const nextImp  = keepDoneByTier(state.dailyPlan.important, 'important', 3);
+    const nextSim  = keepDoneByTier(state.dailyPlan.simple, 'simple', 5);
+    const nextExtraDone = (Array.isArray(state.dailyPlan.extra) ? state.dailyPlan.extra : [])
+      .filter((id) => isDoneToday(itemMap.get(id)));
+
+    const usedIds = new Set([...nextMain, ...nextImp, ...nextSim, ...nextExtraDone]);
+    const activePool = [...itemMap.values()].filter((t) => t.kanban !== 'done' && !usedIds.has(t.id));
+
+    const fillOpenSlots = (targetArr, colorId, maxCap) => {
+      const need = Math.max(0, maxCap - targetArr.length);
+      if (need === 0) return;
+      const picked = activePool
+        .filter((t) => !usedIds.has(t.id) && normalizeColorId(t.color) === colorId)
+        .sort(compareTasksByTimePriority)
+        .slice(0, need);
+      picked.forEach((t) => {
+        targetArr.push(t.id);
+        usedIds.add(t.id);
+      });
+    };
+
+    fillOpenSlots(nextMain, 'main', 1);
+    fillOpenSlots(nextImp, 'important', 3);
+    fillOpenSlots(nextSim, 'simple', 5);
+
+    // Сохраняем ровно столько активных задач в блоке добора, сколько пользователь добавил вручную
+    const prevActiveExtraCount = (Array.isArray(state.dailyPlan.extra) ? state.dailyPlan.extra : [])
+      .filter((id) => {
+        const t = itemMap.get(id);
+        return t && t.kanban !== 'done' && !usedIds.has(id);
+      }).length;
+
+    const nextExtra = [...nextExtraDone];
+    for (let i = 0; i < prevActiveExtraCount; i++) {
+      const nextCand =
+        activePool.filter((t) => !usedIds.has(t.id) && normalizeColorId(t.color) === 'simple').sort(compareTasksByTimePriority)[0] ||
+        activePool.filter((t) => !usedIds.has(t.id) && normalizeColorId(t.color) === 'important').sort(compareTasksByTimePriority)[0] ||
+        activePool.filter((t) => !usedIds.has(t.id) && normalizeColorId(t.color) === 'main').sort(compareTasksByTimePriority)[0];
+      if (!nextCand) break;
+      nextExtra.push(nextCand.id);
+      usedIds.add(nextCand.id);
+    }
+
+    state.dailyPlan = {
+      dateKey: todayKey,
+      main: nextMain,
+      important: nextImp,
+      simple: nextSim,
+      extra: nextExtra
+    };
+  }
+
+  function addOneExtraTaskToDailyPlan() {
+    syncDailyPlanWithPriorities();
+    const usedIds = new Set([
+      ...state.dailyPlan.main,
+      ...state.dailyPlan.important,
+      ...state.dailyPlan.simple,
+      ...state.dailyPlan.extra
+    ]);
+    const activePool = state.items.filter((t) => !t.isThought && !t.archived && t.kanban !== 'done' && !usedIds.has(t.id));
+
+    // Строго от простых к сложным: simple -> important -> main
+    const nextCand =
+      activePool.filter((t) => normalizeColorId(t.color) === 'simple').sort(compareTasksByTimePriority)[0] ||
+      activePool.filter((t) => normalizeColorId(t.color) === 'important').sort(compareTasksByTimePriority)[0] ||
+      activePool.filter((t) => normalizeColorId(t.color) === 'main').sort(compareTasksByTimePriority)[0];
+
+    if (!nextCand) return;
+    state.dailyPlan.extra.push(nextCand.id);
+    saveState();
+    render();
+  }
+
+  function computePyramidPlan() {
+    syncDailyPlanWithPriorities();
+    const itemMap = new Map();
+    state.items.forEach((it) => {
+      if (!it.isThought && !it.archived) itemMap.set(it.id, it);
+    });
+
+    const mapIds = (ids) => (ids || []).map((id) => itemMap.get(id)).filter(Boolean);
+    const tier1 = mapIds(state.dailyPlan.main);
+    const tier3 = mapIds(state.dailyPlan.important);
+    const tier5 = mapIds(state.dailyPlan.simple);
+    const extraTier = mapIds(state.dailyPlan.extra);
+
+    const onBoardSet = new Set([
+      ...state.dailyPlan.main,
+      ...state.dailyPlan.important,
+      ...state.dailyPlan.simple,
+      ...state.dailyPlan.extra
+    ]);
+
+    const overflow = state.items
+      .filter((t) => !t.isThought && !t.archived && t.kanban !== 'done' && !onBoardSet.has(t.id))
       .sort(compareTasksByTimePriority);
 
     const boardItems = [...tier1, ...tier3, ...tier5, ...extraTier];
     const allBoardDone = boardItems.length > 0 && boardItems.every((t) => t.kanban === 'done');
-    const canAddMore = overflow.length > 0 && (boardItems.length === 0 || allBoardDone);
+    const canAddMore = overflow.length > 0 && allBoardDone;
 
     return {
       tier1,
@@ -471,8 +546,7 @@
       overflow,
       canAddMore,
       hasUnfinishedOnBoard: boardItems.some((t) => t.kanban !== 'done'),
-      extraAddedCount: getExtraSlotsToday(),
-      doneTodayCount: doneToday.length
+      doneTodayCount: boardItems.filter((t) => t.kanban === 'done').length
     };
   }
 
@@ -585,7 +659,7 @@
       .ft-thought-del { color: var(--muted); font-size: 10px; padding: 0 2px; flex-shrink: 0; }
       .ft-thought-del:hover { color: var(--w3); }
 
-      .ft-nav-bar { display: flex; align-items: center; gap: 5px; flex-shrink: 0; position: relative; }
+      .ft-nav-bar { display: flex; align-items: center; gap: 5px; flex-shrink: 0; }
       .ft-tabs { flex: 1; min-width: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(72px, 1fr)); gap: 5px; }
       .ft-tab {
         height: 26px; padding: 0 6px; font-size: 11px; font-weight: 500;
@@ -597,67 +671,37 @@
         border-color: rgba(91, 155, 213, .62); color: #eef5fc; font-weight: 600;
       }
       .ft-cfg-btn {
-        height: 26px; padding: 0 8px; font-size: 11px; font-weight: 500; flex-shrink: 0;
+        height: 26px; padding: 0 9px; font-size: 11px; font-weight: 500; flex-shrink: 0;
         background: rgba(255, 255, 255, .06); border: 1px solid var(--brd); color: var(--muted);
       }
-      .ft-cfg-btn:hover, .ft-cfg-btn.open { color: var(--text); border-color: rgba(91, 155, 213, .55); background: rgba(91, 155, 213, .18); }
-
-      .ft-planner-pop {
-        display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px;
-        padding: 6px 9px; border-radius: 10px; background: rgba(13, 18, 28, .92);
-        border: 1px solid rgba(91, 155, 213, .42); flex-shrink: 0; font-size: 11px;
-      }
-      .ft-pl-chk {
-        display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border-radius: 7px;
-        background: rgba(255, 255, 255, .05); border: 1px solid var(--brd); cursor: pointer; user-select: none;
-      }
-      .ft-pl-chk.on { border-color: rgba(104, 184, 142, .55); background: rgba(104, 184, 142, .16); color: #eaf8f0; }
+      .ft-cfg-btn:hover { color: var(--text); border-color: rgba(91, 155, 213, .55); background: rgba(91, 155, 213, .18); }
 
       .ft-board { flex: 1 1 0; min-height: 0; overflow-y: auto; overflow-x: hidden; padding-right: 2px; }
       .ft-empty { height: 100%; min-height: 70px; display: flex; align-items: center; justify-content: center; text-align: center; font-size: 11.5px; color: var(--muted); padding: 10px; }
 
-      /* Реалистичная пробковая доска в деревянной рамке + сетка ячеек */
-      .fw-widget[data-widget-id="tasks"] .ft-cork-frame {
+      /* Реалистичная пробковая доска cork-board.webp + сетка активных ячеек во всю площадь */
+      .fw-widget[data-widget-id="tasks"] .ft-cork-surface {
         min-height: 100%;
-        border-radius: 14px;
-        padding: 10px;
-        background:
-          linear-gradient(180deg, rgba(255, 224, 185, .14), rgba(0, 0, 0, .42)),
-          repeating-linear-gradient(90deg, #5a3821 0px, #492b18 6px, #684228 12px, #4e2f1b 18px);
-        border: 2px solid #2c180c;
-        box-shadow:
-          inset 0 1px 0 rgba(255, 215, 175, .28),
-          inset 0 -2px 4px rgba(0, 0, 0, .65),
-          0 10px 24px rgba(0, 0, 0, .5);
+        border-radius: 10px;
+        padding: 20px 22px 24px;
+        position: relative;
+        background-color: #b58456;
+        background-image: url("${ASSETS_BASE}cork-board.webp");
+        background-size: 100% 100%;
+        background-position: center;
+        background-repeat: no-repeat;
+        box-shadow: 0 10px 26px rgba(0, 0, 0, .52);
         display: flex;
         flex-direction: column;
-      }
-
-      .fw-widget[data-widget-id="tasks"] .ft-cork-surface {
-        flex: 1;
-        min-height: 220px;
-        border-radius: 8px;
-        padding: 14px 12px 18px;
-        position: relative;
-        background-color: #9e6b43;
-        background-image:
-          radial-gradient(ellipse at 50% 45%, rgba(255, 232, 200, .14) 0%, rgba(42, 22, 10, .46) 100%),
-          url("data:image/svg+xml,%3Csvg xmlns='http://w3.org' width='180' height='180' viewBox='0 0 180 180'%3E%3Cfilter id='cork'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.78' numOctaves='4' seed='11' stitchTiles='stitch'/%3E%3CfeColorMatrix type='matrix' values='0.34 0 0 0 0.42  0.22 0 0 0 0.25  0.12 0 0 0 0.13  0 0 0 0.92 0'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23cork)'/%3E%3Cg fill='%233b200e' opacity='0.26'%3E%3Ccircle cx='18' cy='26' r='1.4'/%3E%3Ccircle cx='64' cy='14' r='1.8'/%3E%3Ccircle cx='122' cy='42' r='1.3'/%3E%3Ccircle cx='158' cy='88' r='1.9'/%3E%3Ccircle cx='44' cy='112' r='1.6'/%3E%3Ccircle cx='96' cy='148' r='2.1'/%3E%3Ccircle cx='144' cy='162' r='1.4'/%3E%3Ccircle cx='28' cy='164' r='1.7'/%3E%3C/g%3E%3Cg fill='%23e8be94' opacity='0.20'%3E%3Ccircle cx='35' cy='48' r='1.2'/%3E%3Ccircle cx='88' cy='32' r='1.5'/%3E%3Ccircle cx='142' cy='64' r='1.1'/%3E%3Ccircle cx='72' cy='96' r='1.6'/%3E%3Ccircle cx='126' cy='124' r='1.3'/%3E%3Ccircle cx='52' cy='146' r='1.2'/%3E%3C/g%3E%3C/svg%3E");
-        background-size: 100% 100%, 180px 180px;
-        box-shadow:
-          inset 0 4px 12px rgba(24, 11, 4, .78),
-          inset 0 -3px 8px rgba(24, 11, 4, .58),
-          inset 3px 0 9px rgba(24, 11, 4, .52),
-          inset -3px 0 9px rgba(24, 11, 4, .52);
-        border: 1px solid rgba(35, 17, 7, .85);
       }
 
       .fw-widget[data-widget-id="tasks"] .ft-stickers {
         display: grid !important;
         grid-template-columns: repeat(auto-fill, 184px) !important;
         justify-content: start !important;
-        gap: 16px 14px !important;
+        gap: 14px !important;
         align-content: start !important;
+        flex: 1;
       }
 
       .fw-widget[data-widget-id="tasks"] .ft-stk-slot {
@@ -665,19 +709,24 @@
         height: 184px;
         border-radius: 12px;
         position: relative;
-        transition: background .16s ease, box-shadow .16s ease;
+        transition: background .16s ease, border-color .16s ease, box-shadow .16s ease;
       }
       .fw-widget[data-widget-id="tasks"] .ft-stk-slot.is-empty {
-        border: 1px dashed rgba(48, 24, 10, .26);
-        background: rgba(45, 22, 9, .08);
+        border: 1px dashed rgba(56, 30, 12, .34);
+        background: rgba(56, 30, 12, .07);
+      }
+      .fw-widget[data-widget-id="tasks"] .ft-stk-slot.is-empty:hover {
+        border-color: rgba(255, 250, 235, .65);
+        background: rgba(255, 250, 235, .14);
       }
       .fw-widget[data-widget-id="tasks"].is-dragging-sticker .ft-stk-slot.is-empty {
-        border-color: rgba(255, 244, 214, .55);
-        background: rgba(255, 244, 214, .12);
+        border-color: rgba(255, 248, 220, .72);
+        background: rgba(255, 248, 220, .16);
       }
       .fw-widget[data-widget-id="tasks"] .ft-stk-slot.is-slot-over {
-        background: rgba(255, 248, 220, .24) !important;
-        box-shadow: 0 0 0 2px rgba(255, 248, 220, .82), inset 0 0 14px rgba(255, 248, 220, .25) !important;
+        background: rgba(255, 248, 220, .32) !important;
+        border-color: #ffffff !important;
+        box-shadow: 0 0 0 2px rgba(255, 255, 255, .9), inset 0 0 16px rgba(255, 255, 255, .3) !important;
       }
 
       /* Минималистичный стикер без инфо-плашек */
@@ -714,12 +763,12 @@
         z-index: 0 !important;
         transform-origin: 54% 12% !important;
         will-change: transform !important;
-        filter: drop-shadow(0 12px 15px rgba(22, 10, 3, .66)) drop-shadow(0 3px 5px rgba(0, 0, 0, .42)) !important;
+        filter: drop-shadow(0 12px 15px rgba(22, 10, 3, .62)) drop-shadow(0 3px 5px rgba(0, 0, 0, .4)) !important;
         transition: transform .32s cubic-bezier(.22, .68, 0, 1.2), filter .25s ease !important;
       }
       .fw-widget[data-widget-id="tasks"] .ft-stk:hover .ft-stk-bg {
         transform: rotate(1.15deg) translateY(-1px) !important;
-        filter: drop-shadow(0 16px 20px rgba(22, 10, 3, .74)) drop-shadow(0 5px 8px rgba(0, 0, 0, .45)) !important;
+        filter: drop-shadow(0 16px 20px rgba(22, 10, 3, .72)) drop-shadow(0 5px 8px rgba(0, 0, 0, .45)) !important;
       }
 
       .ft-stk-body {
@@ -852,6 +901,7 @@
       .ft-arch-date { font-size: 11px; font-weight: 700; color: #8ce0b3; padding: 2px 4px; }
       .ft-arch-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 6px; }
 
+      /* Модальные окна мастера и настройки планировщиков */
       .ft-wiz-bg { position: fixed; inset: 0; z-index: 98000; background: rgba(6, 9, 15, .76); backdrop-filter: blur(8px); display: flex; align-items: center; justify-content: center; padding: 14px; }
       .ft-wiz-card {
         width: 100%; max-width: 450px; background: var(--card); backdrop-filter: blur(22px) saturate(140%);
@@ -861,6 +911,15 @@
       }
       .ft-wiz-hdr { display: flex; justify-content: space-between; align-items: center; padding-bottom: 6px; border-bottom: 1px solid rgba(255, 255, 255, .06); }
       .ft-wiz-task-pill { padding: 6px 12px; border-radius: 12px; background: rgba(10, 14, 22, .52); border: 1px solid var(--brd); font-size: 12.5px; font-weight: 600; }
+
+      .ft-modes-list { display: flex; flex-direction: column; gap: 7px; text-align: left; }
+      .ft-mode-row {
+        display: flex; align-items: center; justify-content: space-between; gap: 10px;
+        padding: 9px 12px; border-radius: 12px; background: rgba(10, 14, 22, .52);
+        border: 1px solid var(--brd); cursor: pointer; transition: border-color .16s, background .16s;
+      }
+      .ft-mode-row:hover { border-color: rgba(91, 155, 213, .45); background: rgba(255, 255, 255, .05); }
+      .ft-mode-row.on { border-color: rgba(104, 184, 142, .55); background: rgba(104, 184, 142, .12); }
 
       .ft-wheel-box { width: 368px; height: 368px; margin: 0 auto; user-select: none; }
       .ft-wheel-svg { width: 100%; height: 100%; overflow: visible; }
@@ -891,7 +950,6 @@
       .ft-ez-kbtn:hover { background: linear-gradient(180deg, rgba(91, 155, 213, .34), rgba(91, 155, 213, .18)); border-color: rgba(91, 155, 213, .62); }
 
       .fw-widget[data-widget-id="tasks"][data-size="mini"] .ft-nav-bar,
-      .fw-widget[data-widget-id="tasks"][data-size="mini"] .ft-planner-pop,
       .fw-widget[data-widget-id="tasks"][data-size="mini"] .ft-board { display: none !important; }
     `;
     document.head.appendChild(st);
@@ -925,6 +983,7 @@
   function deleteItem(id, e) {
     if (e) e.stopPropagation();
     state.items = state.items.filter((x) => x.id !== id);
+    syncDailyPlanWithPriorities();
     saveState();
     render();
   }
@@ -976,6 +1035,7 @@
     }
     if (patch.color) patch.color = normalizeColorId(patch.color);
     Object.assign(it, patch);
+    syncDailyPlanWithPriorities();
     saveState();
     render();
   }
@@ -992,6 +1052,7 @@
       }
     });
     if (changed) {
+      syncDailyPlanWithPriorities();
       saveState();
       render();
     }
@@ -1025,6 +1086,7 @@
       if (!Array.isArray(it.history)) it.history = [];
       it.history.push({ status: it.kanban, at: Date.now(), note: 'Перенос на след. день' });
     });
+    syncDailyPlanWithPriorities();
     saveState();
     render();
   }
@@ -1043,6 +1105,66 @@
     }
     saveState();
     render();
+  }
+
+  function closeModesModal() {
+    if (modesModalEl) {
+      modesModalEl.remove();
+      modesModalEl = null;
+    }
+  }
+
+  function openModesModal() {
+    closeModesModal();
+    modesModalEl = document.createElement('div');
+    modesModalEl.className = 'ft-wiz-bg';
+    modesModalEl.onclick = (e) => { if (e.target === modesModalEl) closeModesModal(); };
+    document.body.appendChild(modesModalEl);
+
+    const renderModalBody = () => {
+      if (!modesModalEl) return;
+      const ep = state.enabledPlanners || getDefaultEnabledPlanners();
+      const activeCount = Object.values(ep).filter(Boolean).length;
+
+      modesModalEl.innerHTML = `
+        <div class="ft-wiz-card" style="max-width:410px">
+          <div class="ft-wiz-hdr">
+            <span class="fw-badge" style="background:rgba(91,155,213,.16);color:#9ac6ee">⚙ Активные планировщики</span>
+            <button type="button" class="fw-w-icon-btn" id="ft-modes-close">✕</button>
+          </div>
+          <div style="font-size:11.5px;color:var(--muted);text-align:left;line-height:1.4">
+            Отключённые режимы скрываются с панели вкладок и автоматически исключаются из мастера создания задач.
+          </div>
+          <div class="ft-modes-list">
+            ${PLANNER_DEFS.map((p) => {
+              const isOn = Boolean(ep[p.id]);
+              const isLast = isOn && activeCount <= 1;
+              return `
+                <label class="ft-mode-row ${isOn ? 'on' : ''}" style="${isLast ? 'opacity:.65;cursor:not-allowed' : ''}">
+                  <div>
+                    <div style="font-size:12.5px;font-weight:600;color:var(--text)">${p.label}</div>
+                    <div style="font-size:10.5px;color:var(--muted)">${p.desc}</div>
+                  </div>
+                  <input type="checkbox" data-modal-planner="${p.id}" ${isOn ? 'checked' : ''} ${isLast ? 'disabled' : ''} style="width:16px;height:16px;accent-color:var(--rest)" />
+                </label>
+              `;
+            }).join('')}
+          </div>
+          <button type="button" class="fw-btn-prim" id="ft-modes-done" style="height:32px">Готово</button>
+        </div>
+      `;
+
+      modesModalEl.querySelector('#ft-modes-close').onclick = closeModesModal;
+      modesModalEl.querySelector('#ft-modes-done').onclick = closeModesModal;
+      modesModalEl.querySelectorAll('[data-modal-planner]').forEach((chk) => {
+        chk.onchange = () => {
+          togglePlannerEnabled(chk.dataset.modalPlanner);
+          renderModalBody();
+        };
+      });
+    };
+
+    renderModalBody();
   }
   function getTodayScheduleItems() {
     const todayStr = new Date().toDateString();
@@ -1450,7 +1572,6 @@
         };
         drawDial();
       } else {
-        // Адаптивный Шаг 3: показываем только включённые планировщики (Матрицу и/или Канбан)
         const PLACE_STATUSES = [
           { id: 'plan',   label: '📋 В планах' },
           { id: 'work',   label: '⚡ В работе' },
@@ -1522,6 +1643,7 @@
 
     renderStep();
   }
+
   function renderKanbanStyleCard(t, draggable = true, pyramidTier = null) {
     const c = getColorObj(t.color);
     const kObj = KANBAN_COLS.find((x) => x.id === t.kanban);
@@ -1561,7 +1683,6 @@
   }
 
   function renderCorkStickersBoard(activeTasks) {
-    // Распределяем активные задачи по ячейкам сетки пробковой доски
     const slotMap = new Map();
     const unslotted = [];
     let maxSlot = -1;
@@ -1583,8 +1704,15 @@
       if (cursor > maxSlot) maxSlot = cursor;
     });
 
-    // Всегда держим минимум 8 ячеек (2 ряда по 4) + свободные слоты под перетаскивание
-    const totalCells = Math.max(8, Math.ceil((maxSlot + 3) / 4) * 4);
+    // Вычисляем количество ячеек по реальным размерам доски, чтобы заполнить весь экран
+    const boardBox = bodyEl?.querySelector('.ft-board');
+    const availW = Math.max(380, (boardBox?.clientWidth || 840) - 48);
+    const availH = Math.max(240, (boardBox?.clientHeight || 460) - 44);
+    const cols = Math.max(2, Math.floor((availW + 14) / 198));
+    const visibleRows = Math.max(2, Math.floor((availH + 14) / 198));
+    const neededRows = Math.max(visibleRows, Math.ceil((maxSlot + 2) / cols));
+    const totalCells = cols * neededRows;
+
     const cellsHtml = [];
 
     for (let slotIdx = 0; slotIdx < totalCells; slotIdx++) {
@@ -1608,7 +1736,7 @@
       const kanbanOn = Boolean(state.enabledPlanners?.kanban);
       let quickBtnHtml = '';
       if (!kanbanOn) {
-        quickBtnHtml = `<button type="button" class="ft-mini-act" data-move="${t.id}" data-to="done" title="Готово (в архив)">✓</button>`;
+        quickBtnHtml = `<button type="button" class="ft-mini-act" data-move="${t.id}" data-to="done" title="Готово">✓</button>`;
       } else if (t.kanban === 'plan') {
         quickBtnHtml = `<button type="button" class="ft-mini-act" data-move="${t.id}" data-to="work" title="В работу">⚡</button>
                         <button type="button" class="ft-mini-act" data-move="${t.id}" data-to="done" title="Готово">✓</button>`;
@@ -1638,17 +1766,15 @@
     }
 
     return `
-      <div class="ft-cork-frame">
-        <div class="ft-cork-surface">
-          <div class="ft-stickers">${cellsHtml.join('')}</div>
-        </div>
+      <div class="ft-cork-surface">
+        <div class="ft-stickers">${cellsHtml.join('')}</div>
       </div>
     `;
   }
 
   function renderArchiveView(archivedTasks) {
     if (!archivedTasks.length) {
-      return '<div class="ft-empty">Архив пока пуст. Завершённые задачи попадают сюда по итогам рабочего дня (или по кнопке «Архивировать»).</div>';
+      return '<div class="ft-empty">Архив пока пуст. Завершённые задачи попадают сюда по итогам рабочего дня (или по кнопке «В архив»).</div>';
     }
 
     const sorted = [...archivedTasks].sort((a, b) => (Number(b.doneAt) || 0) - (Number(a.doneAt) || 0));
@@ -1741,8 +1867,8 @@
       }).join('')}</div>`;
     }
 
-    // Режим Пирамида 1–3–5
-    const plan = computePyramidPlan([...activeTasks, ...doneTodayTasks]);
+    // Режим Пирамида 1–3–5 (жёстко фиксированный план)
+    const plan = computePyramidPlan();
 
     const renderPyramidTier = (title, cObj, tierId, list, capacity, rowClass) => {
       const slots = [];
@@ -1798,13 +1924,12 @@
         ${extraTierHtml}
         <div class="ft-pyr-toolbar" style="flex-wrap:wrap">
           <span>
-            🛡 Выполнено сегодня: <strong>${plan.doneTodayCount}</strong>${plan.overflow.length ? ` · ⏳ В очереди: <strong>${plan.overflow.length}</strong>` : ''}
+            🛡 Выполнено в плане: <strong>${plan.doneTodayCount}</strong>${plan.overflow.length ? ` · ⏳ В очереди: <strong>${plan.overflow.length}</strong>` : ''}
           </span>
           <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
             <button type="button" class="fw-btn-prim" id="ft-extra-tasks-btn" style="height:25px;padding:0 10px;font-size:10.5px" ${plan.canAddMore ? '' : 'disabled'} title="${addBtnTitle}">
-              + Добавить задачи${plan.extraAddedCount > 0 ? ` (+${plan.extraAddedCount})` : ''}
+              + Добавить задачи${plan.extraTier.length > 0 ? ` (+${plan.extraTier.length})` : ''}
             </button>
-            ${plan.extraAddedCount > 0 ? `<button type="button" class="fw-btn-sec" id="ft-extra-reset-btn" style="height:25px;padding:0 8px;font-size:10.5px" title="Убрать 1 добавленный слот">↶ −1</button>` : ''}
             ${plan.overflow.length ? `<button type="button" class="fw-btn-warn" id="ft-defer-overflow" style="height:25px;padding:0 9px;font-size:10.5px" title="Перенести всю очередь на следующий рабочий день">➡ Очередь на завтра</button>` : ''}
             ${doneTodayTasks.length ? `<button type="button" class="fw-btn-sec" id="ft-archive-now-btn" style="height:25px;padding:0 9px;font-size:10.5px" title="Отправить выполненные за сегодня задачи в архив сейчас">🗄 В архив (${doneTodayTasks.length})</button>` : ''}
           </div>
@@ -1818,7 +1943,6 @@
     if (!bodyEl) return;
     const widgetCard = bodyEl.closest('.fw-widget');
 
-    // 1. Перетаскивание стикеров по сетке пробковой доски
     bodyEl.querySelectorAll('[data-drag-stk]').forEach((stk) => {
       stk.ondragstart = (e) => {
         e.stopPropagation();
@@ -1861,7 +1985,6 @@
       };
     });
 
-    // 2. Перетаскивание карточек в Матрице и Канбане
     bodyEl.querySelectorAll('[data-drag-task]').forEach((card) => {
       card.ondragstart = (e) => {
         e.stopPropagation();
@@ -1922,21 +2045,6 @@
       ['archive', `🗄 Архив (${archivedCount})`]
     ].filter(Boolean);
 
-    const plannerPopHtml = plannerMenuOpen ? `
-      <div class="ft-planner-pop">
-        <span style="color:var(--muted);font-weight:600">Активные планировщики:</span>
-        <div style="display:flex;gap:5px;flex-wrap:wrap">
-          ${PLANNER_DEFS.map((p) => {
-            const isOn = Boolean(ep[p.id]);
-            return `<label class="ft-pl-chk ${isOn ? 'on' : ''}">
-              <input type="checkbox" data-toggle-planner="${p.id}" ${isOn ? 'checked' : ''} style="accent-color:var(--rest)" />
-              <span>${p.label}</span>
-            </label>`;
-          }).join('')}
-        </div>
-      </div>
-    ` : '';
-
     bodyEl.innerHTML = `
       <div class="ft-shell">
         <div class="ft-park">
@@ -1957,10 +2065,8 @@
           <div class="ft-tabs">
             ${visibleTabs.map(([vid, vlbl]) => `<button type="button" class="ft-tab ${state.view === vid ? 'active' : ''}" data-view="${vid}">${vlbl}</button>`).join('')}
           </div>
-          <button type="button" class="ft-cfg-btn ${plannerMenuOpen ? 'open' : ''}" id="ft-planner-cfg-btn" title="Настроить активные планировщики">⚙ Режимы</button>
+          <button type="button" class="ft-cfg-btn" id="ft-planner-cfg-btn" title="Настроить активные планировщики">⚙ Режимы</button>
         </div>
-
-        ${plannerPopHtml}
 
         <div class="ft-board">${renderViewContent(allNonThoughts)}</div>
       </div>
@@ -1981,14 +2087,7 @@
       if (hadFocus) inp.focus();
     }
 
-    bodyEl.querySelector('#ft-planner-cfg-btn')?.addEventListener('click', () => {
-      plannerMenuOpen = !plannerMenuOpen;
-      render();
-    });
-    bodyEl.querySelectorAll('[data-toggle-planner]').forEach((chk) => {
-      chk.onchange = () => togglePlannerEnabled(chk.dataset.togglePlanner);
-    });
-
+    bodyEl.querySelector('#ft-planner-cfg-btn')?.addEventListener('click', openModesModal);
     bodyEl.querySelectorAll('[data-th-id]').forEach((el) => { el.onclick = () => openTaskWizard(el.dataset.thId); });
     bodyEl.querySelectorAll('[data-del]').forEach((el) => { el.onclick = (e) => deleteItem(el.dataset.del, e); });
     bodyEl.querySelectorAll('[data-view]').forEach((btn) => { btn.onclick = () => { state.view = btn.dataset.view; saveState(); render(); }; });
@@ -2000,19 +2099,24 @@
       btn.onclick = () => deferTasksToNextWorkday([btn.dataset.deferOne]);
     });
 
-    bodyEl.querySelector('#ft-extra-tasks-btn')?.addEventListener('click', addOneExtraSlotToday);
-    bodyEl.querySelector('#ft-extra-reset-btn')?.addEventListener('click', removeOneExtraSlotToday);
+    bodyEl.querySelector('#ft-extra-tasks-btn')?.addEventListener('click', addOneExtraTaskToDailyPlan);
     bodyEl.querySelector('#ft-archive-now-btn')?.addEventListener('click', archiveAllDoneNow);
     bodyEl.querySelector('#ft-clear-archive')?.addEventListener('click', clearArchivedItems);
 
     bodyEl.querySelector('#ft-defer-overflow')?.addEventListener('click', () => {
-      const nonArchived = allNonThoughts.filter((t) => !t.archived);
-      const plan = computePyramidPlan(nonArchived);
+      const plan = computePyramidPlan();
       deferTasksToNextWorkday(plan.overflow.map((x) => x.id));
     });
 
     bindDragAndDrop();
   }
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      if (modesModalEl) closeModesModal();
+      else if (wizardEl) closeWizard();
+    }
+  });
 
   window.FlowTasks = {
     getTodayScheduleItems,
@@ -2027,11 +2131,29 @@
     defaultVisible: true,
     minHeight: 160,
     mount(container) {
-      preloadStickerAssets();
+      preloadBoardAssets();
       injectStyles();
       runAutoArchiveCheck(false);
+      syncDailyPlanWithPriorities();
       bodyEl = container;
       render();
+      requestAnimationFrame(() => {
+        if (state.view === 'stickers') render();
+      });
+      if (!boardResizeObs && 'ResizeObserver' in window) {
+        let lastW = 0;
+        let lastH = 0;
+        boardResizeObs = new ResizeObserver((entries) => {
+          const rect = entries[0]?.contentRect;
+          if (!rect || state.view !== 'stickers') return;
+          if (Math.abs(rect.width - lastW) > 40 || Math.abs(rect.height - lastH) > 40) {
+            lastW = rect.width;
+            lastH = rect.height;
+            render();
+          }
+        });
+        boardResizeObs.observe(container);
+      }
       if (!tickTimer) tickTimer = setInterval(checkTaskAlerts, 1000);
     }
   });
