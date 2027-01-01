@@ -709,7 +709,7 @@
     card.querySelector('[data-act="hide"]').onclick = (e) => { e.stopPropagation(); setWidgetVisible(id, false); };
 
     card.addEventListener('dragstart', (e) => {
-      if (config.locked || card.classList.contains('is-expanded-overlay') || e.target.closest('input, button, select, textarea, .pc-list, .pc-flist, .fw-t-llist, .fw-h-scroll')) {
+    if (config.locked || card.classList.contains('is-expanded-overlay') || e.target.closest('input, button, select, textarea, .pc-list, .pc-flist, .fw-t-llist, .fw-h-scroll, .ft-stk, .ft-kcard')) {
         e.preventDefault();
         return;
       }
