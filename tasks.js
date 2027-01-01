@@ -9,7 +9,7 @@
   const STORAGE_KEY = 'flow_tasks_hub_v1';
   const ASSETS_BASE = (document.currentScript?.src || '').replace(/[^/]*$/, '') || './';
 
-  // 3 типа задач: Красный (Главная), Оранжевый (Важная), Синий (Простая)
+  // 3 типа задач: Красный (Главная), Голубой (Важная), Жёлтый (Простая)
   const COLORS = [
     {
       id: 'main',
@@ -24,19 +24,19 @@
       id: 'important',
       label: 'Важная',
       sub: 'Значимый результат',
-      hex: '#fb923c',
-      rgb: '251, 146, 60',
-      bg: 'rgba(251, 146, 60, .18)',
-      brd: 'rgba(251, 146, 60, .56)'
+      hex: '#38bdf8',
+      rgb: '56, 189, 248',
+      bg: 'rgba(56, 189, 248, .18)',
+      brd: 'rgba(56, 189, 248, .56)'
     },
     {
       id: 'simple',
       label: 'Простая',
       sub: 'Текущие и быстрые дела',
-      hex: '#38bdf8',
-      rgb: '56, 189, 248',
-      bg: 'rgba(56, 189, 248, .17)',
-      brd: 'rgba(56, 189, 248, .54)'
+      hex: '#facc15',
+      rgb: '250, 204, 21',
+      bg: 'rgba(250, 204, 21, .17)',
+      brd: 'rgba(250, 204, 21, .54)'
     }
   ];
 
@@ -603,6 +603,9 @@
         gap: 4px !important;
         text-align: left !important;
         overflow: hidden !important;
+        background: transparent !important;
+        border: none !important;
+        box-shadow: none !important;
       }
       .fw-widget[data-widget-id="tasks"] .ft-stk-bg {
         position: absolute !important;
