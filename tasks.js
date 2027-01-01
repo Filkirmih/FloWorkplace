@@ -172,11 +172,24 @@
       if (view !== 'archive' && !ep[view]) {
         view = PLANNER_DEFS.find((p) => ep[p.id])?.id || 'archive';
       }
+      const cleanPlan = sanitizeDailyPlan(raw?.dailyPlan, items);
+      const inPlanIds = new Set([...cleanPlan.main, ...cleanPlan.important, ...cleanPlan.simple]);
+      let slotCursor = 0;
+      items.forEach((it) => {
+        if (!it.isThought && !it.archived && it.kanban === 'done' && !inPlanIds.has(it.id)) {
+          it.kanban = 'plan';
+          it.doneAt = null;
+          it.doneTier = null;
+          while (usedSlots.has(slotCursor)) slotCursor++;
+          it.gridSlot = slotCursor;
+          usedSlots.add(slotCursor);
+        }
+      });
 
       return {
         view,
         enabledPlanners: ep,
-        dailyPlan: sanitizeDailyPlan(raw?.dailyPlan, items),
+        dailyPlan: cleanPlan,
         lastArchiveDate: typeof raw?.lastArchiveDate === 'string' ? raw.lastArchiveDate : '',
         items
       };
@@ -610,29 +623,30 @@
   function renderKanbanQuickBtns(item, pyramidTier = null) {
     const tierAttr = pyramidTier ? ` data-pyr-tier="${pyramidTier}"` : '';
     const kanbanOn = Boolean(state.enabledPlanners?.kanban);
+    const isQueue = pyramidTier === 'queue';
 
     if (item.kanban === 'done') {
       return `<button type="button" class="ft-mini-act" data-move="${item.id}" data-to="work"${tierAttr}>↺ Вернуть</button>`;
     }
     if (!kanbanOn) {
-      return `<button type="button" class="ft-mini-act rest" data-move="${item.id}" data-to="done"${tierAttr}>✓ Готово</button>`;
+      return isQueue ? '' : `<button type="button" class="ft-mini-act rest" data-move="${item.id}" data-to="done"${tierAttr}>✓ Готово</button>`;
     }
     if (item.kanban === 'plan') {
       return `
         <button type="button" class="ft-mini-act prim" data-move="${item.id}" data-to="work"${tierAttr}>⚡ В работу</button>
         <button type="button" class="ft-mini-act warn" data-move="${item.id}" data-to="review"${tierAttr} title="Передать на согласование">💬 Соглас.</button>
-        <button type="button" class="ft-mini-act rest" data-move="${item.id}" data-to="done"${tierAttr} title="Завершить">✓</button>
+        ${isQueue ? '' : `<button type="button" class="ft-mini-act rest" data-move="${item.id}" data-to="done"${tierAttr} title="Завершить">✓</button>`}
       `;
     }
     if (item.kanban === 'work') {
       return `
         <button type="button" class="ft-mini-act warn" data-move="${item.id}" data-to="review"${tierAttr} title="Передать на согласование">💬 Соглас.</button>
-        <button type="button" class="ft-mini-act rest" data-move="${item.id}" data-to="done"${tierAttr}>✓ Готово</button>
+        ${isQueue ? '' : `<button type="button" class="ft-mini-act rest" data-move="${item.id}" data-to="done"${tierAttr}>✓ Готово</button>`}
       `;
     }
     return `
       <button type="button" class="ft-mini-act prim" data-move="${item.id}" data-to="work"${tierAttr} title="Вернуть в работу">← В работу</button>
-      <button type="button" class="ft-mini-act rest" data-move="${item.id}" data-to="done"${tierAttr}>✓ Готово</button>
+      ${isQueue ? '' : `<button type="button" class="ft-mini-act rest" data-move="${item.id}" data-to="done"${tierAttr}>✓ Готово</button>`}
     `;
   }
 
