@@ -593,13 +593,16 @@
       .fw-widget[data-widget-id="tasks"] .ft-stk {
         position: relative !important;
         width: 184px !important;
+        height: 184px !important;
         min-height: 184px !important;
-        padding: 36px 18px 18px 26px !important;
+        max-height: 184px !important;
+        padding: 36px 18px 16px 26px !important;
         display: flex !important;
         flex-direction: column !important;
         justify-content: space-between !important;
-        gap: 6px !important;
+        gap: 4px !important;
         text-align: left !important;
+        overflow: hidden !important;
       }
       .fw-widget[data-widget-id="tasks"] .ft-stk-bg {
         position: absolute !important;
@@ -625,9 +628,28 @@
         filter: grayscale(.75) brightness(.85) drop-shadow(0 6px 8px rgba(0, 0, 0, .4));
       }
 
-      .ft-stk-body, .ft-stk-acts {
+      .ft-stk-body {
         position: relative;
         z-index: 2;
+        flex: 1 1 auto;
+        min-height: 0;
+        overflow-y: auto;
+        overflow-x: hidden;
+        padding-right: 2px;
+        contain: layout style;
+      }
+      .ft-stk-acts {
+        position: relative;
+        z-index: 2;
+        flex-shrink: 0;
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 4px;
+        padding-top: 4px;
+        margin-left: 34px;
+        border-top: 1px dashed rgba(255, 255, 255, .44);
+        flex-wrap: nowrap;
         contain: layout style;
       }
       .ft-stk-txt {
