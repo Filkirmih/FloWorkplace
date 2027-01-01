@@ -1,7 +1,7 @@
 /**
  * Универсальный модуль задач Flow Workplace (tasks.js) — Часть 1/3
  * Парковка мыслей -> 3 сектора важности (Главная / Важная / Простая) с раскрывающимися при наведении кольцами времени
- * -> Умная дата и время (рабочие часы / 24ч) -> Матрица + Канбан (DnD + история) -> Пирамида 1–3–5 с квотами дня.
+ * -> Умная дата и время (рабочие часы / 24ч) -> Матрица + Канбан (DnD + история) -> Пирамида 1–3–5 с пошаговым добором.
  */
 (() => {
   'use strict';
@@ -101,11 +101,12 @@
         : [];
       return {
         view: ['stickers', 'matrix', 'kanban', 'focus'].includes(raw?.view) ? raw.view : 'stickers',
-        extraModeDate: raw?.extraModeDate === todayKey ? todayKey : '',
+        extraDate: raw?.extraDate === todayKey ? todayKey : '',
+        extraCount: raw?.extraDate === todayKey ? Math.max(0, Number(raw.extraCount) || 0) : 0,
         items
       };
     } catch (e) {
-      return { view: 'stickers', extraModeDate: '', items: [] };
+      return { view: 'stickers', extraDate: '', extraCount: 0, items: [] };
     }
   }
 
@@ -114,8 +115,27 @@
     window.FlowShiftWalk?.refresh?.();
   }
 
-  function isExtraTasksEnabledToday() {
-    return state.extraModeDate === getTodayKey();
+  function getExtraSlotsToday() {
+    return state.extraDate === getTodayKey() ? Math.max(0, Number(state.extraCount) || 0) : 0;
+  }
+
+  function addOneExtraSlotToday() {
+    const today = getTodayKey();
+    if (state.extraDate !== today) {
+      state.extraDate = today;
+      state.extraCount = 1;
+    } else {
+      state.extraCount = (Number(state.extraCount) || 0) + 1;
+    }
+    saveState();
+    render();
+  }
+
+  function resetExtraSlotsToday() {
+    state.extraDate = '';
+    state.extraCount = 0;
+    saveState();
+    render();
   }
 
   function esc(str) {
@@ -287,9 +307,9 @@
     return fallback.getTime();
   }
 
-  // --- Расчёт пирамиды 1–3–5 с учётом квот, серых выполненных, подъёма и каскада вниз ---
+  // --- Расчёт пирамиды 1–3–5 с пошаговым добором (+1 слот за клик) ---
   function computePyramidPlan(tasks) {
-    const allowCascadeDown = isExtraTasksEnabledToday();
+    let extraBudget = getExtraSlotsToday();
     const doneToday = tasks.filter((t) => t.kanban === 'done' && isSameDayTs(t.doneAt));
     const activePool = tasks.filter((t) => t.kanban !== 'done');
 
@@ -304,59 +324,83 @@
       return picked;
     };
 
-    // Если кнопка «Добавить ещё задач» НЕ нажималась — выполненные задачи остаются серыми в своих слотах
-    const doneMain = allowCascadeDown ? [] : doneToday.filter((t) => (t.doneTier || normalizeColorId(t.color)) === 'main').slice(0, 1);
-    const doneImp  = allowCascadeDown ? [] : doneToday.filter((t) => (t.doneTier || normalizeColorId(t.color)) === 'important').slice(0, 3);
-    const doneSim  = allowCascadeDown ? [] : doneToday.filter((t) => (t.doneTier || normalizeColorId(t.color)) === 'simple').slice(0, 5);
+    const rawDoneMain = doneToday.filter((t) => (t.doneTier || normalizeColorId(t.color)) === 'main').slice(0, 1);
+    const rawDoneImp  = doneToday.filter((t) => (t.doneTier || normalizeColorId(t.color)) === 'important').slice(0, 3);
+    const rawDoneSim  = doneToday.filter((t) => (t.doneTier || normalizeColorId(t.color)) === 'simple').slice(0, 5);
 
     const activeMainAll = activePool.filter((t) => normalizeColorId(t.color) === 'main').sort(compareTasksByTimePriority);
-    const activeImpAll  = activePool.filter((t) => normalizeColorId(t.color) === 'important').sort(compareTasksByTimePriority);
-    const activeSimAll  = activePool.filter((t) => normalizeColorId(t.color) === 'simple').sort(compareTasksByTimePriority);
 
-    let tier1 = [...doneMain];
-    let tier3 = [...doneImp];
-    let tier5 = [...doneSim];
+    let tier1 = [...rawDoneMain];
+    let tier3 = [...rawDoneImp];
+    let tier5 = [...rawDoneSim];
     let displacedByMain = false;
 
-    // Особое правило: если на позиции Главной была выполнена Важная, а затем появилась новая Главная —
-    // новая Главная занимает своё место (1), а из Важных (3) убирается задача с наименьшим приоритетом по времени
-    if (!allowCascadeDown && doneMain.length === 1 && normalizeColorId(doneMain[0].color) !== 'main' && activeMainAll.length > 0) {
+    if (rawDoneMain.length === 1 && normalizeColorId(rawDoneMain[0].color) !== 'main' && activeMainAll.length > 0) {
       const newMain = activeMainAll[0];
       usedIds.add(newMain.id);
       tier1 = [newMain];
       displacedByMain = true;
     }
 
-    // 1. Заполняем свободные места Уровня 1 (Главная) — разрешён подъём Важной или Простой вверх
+    const replaceDoneIfBudget = (tierArr, allowedColors) => {
+      for (let i = tierArr.length - 1; i >= 0 && extraBudget > 0; i--) {
+        if (tierArr[i].kanban !== 'done') continue;
+        let replacement = null;
+        for (const col of allowedColors) {
+          const found = takeFromPool(col, 1);
+          if (found.length) { replacement = found[0]; break; }
+        }
+        if (replacement) {
+          tierArr[i] = replacement;
+          extraBudget -= 1;
+        }
+      }
+    };
+
+    // 1. Уровень 1 (Главная, 1 слот): подъём вверх всегда; замещение выполненной — за счёт extraBudget
+    replaceDoneIfBudget(tier1, ['main', 'important', 'simple']);
     if (tier1.length < 1) {
-      const rem1 = 1 - tier1.length;
-      const gotMain = takeFromPool('main', rem1);
-      tier1.push(...gotMain);
-      if (tier1.length < 1) tier1.push(...takeFromPool('important', 1 - tier1.length));
-      if (tier1.length < 1) tier1.push(...takeFromPool('simple', 1 - tier1.length));
+      tier1.push(...takeFromPool('main', 1));
+      if (tier1.length < 1) tier1.push(...takeFromPool('important', 1));
+      if (tier1.length < 1) tier1.push(...takeFromPool('simple', 1));
     }
 
-    // 2. Заполняем свободные места Уровня 3 (Важные) — подъём Простых вверх; опускание Главных вниз только по кнопке
-    const maxTier3 = displacedByMain ? Math.max(0, 3 - 1) : 3;
+    // 2. Уровень 3 (Важные, 3 слота): базово Важные + подъём Простых; спуск Главных — по 1 за клик extraBudget
+    const maxTier3 = displacedByMain ? 2 : 3;
+    replaceDoneIfBudget(tier3, extraBudget > 0 ? ['important', 'main', 'simple'] : ['important', 'simple']);
     if (tier3.length < maxTier3) {
       tier3.push(...takeFromPool('important', maxTier3 - tier3.length));
-      if (allowCascadeDown && tier3.length < maxTier3) {
-        tier3.push(...takeFromPool('main', maxTier3 - tier3.length));
-      }
       if (tier3.length < maxTier3) {
         tier3.push(...takeFromPool('simple', maxTier3 - tier3.length));
       }
+      while (tier3.length < maxTier3 && extraBudget > 0) {
+        const downMain = takeFromPool('main', 1);
+        if (!downMain.length) break;
+        tier3.push(downMain[0]);
+        extraBudget -= 1;
+      }
     }
 
-    // 3. Заполняем свободные места Уровня 5 (Простые) — опускание Главных и Важных вниз только по кнопке
+    // 3. Уровень 5 (Простые, 5 слотов): базово Простые; спуск Важных/Главных — по 1 за клик extraBudget
+    replaceDoneIfBudget(tier5, extraBudget > 0 ? ['simple', 'important', 'main'] : ['simple']);
     if (tier5.length < 5) {
       tier5.push(...takeFromPool('simple', 5 - tier5.length));
-      if (allowCascadeDown && tier5.length < 5) {
-        tier5.push(...takeFromPool('important', 5 - tier5.length));
+      while (tier5.length < 5 && extraBudget > 0) {
+        const downImp = takeFromPool('important', 1);
+        const downAny = downImp.length ? downImp : takeFromPool('main', 1);
+        if (!downAny.length) break;
+        tier5.push(downAny[0]);
+        extraBudget -= 1;
       }
-      if (allowCascadeDown && tier5.length < 5) {
-        tier5.push(...takeFromPool('main', 5 - tier5.length));
-      }
+    }
+
+    // 4. Сверх базовых 9 слотов: каждый следующий клик добавляет +1 слот в доп. блок
+    const extraTier = [];
+    while (extraBudget > 0) {
+      const nextExtra = takeFromPool('main', 1)[0] || takeFromPool('important', 1)[0] || takeFromPool('simple', 1)[0];
+      if (!nextExtra) break;
+      extraTier.push(nextExtra);
+      extraBudget -= 1;
     }
 
     const overflow = activePool
@@ -367,12 +411,13 @@
       tier1,
       tier3,
       tier5,
+      extraTier,
       overflow,
-      allowCascadeDown,
+      extraAddedCount: getExtraSlotsToday(),
       doneTodayCount: doneToday.length
     };
   }
-  // --- Часть 2/3: История, стили, управление задачами и Шаг 1/3 мастера ---
+  // --- Часть 2/3: История, стили, управление задачами и проверка оповещений ---
   function buildHistoryEntry(statusId, prevStatusId) {
     const label = KANBAN_COLS.find((c) => c.id === statusId)?.label || statusId;
     const isRework = prevStatusId === 'review' && statusId === 'work';
@@ -545,7 +590,7 @@
       .ft-pyr-slot-empty {
         min-height: 54px; border-radius: 8px; border: 1px dashed rgba(255, 255, 255, .1);
         background: rgba(255, 255, 255, .015); display: flex; align-items: center;
-        justify-content: center; font-size: 10px; color: var(--muted); opacity: .65;
+        justify-content: center; font-size: 10px; color: var(--muted); opacity: .72;
       }
       .ft-pyr-overflow {
         display: flex; flex-direction: column; gap: 5px; padding: 7px 9px;
@@ -868,7 +913,6 @@
         const dateStr = toIsoDate(dObj);
         const workHours = getWorkHoursList();
 
-        // Если выбранный час вне рабочих часов — автоматически включаем 24ч, иначе стартуем с разгруженного рабочего циферблата
         if (!workHours.includes(selH) && !draft.fullDayDial) {
           selH = workHours[0];
         }
@@ -1046,7 +1090,7 @@
           const dx = clientX - (r.left + r.width / 2);
           const dy = clientY - (r.top + r.height / 2);
           const dist = Math.hypot(dx, dy);
-          if (dist < 34) return false; // Игнорируем наведение на центральную кнопку
+          if (dist < 34) return false;
           let deg = (Math.atan2(dy, dx) * 180 / Math.PI) + 90;
           if (deg < 0) deg += 360;
           if (draft.clockMode === 'h' && !draft.fullDayDial) {
@@ -1260,14 +1304,16 @@
 
     // Пирамида 1–3–5
     const plan = computePyramidPlan(tasks);
+    const hasBlockedImportant = plan.overflow.some((t) => ['main', 'important'].includes(normalizeColorId(t.color)));
 
-    const renderPyramidTier = (title, cObj, tierId, list, capacity, rowClass) => {
+    const renderPyramidTier = (title, cObj, tierId, list, capacity, rowClass, emptyHint = '') => {
       const slots = [];
       for (let i = 0; i < capacity; i++) {
         if (list[i]) {
           slots.push(renderKanbanStyleCard(list[i], false, tierId));
         } else {
-          slots.push(`<div class="ft-pyr-slot-empty">Свободный слот #${i + 1}</div>`);
+          const hintTxt = emptyHint || `Свободный слот #${i + 1}`;
+          slots.push(`<div class="ft-pyr-slot-empty" style="padding:4px 6px;text-align:center">${hintTxt}</div>`);
         }
       }
       return `
@@ -1281,11 +1327,21 @@
       `;
     };
 
+    const extraTierHtml = plan.extraTier.length ? `
+      <div class="ft-pyr-tier" style="border-color:rgba(104, 184, 142, .45)">
+        <div class="ft-pyr-hdr" style="color:#8ce0b3">
+          <span>+ Дополнительные задачи на сегодня</span>
+          <span>+${plan.extraTier.length} шт.</span>
+        </div>
+        <div class="ft-pyr-row-3">${plan.extraTier.map((t) => renderKanbanStyleCard(t, false, 'extra')).join('')}</div>
+      </div>
+    ` : '';
+
     const overflowHtml = plan.overflow.length ? `
       <div class="ft-pyr-overflow">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:11px;color:#fde68a">
-          <span>⏳ Вне дневной квоты (${plan.overflow.length} шт.) — можно перенести на следующий рабочий день</span>
-          <button type="button" class="fw-btn-warn" id="ft-defer-overflow" style="height:24px;padding:0 9px;font-size:10.5px">➡ Перенести на завтра</button>
+          <span>⏳ Ожидают очереди (${plan.overflow.length} шт.): ${plan.overflow.slice(0, 2).map((x) => `«${esc(x.text)}»`).join(', ')}${plan.overflow.length > 2 ? '…' : ''}</span>
+          <button type="button" class="fw-btn-warn" id="ft-defer-overflow" style="height:24px;padding:0 9px;font-size:10.5px;flex-shrink:0">➡ Перенести на завтра</button>
         </div>
       </div>
     ` : '';
@@ -1294,17 +1350,19 @@
       <div class="ft-pyramid">
         <div class="ft-pyr-toolbar">
           <span>
-            ${plan.allowCascadeDown
-              ? '🔓 Режим добора активен: задачи могут опускаться по уровням'
-              : `🛡 Защита баланса сил · Выполнено сегодня: <strong>${plan.doneTodayCount}</strong>`}
+            🛡 Выполнено: <strong>${plan.doneTodayCount}</strong>${plan.extraAddedCount > 0 ? ` · Добавлено слотов: <strong>+${plan.extraAddedCount}</strong>` : ''}
           </span>
-          <button type="button" class="${plan.allowCascadeDown ? 'fw-btn-rest' : 'fw-btn-prim'}" id="ft-extra-tasks-btn" style="height:25px;padding:0 10px;font-size:10.5px">
-            ${plan.allowCascadeDown ? '✓ Добор включён' : '+ Добавить ещё задач'}
-          </button>
+          <div style="display:flex;align-items:center;gap:5px">
+            <button type="button" class="fw-btn-prim" id="ft-extra-tasks-btn" style="height:25px;padding:0 10px;font-size:10.5px">
+              + Добавить ещё задач${plan.extraAddedCount > 0 ? ` (+${plan.extraAddedCount})` : ''}
+            </button>
+            ${plan.extraAddedCount > 0 ? `<button type="button" class="fw-btn-sec" id="ft-extra-reset-btn" style="height:25px;padding:0 7px;font-size:10.5px" title="Вернуть базовую квоту 1–3–5">↺</button>` : ''}
+          </div>
         </div>
         ${renderPyramidTier('1 · Главная задача дня', getColorObj('main'), 'main', plan.tier1, 1, 'ft-pyr-row-1')}
-        ${renderPyramidTier('3 · Важные задачи', getColorObj('important'), 'important', plan.tier3, 3, 'ft-pyr-row-3')}
-        ${renderPyramidTier('5 · Простые дела', getColorObj('simple'), 'simple', plan.tier5, 5, 'ft-pyr-row-5')}
+        ${renderPyramidTier('3 · Важные задачи', getColorObj('important'), 'important', plan.tier3, 3, 'ft-pyr-row-3', hasBlockedImportant ? 'Свободно (спуск сверху — по кнопке «+ Добавить ещё»)' : '')}
+        ${renderPyramidTier('5 · Простые дела', getColorObj('simple'), 'simple', plan.tier5, 5, 'ft-pyr-row-5', hasBlockedImportant ? 'Для простых дел (или «+ Добавить ещё»)' : '')}
+        ${extraTierHtml}
         ${overflowHtml}
       </div>
     `;
@@ -1409,11 +1467,8 @@
       btn.onclick = () => updateItem(btn.dataset.move, { kanban: btn.dataset.to }, { pyramidTier: btn.dataset.pyrTier || null });
     });
 
-    bodyEl.querySelector('#ft-extra-tasks-btn')?.addEventListener('click', () => {
-      state.extraModeDate = isExtraTasksEnabledToday() ? '' : getTodayKey();
-      saveState();
-      render();
-    });
+    bodyEl.querySelector('#ft-extra-tasks-btn')?.addEventListener('click', addOneExtraSlotToday);
+    bodyEl.querySelector('#ft-extra-reset-btn')?.addEventListener('click', resetExtraSlotsToday);
 
     bodyEl.querySelector('#ft-defer-overflow')?.addEventListener('click', () => {
       const plan = computePyramidPlan(tasks);
